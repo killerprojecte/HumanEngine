@@ -28,12 +28,13 @@ available for explicit future review; it does NOT prove historical build
 identity or authenticity of mutable tags/PR patches. Use a chosen budget rather
 than copying a guessed unlimited value:
 
-python3 tools/fetch_sources.py --manifest acquisition-complete-plan.json --dest downloads/native --download --bootstrap-lock native-source-lock.json --max-total-bytes APPROVED_TOTAL --max-file-bytes APPROVED_SINGLE_FILE
+python3 tools/fetch_sources.py --manifest acquisition-complete-plan.json --dest downloads/native --download --lock native-source-lock.json --max-total-bytes APPROVED_TOTAL --max-file-bytes APPROVED_SINGLE_FILE
 
-Reconcile the bootstrap lock against upstream release checksums/immutable commits,
-including every patch, then repeat with --lock native-source-lock.json for strict
-hash verification. The tool will not retry denied or partial downloads silently.
-Inspect partial files before explicitly resuming an authorized operation.
+For newly scoped inputs, bootstrap only to a separate candidate lock and
+reconcile its hashes against upstream release checksums or immutable commits
+before adopting it. Do not overwrite the retained lock with bootstrap output.
+The tool will not retry denied or partial downloads silently. Inspect partial
+files before explicitly resuming an authorized operation.
 
 Rust archives already have Cargo.lock checksums:
 
@@ -76,7 +77,8 @@ reports. It never overwrites the parent's source-free script or earlier native l
 python3 tools/verify_source_materials.py --manifest acquisition-complete-plan.json --lock native-source-lock.json --archives downloads/native --notices collected-notices/native
 python3 tools/verify_source_materials.py --manifest rust-acquisition-manifest.json --lock downloads/rust/verified-downloads.json --archives downloads/rust --notices collected-notices/rust
 
-These verify requested-input coverage and content hashes. They do not replace
+These verify requested-input hashes and require a hash-verified notice row
+for each requested source archive. The collector’s summary counts are informational. They do not replace
 review of LGPL source correspondence, complete copyright notices and the actual
 distribution delivery method. The checked scripts passed Python/shell syntax
 checks plus a no-network smoke test over the already retrieved exact packaging

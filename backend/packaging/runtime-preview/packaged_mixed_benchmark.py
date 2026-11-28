@@ -111,7 +111,8 @@ class Mixed(Paired):
         self.owner_cpu, self.peer_cpu = (str(core) for core in allowed[:2])
         self.limits += ("--memory-swap", f"{MEMORY_MIB}m", "--cpuset-cpus", self.owner_cpu)
         self.env.update(HE_MIX_SNOW_TOKEN=self.snow_token, HE_MIX_EVENT_TOKEN=self.snow_event_token)
-        self.fixture_args = ("--with-images",) if args.receive_images else ()
+        self.fixture_args = ("--with-reference-images",) if args.receive_reference_images else (
+            ("--with-images",) if args.receive_images else ())
         self.package = args.external_snow_package.resolve(strict=True)
         self.version = json.loads((self.package / SNOW_HTTP_MANIFEST).read_text())["version"]
         self.entries = (SNOW_HTTP_MANIFEST,)
@@ -200,13 +201,13 @@ class Mixed(Paired):
         self.phase = f"verify-live-{label}"
         checked = json.loads(docker(*get_fixture, "verify", "--owner-port", self.port, *self.fixture_args, timeout=45))
         self.phase = f"verify-extra-{label}"
-        self.verify_extra()
+        extra = self.verify_extra() or {}
         self.phase = f"drain-{label}"
         self.stop()
         self.phase = f"verify-durable-{label}"
         durable = self.verify_durable()
         self.verify_pair()
-        return dict(engine=arm, **result, **checked, **durable, driver_invocation_elapsed_ns=elapsed,
+        return dict(engine=arm, **result, **checked, **extra, **durable, driver_invocation_elapsed_ns=elapsed,
                     owner_cgroup={"leader_cpu_affinity": affinity, **limits, **counters, **memory},
                     peer_cgroup={"leader_cpu_affinity": peer_affinity, **peer_counters})
 
@@ -301,6 +302,8 @@ class ReceiveOnly(Mixed):
         super().__init__(args, report)
         self.entries = tuple(PACKAGES.values())
         self.report["external_packages"] = load_packages(self.package)
+        self.image_carrier = "url_and_file_id" if args.receive_reference_images else (
+            "inline_base64" if args.receive_images else "none")
 
     def seed_offline(self):
         self.tool("node", "-e", SEED_RECEIVE_METADATA, DATABASE, str(rx.MEMES), data="live")
@@ -327,12 +330,13 @@ class ReceiveOnly(Mixed):
 
     def workload(self):
         return dict(scenes=rx.SCENE_COUNT, recall_tombstones=rx.RECALLS, meme_metadata=rx.MEMES,
-                    text_arrivals=rx.EVENTS, captioned_images=sum(map(rx.has_image, range(rx.EVENTS))) if self.fixture_args else 0, events_per_burst=rx.BURST,
+                    text_arrivals=rx.EVENTS, image_carrier=self.image_carrier, captioned_images=sum(map(rx.has_image, range(rx.EVENTS))) if self.fixture_args else 0, events_per_burst=rx.BURST,
                     burst_interval_ms=rx.INTERVAL_NS / 1e6, admin_reads_per_route=50, order=self.order)
 
     def verify_extra(self):
         raw = docker("exec", self.peer, "python3", "/fixture/" + self.fixture, "receipt")
-        rx.profile_requests(raw)
+        return {"media_lookup_requests_after_history": rx.peer_counts(
+            raw, count_media=self.image_carrier == "url_and_file_id")["media_lookup_requests"]}
 
     def verify_receive(self, events):
         self.tool("node", "-e", VERIFY_RECEIVE, DATABASE, json.dumps(rx.SCENES),
@@ -351,15 +355,18 @@ def main():
     for name in ("external-snow-package", "evidence"):
         parser.add_argument("--" + name, type=Path, required=True)
     parser.add_argument("--receive-only", action="store_true")
-    parser.add_argument("--receive-images", action="store_true")
+    images = parser.add_mutually_exclusive_group()
+    images.add_argument("--receive-images", action="store_true")
+    images.add_argument("--receive-reference-images", action="store_true")
     parser.add_argument("--go-baseline-image")
     parser.add_argument("--go-baseline-revision")
     parser.set_defaults(cpus=1)
     args = parser.parse_args()
     if not re.fullmatch(r"[0-9a-f]{40}", args.go_revision):
         parser.error("--go-revision must be a full SHA")
-    if args.receive_images and (not args.receive_only or args.go_baseline_image):
-        parser.error("--receive-images needs the receive-only TypeScript/Go pair")
+    with_images = args.receive_images or args.receive_reference_images
+    if with_images and (not args.receive_only or args.go_baseline_image):
+        parser.error("image receive modes need the receive-only TypeScript/Go pair")
     if args.go_baseline_image is not None or args.go_baseline_revision is not None:
         if (not args.receive_only or not args.go_baseline_image or
                 not re.fullmatch(r"[0-9a-f]{40}", args.go_baseline_revision or "") or
@@ -369,8 +376,9 @@ def main():
               "go_revision": args.go_revision, "status": "failed", "windows": []}
     if args.go_baseline_image:
         report.update(kind="paired_go_receive_only", go_baseline_revision=args.go_baseline_revision)
-    if args.receive_images:
-        report["kind"] = "paired_packaged_captioned_image_receive"
+    if with_images:
+        report["kind"] = ("paired_packaged_reference_image_receive" if args.receive_reference_images else
+                          "paired_packaged_captioned_image_receive")
     trial = None
     with args.evidence.open("x") as evidence:
         try:
@@ -399,8 +407,9 @@ def main():
         keys = ("engine", "owner_cgroup", "admin_http")
         keys += (("model_requests", "outbound_sends", "group_profile_requests", "durable_arrivals", "ingress_http") if args.receive_only
                  else ("physical_ack", "durable_completed_model_calls"))
-        if args.receive_images:
-            keys += ("image_ingress_http", "text_ingress_http", "retained_live_image_parts")
+        if with_images:
+            keys += ("image_ingress_http", "text_ingress_http", "retained_live_image_parts",
+                     "history_metadata_http", "media_lookup_requests", "media_lookup_requests_after_history")
         print(json.dumps({key: row[key] for key in keys}))
     return int(failed)
 

@@ -65,6 +65,10 @@ class ReceiveWitness(Witness):
         if path == "/get_group_info":
             with self.lock:
                 self.counts["group_profile_requests"] += 1
+        if path == "/get_image":
+            with self.lock:
+                self.counts["media_lookup_requests"] += 1
+            return {"status": "ok", "retcode": 0, "data": {"file": ""}}, None
         if path in ("/get_login_info", "/get_group_info"):
             return super().action(path, body)
         with self.lock:
@@ -72,12 +76,21 @@ class ReceiveWitness(Witness):
         raise RuntimeError("unexpected action")
 
 
-def profile_requests(raw):
+def reference_image(i):
+    return {"url": f"https://media.fixture.invalid/photo/{i}.png", "file": f"synthetic-file-{i}"}
+
+
+def peer_counts(raw, count_media=False):
+    """Count token lookups separately from unexpected outbound work.
+
+    The photo URL is intentionally unroutable in the isolated benchmark.
+    """
     receipt = json.loads(raw)
     profiles = receipt["counts"].pop("group_profile_requests", 0)
+    media = receipt["counts"].pop("media_lookup_requests", 0) if count_media else 0
     require(receipt == {"counts": {}, "acks": {}, "errors": 0, "observations": 0},
             "receive-only workload attempted model or outbound actions")
-    return profiles
+    return {"group_profile_requests": profiles, "media_lookup_requests": media}
 
 
 def scene_config(i):
@@ -96,7 +109,7 @@ def post_event(i, timestamp, token, recall=False, image=None):
                     message=[dict(type="text", data={"text": f"Synthetic receive {i}."})],
                     sender=dict(user_id=body["user_id"], nickname="Synthetic sender"))
         if image is not None:
-            body["message"].append(dict(type="image", data={"base64": image}))
+            body["message"].append(dict(type="image", data={"base64": image} if isinstance(image, str) else image))
     signature = hmac.new(token.encode(), json.dumps(body).encode(), hashlib.sha1).hexdigest()
     before = time.monotonic_ns()
     try:
@@ -121,9 +134,12 @@ def expected_id(i):
 
 def verify_live(port, admin, with_images):
     images = 0
+    history_ns = []
     for scene in range(SCENE_COUNT):
         path = f"/api/scenes/{SCENES[scene]}/history?source=local"
+        started = time.monotonic_ns()
         items = admin_read(port, admin, path)["items"]
+        history_ns.append(time.monotonic_ns() - started)
         available = {item["id"]: item for item in items if item.get("status") == "available"}
         expected = {expected_id(n): n for n in range(scene, EVENTS, SCENE_COUNT)}
         require(available.keys() == expected.keys(), "receive history mismatch")
@@ -136,11 +152,12 @@ def verify_live(port, admin, with_images):
     status = admin_read(port, admin, "/api/learning/status")
     require(not any(status[k] for k in ("accepted", "queued", "active", "completed", "failed", "retried")),
             "learning ran in receive-only workload")
-    return {"retained_live": EVENTS, **({"retained_live_image_parts": images} if with_images else {})}
+    return {"retained_live": EVENTS, **({"retained_live_image_parts": images, "history_metadata_http": quantiles(history_ns)}
+                                          if with_images else {})}
 
 
-def drive(port, timestamp, admin, token, with_images):
-    photos = tuple(synthetic_image(n) for n in range(8)) if with_images else ()
+def drive(port, timestamp, admin, token, with_images, with_references=False):
+    photos = tuple(synthetic_image(n) for n in range(8)) if with_images and not with_references else ()
     ask(SNOW_ACTION_PORT, "/reset", "POST", {})
     start = time.monotonic_ns() + 250_000_000
     bursts = EVENTS // BURST
@@ -165,7 +182,9 @@ def drive(port, timestamp, admin, token, with_images):
 
     def submit_event(i, due):
         delay = time.monotonic_ns() - due
-        photo = photos[(i // 20) % len(photos)] if photos and has_image(i) else None
+        photo = None
+        if with_images and has_image(i):
+            photo = reference_image(i) if with_references else photos[(i // 20) % len(photos)]
         return post_event(i, timestamp, token, image=photo), delay
 
     with ThreadPoolExecutor(max_workers=BURST + 1) as pool:
@@ -194,11 +213,11 @@ def drive(port, timestamp, admin, token, with_images):
                              ack_p95_us=round(quantiles(latencies)["p95_ms"] * 1000))
     _, raw = ask(SNOW_ACTION_PORT, "/receipt")
     try:
-        profiles = profile_requests(raw)
+        peer = peer_counts(raw, count_media=with_references)
     except (RuntimeError, KeyError, ValueError) as failure:
         raise ReceiveFailure("peer_witness") from failure
     result = {"events": EVENTS, "model_requests": 0, "outbound_sends": 0,
-            "group_profile_requests": profiles,
+            **peer,
             "ingress_http": quantiles(latencies), "admin_http": admin_http,
             "max_burst_lateness_ms": lateness / 1e6, "max_dispatch_delay_ms": dispatch_delay / 1e6}
     if with_images:
@@ -212,7 +231,9 @@ def main():
     parser.add_argument("mode", choices=("serve", "recall", "drive", "verify", "receipt"))
     parser.add_argument("--owner-port", type=int)
     parser.add_argument("--timestamp", type=int)
-    parser.add_argument("--with-images", action="store_true")
+    images = parser.add_mutually_exclusive_group()
+    images.add_argument("--with-images", action="store_true")
+    images.add_argument("--with-reference-images", action="store_true")
     args = parser.parse_args()
     if args.mode == "serve":
         path = Path("/tmp/receive-witness")
@@ -226,7 +247,8 @@ def main():
     elif args.mode == "drive":
         try:
             result = drive(args.owner_port, args.timestamp, os.environ["HUMANENGINE_ADMIN_TOKEN"],
-                           os.environ["HE_MIX_EVENT_TOKEN"], args.with_images)
+                           os.environ["HE_MIX_EVENT_TOKEN"], args.with_images or args.with_reference_images,
+                           args.with_reference_images)
         except ReceiveFailure as failure:
             result = {"fixture_failure": failure.code, "http_status": failure.status, **failure.timing}
         print(json.dumps(result))
@@ -234,7 +256,7 @@ def main():
         _, body = ask(SNOW_ACTION_PORT, "/receipt")
         print(body.decode())
     else:
-        print(json.dumps(verify_live(args.owner_port, os.environ["HUMANENGINE_ADMIN_TOKEN"], args.with_images)))
+        print(json.dumps(verify_live(args.owner_port, os.environ["HUMANENGINE_ADMIN_TOKEN"], args.with_images or args.with_reference_images)))
 
 
 if __name__ == "__main__":

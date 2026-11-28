@@ -9,7 +9,7 @@ from urllib.error import HTTPError
 
 from packaged_mixed_benchmark import require_fixture_success
 from receive_load_fixture import (EVENTS, SCENE_COUNT, ReceiveFailure, ReceiveWitness, SCENES, expected_id, has_image,
-                                  post_event, profile_requests, synthetic_image, verify_live)
+                                  peer_counts, post_event, reference_image, synthetic_image, verify_live)
 
 
 class ReceiveLoadTests(unittest.TestCase):
@@ -58,6 +58,26 @@ class ReceiveLoadTests(unittest.TestCase):
             with self.assertRaisesRegex(RuntimeError, "image part missing"):
                 verify_live(3000, "synthetic", True)
 
+    def test_reference_image_contains_only_url_and_file_id(self):
+        image = reference_image(40)
+        with patch("receive_load_fixture.ask", return_value=(204, b"")) as ask:
+            post_event(40, 1720000000, "synthetic", image=image)
+        wire = ask.call_args.args[3]
+        self.assertEqual(wire["message"][1], {"type": "image", "data": {
+            "url": "https://media.fixture.invalid/photo/40.png", "file": "synthetic-file-40",
+        }})
+        digest = hmac.new(b"synthetic", json.dumps(wire).encode(), hashlib.sha1).hexdigest()
+        self.assertEqual(ask.call_args.args[4]["X-Signature"], "sha1=" + digest)
+        with tempfile.TemporaryDirectory() as tmp:
+            witness = ReceiveWitness(Path(tmp))
+            witness.action("/get_image", {"file": image["file"]})
+            raw = json.dumps(witness.snapshot())
+            with self.assertRaisesRegex(RuntimeError, "attempted model or outbound"):
+                peer_counts(raw)  # Text and inline workloads still forbid lookups.
+            self.assertEqual(peer_counts(raw, count_media=True), {
+                "group_profile_requests": 0, "media_lookup_requests": 1,
+            })
+
     def test_image_http_failure_only_publishes_code_and_status(self):
         error = HTTPError("http://loopback", 503, "not for logs", None, None)
         with patch("receive_load_fixture.ask", side_effect=error):
@@ -90,15 +110,15 @@ class ReceiveLoadTests(unittest.TestCase):
             witness = ReceiveWitness(Path(tmp))
             self.assertNotIn("model_requests", witness.snapshot()["counts"])
             witness.action("/get_login_info", {})
-            self.assertEqual(profile_requests(json.dumps(witness.snapshot())), 0)
+            self.assertEqual(peer_counts(json.dumps(witness.snapshot()))["group_profile_requests"], 0)
             witness.action("/get_group_info", {"group_id": "200001"})
-            self.assertEqual(profile_requests(json.dumps(witness.snapshot())), 1)
+            self.assertEqual(peer_counts(json.dumps(witness.snapshot()))["group_profile_requests"], 1)
             with self.assertRaisesRegex(RuntimeError, "unexpected model"):
                 witness.model("/v1/embeddings", {})
             with self.assertRaisesRegex(RuntimeError, "unexpected action"):
                 witness.action("/send_group_msg", {})
             with self.assertRaisesRegex(RuntimeError, "attempted model or outbound"):
-                profile_requests(json.dumps(witness.snapshot()))
+                peer_counts(json.dumps(witness.snapshot()))["group_profile_requests"]
 
     def test_workflow_builds_external_only_without_publishing(self):
         workflow = (Path(__file__).resolve().parents[3] / ".github/workflows/golang-package-receive-benchmark.yml").read_text()
@@ -108,4 +128,5 @@ class ReceiveLoadTests(unittest.TestCase):
             self.assertIn(target, workflow)
         self.assertIn("--receive-only", workflow)
         self.assertIn("--receive-only --receive-images", workflow)
+        self.assertIn("--receive-only --receive-reference-images", workflow)
         self.assertNotRegex(workflow, r"docker (push|login)|push: true|permissions: write")

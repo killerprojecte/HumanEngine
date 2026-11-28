@@ -99,6 +99,13 @@ jobs:
             --go-image humanengine-receive-go:local --go-revision "$GITHUB_SHA" \
             --receive-only --receive-images --external-snow-package "$RUNNER_TEMP/operator-plugins" \
             --evidence "$RUNNER_TEMP/humanengine-paired-image-receive.json"
+      - name: Measure captioned URL and file-ID intake without downloading media
+        run: |
+          python3 backend/packaging/runtime-preview/packaged_mixed_benchmark.py \
+            --ts-image humanengine-receive-ts:local --ts-tools-image humanengine-receive-tools:local \
+            --go-image humanengine-receive-go:local --go-revision "$GITHUB_SHA" \
+            --receive-only --receive-reference-images --external-snow-package "$RUNNER_TEMP/operator-plugins" \
+            --evidence "$RUNNER_TEMP/humanengine-paired-reference-image-receive.json"
       - name: Preserve aggregate benchmark evidence
         if: always()
         uses: actions/upload-artifact@v4
@@ -108,4 +115,5 @@ jobs:
             ${{ runner.temp }}/humanengine-paired-receive.json
             ${{ runner.temp }}/humanengine-paired-go-receive.json
             ${{ runner.temp }}/humanengine-paired-image-receive.json
+            ${{ runner.temp }}/humanengine-paired-reference-image-receive.json
           if-no-files-found: ignore

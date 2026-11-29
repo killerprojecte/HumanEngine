@@ -105,7 +105,8 @@ class Mixed(Paired):
 
     def __init__(self, args, report):
         super().__init__(args, report)
-        self.order = ("go_baseline", "go", "go", "go_baseline") if args.go_baseline_image else ORDER
+        self.order = (("go_baseline", "go", "go", "go_baseline")
+                      if args.go_baseline_image or args.go_baseline_snow_package else ORDER)
         allowed = sorted(os.sched_getaffinity(0))
         require(len(allowed) >= 2, "benchmark needs distinct owner and peer CPUs")
         self.owner_cpu, self.peer_cpu = (str(core) for core in allowed[:2])
@@ -114,7 +115,10 @@ class Mixed(Paired):
         self.fixture_args = ("--with-reference-images",) if args.receive_reference_images else (
             ("--with-images",) if args.receive_images else ())
         self.package = args.external_snow_package.resolve(strict=True)
-        self.version = json.loads((self.package / SNOW_HTTP_MANIFEST).read_text())["version"]
+        self.baseline_package = (args.go_baseline_snow_package.resolve(strict=True)
+                                 if args.go_baseline_snow_package else self.package)
+        self.versions = {package: json.loads((package / SNOW_HTTP_MANIFEST).read_text())["version"]
+                         for package in {self.package, self.baseline_package}}
         self.entries = (SNOW_HTTP_MANIFEST,)
 
     def start_peer(self, _):
@@ -152,17 +156,18 @@ class Mixed(Paired):
     def seed_live(self, timestamp):
         setup_seed(self)
 
-    def external_settings(self, row):
-        require(row["builtin"] is False and row["version"] == self.version, "wrong external package")
+    def external_settings(self, row, package):
+        require(row["builtin"] is False and row["version"] == self.versions[package], "wrong external package")
 
     def workload(self):
         return {"window_seconds": mix.WINDOW, "events_per_second": mix.RATE,
-                "admin_reads": mix.READS, "order": self.order, "external_snow_version": self.version}
+                "admin_reads": mix.READS, "order": self.order, "external_snow_version": self.versions[self.package]}
 
     def window(self, arm, timestamp, index):
         engine = "ts" if arm == "ts" else "go"
         label = f"{arm}-{index}"
-        external = ("--mount", f"type=bind,source={self.package},target=/app/plugins,readonly",
+        package = self.baseline_package if arm == "go_baseline" else self.package
+        external = ("--mount", f"type=bind,source={package},target=/app/plugins,readonly",
                     "-e", "HUMANENGINE_PLUGINS=" + ",".join(self.entries))
         self.phase = f"start-{label}"
         self.start(engine, network="container:" + self.peer,
@@ -172,7 +177,7 @@ class Mixed(Paired):
         row, = (row for row in self.api("GET", "/api/plugins") if row["id"] == "snowluma")
         require(row["enabled"] is True, "seed plugin is not enabled")
         if engine == "go":
-            self.external_settings(row)
+            self.external_settings(row, package)
         settings = self.api("GET", "/api/settings")
         require({key: settings[key] for key in self.fields} == self.fields, "effective settings mismatch")
         self.phase = f"verify-cgroups-{label}"
@@ -207,6 +212,9 @@ class Mixed(Paired):
         self.phase = f"verify-durable-{label}"
         durable = self.verify_durable()
         self.verify_pair()
+        if self.args.go_baseline_snow_package:
+            packages = self.report["baseline_packages" if arm == "go_baseline" else "external_packages"]
+            extra["snowluma_artifact_sha256"] = packages["snowluma"]["artifact"]
         return dict(engine=arm, **result, **checked, **extra, **durable, driver_invocation_elapsed_ns=elapsed,
                     owner_cgroup={"leader_cpu_affinity": affinity, **limits, **counters, **memory},
                     peer_cgroup={"leader_cpu_affinity": peer_affinity, **peer_counters})
@@ -229,6 +237,8 @@ class Mixed(Paired):
         }
         if self.args.go_baseline_image:
             self.report["images"]["go_baseline"] = self.image(self.args.go_baseline_image, self.args.go_baseline_revision)
+        elif self.args.go_baseline_snow_package:
+            self.report["images"]["go_baseline"] = self.report["images"]["go"]
         self.report["runner"] = {
             "architecture": platform.machine(), "kernel": platform.release(),
             "logical_cpus": os.cpu_count(), "image_os": os.getenv("ImageOS"), "image_version": os.getenv("ImageVersion"),
@@ -302,6 +312,13 @@ class ReceiveOnly(Mixed):
         super().__init__(args, report)
         self.entries = tuple(PACKAGES.values())
         self.report["external_packages"] = load_packages(self.package)
+        if args.go_baseline_snow_package:
+            baseline = load_packages(self.baseline_package)
+            current = self.report["external_packages"]
+            require(baseline["snowluma"]["artifact"] != current["snowluma"]["artifact"]
+                    and all(baseline[k] == current[k] for k in PACKAGES if k != "snowluma"),
+                    "guest comparison requires distinct SnowLuma and identical other packages")
+            self.report["baseline_packages"] = baseline
         self.image_carrier = "url_and_file_id" if args.receive_reference_images else (
             "inline_base64" if args.receive_images else "none")
 
@@ -321,8 +338,8 @@ class ReceiveOnly(Mixed):
         docker("exec", self.peer, "python3", "/fixture/" + self.fixture,
                "recall", "--timestamp", str(timestamp), timeout=65)
 
-    def external_settings(self, row):
-        super().external_settings(row)
+    def external_settings(self, row, package):
+        super().external_settings(row, package)
         rows = self.api("GET", "/api/plugins")
         require({p["id"] for p in rows} == set(PACKAGES) and len(rows) == len(PACKAGES)
                 and all(p["builtin"] is False and p["apiVersion"] == 2 and p["enabled"] == (p["id"] == "snowluma")
@@ -360,6 +377,7 @@ def main():
     images.add_argument("--receive-reference-images", action="store_true")
     parser.add_argument("--go-baseline-image")
     parser.add_argument("--go-baseline-revision")
+    parser.add_argument("--go-baseline-snow-package", type=Path)
     parser.set_defaults(cpus=1)
     args = parser.parse_args()
     if not re.fullmatch(r"[0-9a-f]{40}", args.go_revision):
@@ -367,6 +385,9 @@ def main():
     with_images = args.receive_images or args.receive_reference_images
     if with_images and (not args.receive_only or args.go_baseline_image):
         parser.error("image receive modes need the receive-only TypeScript/Go pair")
+    if args.go_baseline_snow_package and (
+            not args.receive_images or args.go_baseline_image or args.go_baseline_revision):
+        parser.error("a SnowLuma guest baseline needs inline images on the same Go host")
     if args.go_baseline_image is not None or args.go_baseline_revision is not None:
         if (not args.receive_only or not args.go_baseline_image or
                 not re.fullmatch(r"[0-9a-f]{40}", args.go_baseline_revision or "") or
@@ -379,6 +400,8 @@ def main():
     if with_images:
         report["kind"] = ("paired_packaged_reference_image_receive" if args.receive_reference_images else
                           "paired_packaged_captioned_image_receive")
+    if args.go_baseline_snow_package:
+        report["kind"] = "paired_snowluma_guest_inline_receive"
     trial = None
     with args.evidence.open("x") as evidence:
         try:
@@ -410,6 +433,8 @@ def main():
         if with_images:
             keys += ("image_ingress_http", "text_ingress_http", "retained_live_image_parts",
                      "history_metadata_http", "media_lookup_requests", "media_lookup_requests_after_history")
+        if args.go_baseline_snow_package:
+            keys += ("snowluma_artifact_sha256",)
         print(json.dumps({key: row[key] for key in keys}))
     return int(failed)
 

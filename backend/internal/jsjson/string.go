@@ -58,12 +58,24 @@ func CodePointCount(s string) (int, error) {
 }
 
 func stringLength(s string, codeUnits bool) (int, error) {
-	if err := ValidateString(s); err != nil {
-		return 0, err
+	// Each ASCII byte is one unit and cannot join a surrogate pair.
+	i := 0
+	for ; i+8 <= len(s); i += 8 {
+		if binary.LittleEndian.Uint64([]byte(s[i:]))&0x8080808080808080 != 0 {
+			break
+		}
 	}
-	count := 0
-	for i := 0; i < len(s); {
+	for i < len(s) && s[i] < utf8.RuneSelf {
+		i++
+	}
+	count := i
+	previousHigh := false
+	for i < len(s) {
 		r, n := decodeRune(s[i:])
+		if n == 0 || (previousHigh && low(r)) {
+			return 0, ErrStringEncoding
+		}
+		previousHigh = high(r)
 		i += n
 		count++
 		if codeUnits && r > 0xffff {

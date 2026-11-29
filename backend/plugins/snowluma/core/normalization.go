@@ -383,18 +383,9 @@ func mediaReference(value any) (string, error) {
 	if !ok || text == "" {
 		return "", protocolError("invalid_media_reference")
 	}
-	units := len(text)
-	for i := 0; i < len(text); i++ {
-		if text[i] >= 0x80 {
-			// The ASCII prefix contributes one code unit per byte. The
-			// remaining WTF-8 still needs canonical encoding validation.
-			tail, err := jsjson.UTF16Len(text[i:])
-			if err != nil {
-				return "", err
-			}
-			units = i + tail
-			break
-		}
+	units, err := jsjson.UTF16Len(text)
+	if err != nil {
+		return "", err
 	}
 	limit := 16384
 	if inlineMediaReference(text) {

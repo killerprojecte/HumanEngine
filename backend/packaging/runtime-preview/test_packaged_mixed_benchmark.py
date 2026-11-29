@@ -1,3 +1,4 @@
+from hashlib import sha256
 import json
 from pathlib import Path
 import tempfile
@@ -31,6 +32,68 @@ class MixedBenchmarkTests(unittest.TestCase):
             self.assertEqual(evidence["kind"], "paired_go_receive_only")
             self.assertEqual(evidence["go_baseline_revision"], baseline)
             self.assertEqual(evidence["go_revision"], candidate)
+
+    def test_inline_guest_arms_share_host_and_mount_distinct_packages(self):
+        revision = "a" * 40
+        with tempfile.TemporaryDirectory() as scratch:
+            root = Path(scratch)
+            for name in ("baseline", "candidate"):
+                package = root / name
+                package.mkdir()
+                for plugin, filename in benchmark.PACKAGES.items():
+                    artifact = filename.removesuffix(".v2.json") + ".wasm"
+                    data = name.encode() if plugin == "snowluma" else plugin.encode()
+                    (package / artifact).write_bytes(data)
+                    (package / filename).write_text(json.dumps(
+                        dict(id=plugin, apiVersion=2, version=name if plugin == "snowluma" else "other",
+                             artifact=artifact, artifactSha256=sha256(data).hexdigest())))
+            report = root / "evidence.json"
+            argv = ["receive", "--ts-image", "ts", "--ts-tools-image", "tools",
+                    "--go-image", "same-host", "--go-revision", revision,
+                    "--go-baseline-snow-package", str(root / "baseline"),
+                    "--external-snow-package", str(root / "candidate"),
+                    "--receive-only", "--receive-images", "--evidence", str(report)]
+
+            def check_window(trial, arm, timestamp, index):
+                class Started(Exception):
+                    pass
+
+                name = "baseline" if arm == "go_baseline" else "candidate"
+                with patch.object(trial, "start", side_effect=Started) as start:
+                    with self.assertRaises(Started):
+                        benchmark.Mixed.window(trial, arm, timestamp, index)
+                self.assertEqual(start.call_args.args, ("go",))
+                self.assertEqual(start.call_args.kwargs["image"], "same-host")
+                self.assertIn(f"type=bind,source={root / name},target=/app/plugins,readonly",
+                              start.call_args.kwargs["runtime_args"])
+                # Return only the evidence fields printed by main.
+                return dict.fromkeys(("engine", "owner_cgroup", "admin_http", "model_requests", "outbound_sends",
+                                      "group_profile_requests", "durable_arrivals", "ingress_http",
+                                      "image_ingress_http", "text_ingress_http", "retained_live_image_parts",
+                                      "history_metadata_http", "media_lookup_requests",
+                                      "media_lookup_requests_after_history", "snowluma_artifact_sha256"), None)
+
+            with (patch("sys.argv", argv),
+                  patch.object(benchmark.os, "sched_getaffinity", return_value={0, 1}),
+                  patch.object(benchmark.ReceiveOnly, "image", side_effect=lambda name, _: name) as image,
+                  patch.object(Path, "is_file", return_value=True),
+                  patch.object(benchmark.ReceiveOnly, "start_peer"),
+                  patch.object(benchmark.ReceiveOnly, "seed_pair"),
+                  patch.object(benchmark.ReceiveOnly, "clone", autospec=True,
+                               side_effect=lambda trial, name: trial.created.append(trial.active_volume)),
+                  patch.object(benchmark.ReceiveOnly, "window", autospec=True, side_effect=check_window) as window,
+                  patch.object(benchmark.ReceiveOnly, "cleanup", return_value=True),
+                  patch.object(benchmark, "docker"),
+                  patch("builtins.print")):
+                self.assertEqual(benchmark.main(), 0, report.read_text())
+                self.assertEqual([call.args[1] for call in window.call_args_list],
+                                 ["go_baseline", "go", "go", "go_baseline"])
+                self.assertEqual(image.call_args_list[-1].args, ("same-host", revision))
+                self.assertEqual(image.call_count, 3)
+            evidence = json.loads(report.read_text())
+            self.assertEqual(evidence["kind"], "paired_snowluma_guest_inline_receive")
+            for section, data in (("baseline_packages", b"baseline"), ("external_packages", b"candidate")):
+                self.assertEqual(evidence[section]["snowluma"]["artifact"], sha256(data).hexdigest())
 
     def test_limits_require_one_cpu_equal_ram_and_no_swap(self):
         with tempfile.TemporaryDirectory() as scratch:

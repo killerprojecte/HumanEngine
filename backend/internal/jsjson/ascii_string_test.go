@@ -25,6 +25,28 @@ func TestASCIIStringPrefix(t *testing.T) {
 	}
 }
 
+func TestASCIIStringPrefixAllBytes(t *testing.T) {
+	for length := 0; length < 33; length++ {
+		wire := []byte(strings.Repeat("A", length))
+		if got := plainJSONPrefix(string(wire)); got != length {
+			t.Fatalf("plain length %d: got %d", length, got)
+		}
+		for i := range wire {
+			for b := range 256 {
+				wire[i] = byte(b)
+				want := length
+				if b < 0x20 || b >= 0x80 || b == '"' || b == '\\' {
+					want = i
+				}
+				if got := plainJSONPrefix(string(wire)); got != want {
+					t.Fatalf("length %d, index %d, byte %x: got %d, want %d", length, i, b, got, want)
+				}
+			}
+			wire[i] = 'A'
+		}
+	}
+}
+
 func BenchmarkASCIIString(b *testing.B) {
 	for _, tc := range []struct{ name, value string }{
 		{"text", "Synthetic receive 43."},

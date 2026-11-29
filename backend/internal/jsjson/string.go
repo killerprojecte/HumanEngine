@@ -1,6 +1,7 @@
 package jsjson
 
 import (
+	"encoding/binary"
 	"errors"
 	"unicode/utf8"
 )
@@ -137,10 +138,29 @@ func UTF8Text(s string) (string, error) {
 
 // plainJSONPrefix stops before bytes needing JSON escaping or WTF-8 decoding.
 func plainJSONPrefix(s string) int {
-	for i := 0; i < len(s); i++ {
+	const (
+		highBits  = 0x8080808080808080
+		asciiBand = 0x6060606060606060
+	)
+	i := 0
+	for ; i+8 <= len(s); i += 8 {
+		word := binary.LittleEndian.Uint64([]byte(s[i:]))
+		// Bits 5/6 are both zero only below 0x20 among ASCII bytes.
+		// Adding 0x60 sets the high bit in the other bands without carry.
+		if (word|^((word&asciiBand)+asciiBand))&highBits != 0 ||
+			hasZeroByte(word^0x2222222222222222) || hasZeroByte(word^0x5c5c5c5c5c5c5c5c) {
+			break
+		}
+	}
+	for ; i < len(s); i++ {
 		if c := s[i]; c < 0x20 || c >= 0x80 || c == '"' || c == '\\' {
 			return i
 		}
 	}
 	return len(s)
+}
+
+// Only the existence of a zero byte matters, not the position of borrow bits.
+func hasZeroByte(word uint64) bool {
+	return (word-0x0101010101010101)&^word&0x8080808080808080 != 0
 }

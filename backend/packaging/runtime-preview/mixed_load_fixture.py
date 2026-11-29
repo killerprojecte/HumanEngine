@@ -16,6 +16,7 @@ import socket
 import struct
 import threading
 import time
+from urllib.error import HTTPError
 from urllib.request import Request, urlopen
 import zlib
 
@@ -296,27 +297,52 @@ def admin_read(port, admin, path):
     return json.loads(body)
 
 
+DRIVE_FAILURES = {
+    "mixed_setup_check", "mixed_setup_admin", "mixed_reset", "mixed_ingress", "mixed_admin_read",
+    "mixed_admin_window", "mixed_receipt", "mixed_witness", "mixed_ack_window", "mixed_event_schedule",
+}
+DRIVE_COUNTS = (
+    "event_index", "admin_completed", "witness_errors", "image_observations", "acks_missing", "acks_extra",
+    "acks_early", "acks_late", "max_event_lateness_ns", "max_ack_overrun_ns",
+)
+
+
+class DriveFailure(RuntimeError):
+    def __init__(self, code, **evidence):
+        super().__init__(code)
+        self.receipt = {"fixture_failure": code, **evidence}
+
+
+def drive_request(phase, call, *args, **evidence):
+    try:
+        return call(*args)
+    except HTTPError as failure:
+        raise DriveFailure(phase, http_status=failure.code, **evidence) from failure
+    except (OSError, RuntimeError, ValueError) as failure:
+        raise DriveFailure(phase, **evidence) from failure
+
+
 def drive(port, timestamp, admin, event_token, action_port=SNOW_ACTION_PORT, event_port=SNOW_EVENT_PORT):
 
     def until(at):
         time.sleep(max(0, (at - time.monotonic_ns()) / 1e9))
 
     def read_traffic(start):
-        reads = []
         for j in range(READS):
             until(start + j * interval + 50_000_000)
             begin = time.monotonic_ns()
-            admin_read(port, admin, routes[j % len(routes)])
-            reads.append(time.monotonic_ns() - begin)
-        return reads
+            drive_request("mixed_admin_read", admin_read, port, admin, routes[j % len(routes)], admin_completed=j)
+            admin_times.append(time.monotonic_ns() - begin)
 
     routes = ["/api/status", "/api/settings", "/api/usage", *(history_path(i) for i in range(COUNT))]
-    require(admin_read(port, admin, "/api/learning/status")["completed"] == 0, "nonempty learning counters before run")
-    ask(action_port, "/reset", "POST", {})
+    status = drive_request("mixed_setup_admin", admin_read, port, admin, "/api/learning/status")
+    if status["completed"] != 0:
+        raise DriveFailure("mixed_setup_check")
+    drive_request("mixed_reset", ask, action_port, "/reset", "POST", {})
     interval = 1_000_000_000 // RATE
     start = time.monotonic_ns() + 250_000_000
     end = start + WINDOW * 1_000_000_000
-    arrived = []
+    arrived, admin_times = [], []
     with ThreadPoolExecutor(max_workers=1) as pool:
         reads = pool.submit(read_traffic, start)
         for i in range(COUNT):
@@ -324,23 +350,46 @@ def drive(port, timestamp, admin, event_token, action_port=SNOW_ACTION_PORT, eve
             signature = hmac.new(event_token.encode(), json.dumps(body).encode(), hashlib.sha1).hexdigest()
             until(start + i * interval)
             arrived.append(time.monotonic_ns())
-            status, _ = ask(event_port, "/onebot/events", "POST", body,
-                            {"X-Self-ID": "42", "Content-Type": "application/json", "X-Signature": "sha1=" + signature})
-            require(status == 204, "signed event not admitted")
+            status, _ = drive_request(
+                "mixed_ingress", ask, event_port, "/onebot/events", "POST", body,
+                {"X-Self-ID": "42", "Content-Type": "application/json", "X-Signature": "sha1=" + signature},
+                event_index=i,
+            )
+            if status != 204:
+                raise DriveFailure("mixed_ingress", http_status=status, event_index=i)
         until(end)
-        require(reads.done(), "admin workload did not finish in the fixed window")
-    _, raw = ask(action_port, "/receipt")
-    receipt = json.loads(raw)
-    require(receipt["errors"] == 0 and receipt["observations"] == COUNT // 2 and receipt["counts"] == COUNTS,
-            "model, vision or action workload differs")
+        if not reads.done():
+            raise DriveFailure("mixed_admin_window", admin_completed=len(admin_times))
+        reads.result()
+    _, raw = drive_request("mixed_receipt", ask, action_port, "/receipt")
+    receipt = drive_request("mixed_receipt", json.loads, raw)
     acks = {int(index): ns for index, ns in receipt["acks"].items()}
-    require(set(acks) == set(range(COUNT)) and all(arrived[i] < acks[i] <= end for i in range(COUNT)),
-            "missing, early or late physical ACK")
-    lateness_ms = max(ns - start - i * interval for i, ns in enumerate(arrived)) / 1e6
-    require(lateness_ms < 250 / 2, "generator missed its event schedule")
+    indices = set(range(COUNT))
+    lateness_ns = max(ns - start - i * interval for i, ns in enumerate(arrived))
+    lateness_ms = lateness_ns / 1e6
+    if receipt["errors"] != 0 or receipt["observations"] != COUNT // 2 or receipt["counts"] != COUNTS:
+        code = "mixed_witness"
+    elif acks.keys() != indices or not all(arrived[i] < acks[i] <= end for i in range(COUNT)):
+        code = "mixed_ack_window"
+    elif lateness_ms >= 250 / 2:
+        code = "mixed_event_schedule"
+    else:
+        code = None
+    if code:
+        received = indices & acks.keys()
+        raise DriveFailure(
+            code,
+            witness_errors=receipt["errors"], image_observations=receipt["observations"],
+            acks_missing=len(indices - received), acks_extra=len(acks.keys() - indices),
+            acks_early=sum(acks[i] <= arrived[i] for i in received),
+            acks_late=sum(acks[i] > end for i in received),
+            admin_completed=len(admin_times), max_event_lateness_ns=lateness_ns,
+            max_ack_overrun_ns=max((max(0, acks[i] - end) for i in received), default=0),
+            model_counts=receipt["counts"],
+        )
     return {"events": COUNT, "calls": receipt["counts"], "image_observations": receipt["observations"],
             "physical_ack": quantiles([acks[i] - arrived[i] for i in range(COUNT)]),
-            "admin_http": quantiles(reads.result()), "window_seconds": WINDOW, "maximum_event_lateness_ms": lateness_ms}
+            "admin_http": quantiles(admin_times), "window_seconds": WINDOW, "maximum_event_lateness_ms": lateness_ms}
 
 
 def verify_live(port, admin):
@@ -368,8 +417,12 @@ def main():
         threading.Thread(target=model.serve_forever, daemon=True).start()
         action.serve_forever()
     elif args.mode == "drive":
-        print(json.dumps(drive(args.owner_port, args.timestamp, os.environ["HUMANENGINE_ADMIN_TOKEN"],
-                               os.environ["HE_MIX_EVENT_TOKEN"])))
+        try:
+            evidence = drive(args.owner_port, args.timestamp, os.environ["HUMANENGINE_ADMIN_TOKEN"],
+                             os.environ["HE_MIX_EVENT_TOKEN"])
+        except DriveFailure as failure:
+            evidence = failure.receipt
+        print(json.dumps(evidence))
     else:
         print(json.dumps(verify_live(args.owner_port, os.environ["HUMANENGINE_ADMIN_TOKEN"])))
 

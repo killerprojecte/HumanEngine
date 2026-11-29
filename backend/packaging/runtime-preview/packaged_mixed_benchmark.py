@@ -69,7 +69,7 @@ def require_fixture_success(result, report):
     if failure is None:
         return
     permitted = {"image_transport", "text_transport", "image_status", "text_status", "admin_status",
-                 "admin_transport", "meme_page", "fixed_window", "burst_deadline", "peer_witness"}
+                 "admin_transport", "meme_page", "fixed_window", "burst_deadline", "peer_witness"} | mix.DRIVE_FAILURES
     report["fixture_failure"] = failure if isinstance(failure, str) and failure in permitted else "unknown"
     status = result.get("http_status")
     if type(status) is int and 100 <= status <= 599:
@@ -78,6 +78,14 @@ def require_fixture_success(result, report):
         keys = ("burst_lateness_ns", "dispatch_delay_ns", "dispatch_over_deadline", "ack_p95_us",
                 "pending_events", "pending_reader")
         report["fixture_timing"] = {key: n for key in keys if type(n := result.get(key)) is int and 0 <= n < 2**53}
+    if report["fixture_failure"] in mix.DRIVE_FAILURES:
+        counts = result.get("model_counts")
+        report["fixture_mixed_evidence"] = {key: n for key in mix.DRIVE_COUNTS
+                                            if type(n := result.get(key)) is int and 0 <= n < 2**53}
+        if isinstance(counts, dict):
+            report["fixture_mixed_evidence"]["model_counts"] = {
+                key: n for key in mix.COUNTS if type(n := counts.get(key)) is int and 0 <= n < 2**53}
+        raise RuntimeError("synthetic mixed fixture failed")
     raise RuntimeError("synthetic receive fixture failed")
 
 def verify_limits(cage):
@@ -422,6 +430,8 @@ def main():
               report.get("fixture_http_status", ""))
         if "fixture_timing" in report:
             print("Failed window timing:", json.dumps(report["fixture_timing"]))
+        if "fixture_mixed_evidence" in report:
+            print("Failed mixed window evidence:", json.dumps(report["fixture_mixed_evidence"]))
         if "failed_window_owner_cgroup" in report:
             print("Failed window cgroup:", json.dumps(report["failed_window_owner_cgroup"]))
         if report["windows"]:

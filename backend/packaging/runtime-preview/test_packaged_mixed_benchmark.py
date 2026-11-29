@@ -4,6 +4,7 @@ from pathlib import Path
 import tempfile
 import unittest
 from unittest.mock import patch
+from urllib.error import HTTPError
 
 import packaged_mixed_benchmark as benchmark
 from packaged_mixed_benchmark import mix, verify_limits
@@ -94,6 +95,55 @@ class MixedBenchmarkTests(unittest.TestCase):
             self.assertEqual(evidence["kind"], "paired_snowluma_guest_inline_receive")
             for section, data in (("baseline_packages", b"baseline"), ("external_packages", b"candidate")):
                 self.assertEqual(evidence[section]["snowluma"]["artifact"], sha256(data).hexdigest())
+
+    def test_mixed_drive_cli_encodes_signed_ingress_rejection(self):
+        def ask(port, path, *args):
+            if path == "/onebot/events":
+                raise HTTPError("http://fixture.invalid", 422, "untrusted failure detail", {}, None)
+            return 200, b"{}"
+
+        with (patch("sys.argv", ["mixed", "drive", "--owner-port", "7", "--timestamp", "10"]),
+              patch.dict(mix.os.environ, HUMANENGINE_ADMIN_TOKEN="synthetic", HE_MIX_EVENT_TOKEN="synthetic"),
+              patch.object(mix, "admin_read", return_value={"completed": 0}),
+              patch.object(mix, "ask", side_effect=ask), patch.object(mix.time, "sleep"),
+              patch.object(mix, "READS", 1), patch("builtins.print") as output):
+            mix.main()
+        result = json.loads(output.call_args.args[0])
+        self.assertEqual(result, dict(fixture_failure="mixed_ingress", http_status=422, event_index=0))
+        report = {}
+        with self.assertRaisesRegex(RuntimeError, "synthetic mixed fixture failed"):
+            benchmark.require_fixture_success(result, report)
+        self.assertEqual(report, dict(fixture_failure="mixed_ingress", fixture_http_status=422,
+                                      fixture_mixed_evidence={"event_index": 0}))
+
+    def test_ack_failure_reports_model_counts_and_missing_ack_without_payload(self):
+        def ask(port, path, *args):
+            if path == "/receipt":
+                return 200, json.dumps({
+                    "errors": 0, "observations": mix.COUNT // 2, "counts": mix.COUNTS, "acks": {}
+                }).encode()
+            return (204 if path == "/onebot/events" else 200), b""
+
+        with (patch.object(mix, "admin_read", return_value={"completed": 0}),
+              patch.object(mix, "ask", side_effect=ask), patch.object(mix.time, "sleep"),
+              patch.object(mix, "READS", 0), self.assertRaises(mix.DriveFailure) as failed):
+            mix.drive(7, 10, "synthetic", "synthetic")
+        result = failed.exception.receipt
+        self.assertEqual(result["fixture_failure"], "mixed_ack_window")
+        self.assertEqual(result["acks_missing"], mix.COUNT)
+        self.assertEqual(result["model_counts"], mix.COUNTS)
+
+        result["extra_payload"] = "should not be reported"
+        result["model_counts"] = {**mix.COUNTS, "untrusted": 1, "vision": "untrusted string"}
+        result["witness_errors"] = True
+        report = {}
+        with self.assertRaisesRegex(RuntimeError, "synthetic mixed fixture failed"):
+            benchmark.require_fixture_success(result, report)
+        evidence = report["fixture_mixed_evidence"]
+        self.assertNotIn("extra_payload", evidence)
+        self.assertNotIn("witness_errors", evidence)
+        self.assertEqual(evidence["acks_missing"], mix.COUNT)
+        self.assertEqual(evidence["model_counts"], {key: value for key, value in mix.COUNTS.items() if key != "vision"})
 
     def test_limits_require_one_cpu_equal_ram_and_no_swap(self):
         with tempfile.TemporaryDirectory() as scratch:

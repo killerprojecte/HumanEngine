@@ -454,7 +454,7 @@ func ReadStream(body io.ReadCloser, protocol string, progress func(string)) (res
 	}
 	chat := chatStream{map[string]any{}, map[int]map[string]any{}, map[int]map[int]map[string]any{}, progress}
 	responses := responsesStream{items: map[int]map[string]any{}, lengths: map[string]int{}, progress: progress}
-	line := ""
+	var line strings.Builder
 	data := []string{}
 	eventName := ""
 	skipLF := false
@@ -496,8 +496,8 @@ func ReadStream(body io.ReadCloser, protocol string, progress func(string)) (res
 		}
 	}
 	consume := func() {
-		current := line
-		line = ""
+		current := line.String()
+		line.Reset()
 		if current == "" {
 			dispatch()
 			return
@@ -553,7 +553,7 @@ func ReadStream(body io.ReadCloser, protocol string, progress func(string)) (res
 						break
 					}
 				} else {
-					line += string(ch)
+					line.WriteRune(ch)
 				}
 			}
 		}

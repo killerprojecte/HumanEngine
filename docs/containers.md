@@ -5,11 +5,12 @@ Trixie. It tests the exact image with Compose before any publication. The Go
 host serves the Nuxt UI and API; Node 24.22.1 is available for legacy V1 workers,
 not as the application server. ARM64 is not yet a verified image target.
 
-The existing `latest` tag remains the TypeScript image during the opt-in Go
-rollout. Select a verified Go image by its full `sha-<commit>` tag or immutable
-digest when published. Check that the Container workflow actually published
-it; a passing build alone does not publish an image. The TypeScript source is
-retained on [`legacy`](https://github.com/killerprojecte/HumanEngine/tree/legacy).
+`latest` is the rollout tag for the Go backend. A passing build alone does
+not publish an image; verify the release in the Container workflow. To pin
+Go, use its full `sha-<commit>` tag or digest. The TypeScript source stays on
+[`legacy`](https://github.com/killerprojecte/HumanEngine/tree/legacy) and its
+rollback image is
+`ghcr.io/killerprojecte/humanengine:sha-39d8deb8922684298bab8ecb139be04555e8474a`.
 
 ## Start
 
@@ -53,7 +54,11 @@ tokens merely to switch runtimes.
 
 For a normal enrolled installation, keep the same Compose service, data and
 authority mounts, and `/app/data/humanengine.sqlite`. Set only the chosen Go
-image reference after the plugin setup and run `docker compose pull` followed
+image reference after the plugin setup. Put `HUMANENGINE_IMAGE` and
+`HUMANENGINE_PLUGINS` in the project `.env` or use a Compose-level `--env-file`;
+a service `env_file` alone does not set these Compose substitutions.
+Check the selected image with `docker compose config --images`, then run
+`docker compose pull` followed
 by `docker compose up -d --no-build`. Test on a disposable matching copy
 first. For rollback, stop Go and restore the existing pinned TypeScript image
 reference; retain the data and authority created by the upgrade. Do not run
@@ -141,7 +146,9 @@ If you use SnowLuma, check its transport and the saved-credential indicators in 
 The hosted rehearsal boots an external-only Go image with an empty catalog on a disposable copy of the original resource layout. It then mounts one read-only package per installed ID, converts synthetic SnowLuma environment references to saved credentials in TypeScript, and verifies the credentials through a signed loopback exchange in Go without those environment variables. The pinned TypeScript image also reconnects after rollback without them. It checks that all legs retain the same data path, authority, and port and never create a parallel `main.sqlite`. Run the Container workflow on a pull request or on the main branch to repeat
 the rehearsal. For a release, dispatch Container from `master` with
 `publish=true`. Only that run pushes the tested `sha-<commit>` tag and verifies
-its registry digest. It does not update `latest` or deploy to a host.
+its registry digest. The one-time cutover release also promotes the exact
+tested digest to `latest`; ordinary CI and manual version-only releases do not.
+None of these workflows deploy to a host.
 
 ## Verification and limits
 

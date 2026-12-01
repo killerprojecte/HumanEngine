@@ -20,15 +20,27 @@ jobs:
     permissions:
       contents: read
       packages: write
+    env:
+      # Only the explicitly authorized cutover push can move the channel tag.
+      PROMOTE_GO_LATEST: >-
+        ${{ github.event_name == 'push' && github.ref == 'refs/heads/master' && github.event.before == '377140aad829ace5d40e592a213225994b9f3cd5' && github.event.head_commit.message == 'ci: publish verified Go cutover to latest' }}
     steps:
+      - name: Select the verified release revision
+        id: checkout
+        if: env.PROMOTE_GO_LATEST == 'true'
+        run: echo 'ref=377140aad829ace5d40e592a213225994b9f3cd5' >> "$GITHUB_OUTPUT"
       - uses: actions/checkout@v7.0.1
+        with:
+          ref: ${{ steps.checkout.outputs.ref }}
       - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
       - name: Identify candidate
         id: image
         shell: bash
         run: |
           image="ghcr.io/${GITHUB_REPOSITORY,,}"
-          echo "tag=$image:sha-${GITHUB_SHA}" >> "$GITHUB_OUTPUT"
+          revision="$(git rev-parse HEAD)"
+          echo "revision=$revision" >> "$GITHUB_OUTPUT"
+          echo "tag=$image:sha-$revision" >> "$GITHUB_OUTPUT"
       - name: Build and load candidate
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
@@ -39,7 +51,7 @@ jobs:
           tags: ${{ steps.image.outputs.tag }}
           labels: |
             org.opencontainers.image.source=https://github.com/${{ github.repository }}
-            org.opencontainers.image.revision=${{ github.sha }}
+            org.opencontainers.image.revision=${{ steps.image.outputs.revision }}
             org.opencontainers.image.title=HumanEngine
           cache-from: type=gha
           cache-to: type=gha,mode=max
@@ -50,6 +62,7 @@ jobs:
       - name: Rehearse Go upgrade and Node rollback with production image defaults
         env:
           GO_IMAGE: ${{ steps.image.outputs.tag }}
+          REVISION: ${{ steps.image.outputs.revision }}
           TS_IMAGE: ghcr.io/killerprojecte/humanengine@sha256:f71f5636eb34bff2a8b9bcd5436285def62fdbf4a8b1d72e8aed7806a37e9d84
         run: |
           docker pull --platform linux/amd64 "$TS_IMAGE"
@@ -59,18 +72,20 @@ jobs:
           make -C backend wasm-web-read-request-package WEB_READ_REQUEST_PACKAGE_DIR="$dir"
           make -C backend wasm-web-search-structured-package WEB_SEARCH_PROFILE=routed-profile.json WEB_SEARCH_STRUCTURED_PACKAGE_DIR="$dir"
           python3 backend/packaging/runtime-preview/bind_compose_drill.py --image-defaults \
-            --ts-image "$TS_IMAGE" --go-image "$GO_IMAGE" --go-revision "$GITHUB_SHA" \
+            --ts-image "$TS_IMAGE" --go-image "$GO_IMAGE" --go-revision "$REVISION" \
             --external-package-dir "$dir" --evidence "$RUNNER_TEMP/go-bind-evidence.json"
       - name: Log in to GHCR
-        if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/master' && inputs.publish
+        if: env.PROMOTE_GO_LATEST == 'true' || (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/master' && inputs.publish)
         uses: docker/login-action@81c6f93d4bc991e510b342a00b419b3bb4efc5c6 # v4.7.0
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
       - name: Publish tested image and verify registry digest
-        if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/master' && inputs.publish
+        if: env.PROMOTE_GO_LATEST == 'true' || (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/master' && inputs.publish)
+        id: publish
         env:
+          REVISION: ${{ steps.image.outputs.revision }}
           IMAGE_TAG: ${{ steps.image.outputs.tag }}
         shell: bash
         run: |
@@ -80,11 +95,40 @@ jobs:
           digest="$(docker image inspect "$IMAGE_TAG" --format '{{index .RepoDigests 0}}')"
           docker pull "$digest"
           test "$(docker image inspect "$digest" --format '{{.Id}}')" = "$expected"
+          echo "digest=$digest" >> "$GITHUB_OUTPUT"
           {
             echo '## Verified container'
-            echo "- Commit: $GITHUB_SHA"
+            echo "- Commit: $REVISION"
             echo "- Tested tag: $IMAGE_TAG"
             echo "- Immutable pull reference: $digest"
             echo '- Platform: linux/amd64; native SQLite, sqlite-vec and libvips exercised inside the image.'
             echo '- No package visibility changes or application deployment.'
+          } >> "$GITHUB_STEP_SUMMARY"
+      - name: Promote the verified Go image to latest
+        if: env.PROMOTE_GO_LATEST == 'true'
+        env:
+          IMAGE_TAG: ${{ steps.image.outputs.tag }}
+          GO_DIGEST: ${{ steps.publish.outputs.digest }}
+          TS_ROLLBACK: ghcr.io/killerprojecte/humanengine@sha256:f71f5636eb34bff2a8b9bcd5436285def62fdbf4a8b1d72e8aed7806a37e9d84
+          TS_TAG: ghcr.io/killerprojecte/humanengine:sha-39d8deb8922684298bab8ecb139be04555e8474a
+        shell: bash
+        run: |
+          set -euo pipefail
+          latest="${IMAGE_TAG%:*}:latest"
+          manifest_digest() {
+            docker buildx imagetools inspect "$1" | awk '$1 == "Digest:" && !seen++ { print $2 }'
+          }
+          test "$(git ls-remote origin refs/heads/master | cut -f1)" = "$GITHUB_SHA"
+          test "$(manifest_digest "$TS_TAG")" = "${TS_ROLLBACK#*@}"
+          current="$(manifest_digest "$latest")"
+          if [ "$current" != "${GO_DIGEST#*@}" ]; then
+            test "$current" = "${TS_ROLLBACK#*@}"
+            docker buildx imagetools create --prefer-index=false --tag "$latest" "$GO_DIGEST"
+          fi
+          test "$(manifest_digest "$latest")" = "${GO_DIGEST#*@}"
+          docker pull "$latest"
+          test "$(docker image inspect "$latest" --format '{{.Id}}')" = "$(docker image inspect "$GO_DIGEST" --format '{{.Id}}')"
+          {
+            echo "- Latest: $latest → $GO_DIGEST"
+            echo "- TypeScript rollback: $TS_ROLLBACK"
           } >> "$GITHUB_STEP_SUMMARY"

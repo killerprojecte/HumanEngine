@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"flag"
 	"fmt"
 	"io"
@@ -100,9 +101,9 @@ func TestRuntimePreviewModeConflictsAndDefaultRefusal(t *testing.T) {
 		args []string
 		want string
 	}{
-		{nil, "Go migration is incomplete"},
+		{nil, "choose --runtime"},
 		{[]string{"--runtime-preview", "--read-only-preview"}, "runtime_preview_mode_conflict"},
-		{[]string{"--runtime-preview", "--inspect-builtins"}, "runtime_preview_mode_conflict"},
+		{[]string{"--runtime", "--inspect-builtins"}, "runtime_preview_mode_conflict"},
 		{[]string{"--runtime-preview", "unexpected"}, "runtime_preview_unexpected_arguments"},
 	} {
 		_, logs, done := runtimeCommand(t, test.args)
@@ -129,5 +130,17 @@ func TestRuntimePreviewPreflightFailureDoesNotEnroll(t *testing.T) {
 	entries, err := os.ReadDir(root)
 	if err != nil || len(entries) != 0 {
 		t.Fatalf("failed preflight mutated installation: %v %v", entries, err)
+	}
+}
+
+func TestRuntimeOpenReportsSafeFailureCode(t *testing.T) {
+	known := errors.New("recovery_authority_missing")
+	raw := errors.New("synthetic-sensitive-sql-details")
+	err := runtimeOpenFailure(errors.Join(fmt.Errorf("opening fixture: %w", known), raw))
+	if got := err.Error(); got != "runtime_preview_open_failed: recovery_authority_missing" {
+		t.Fatalf("unexpected diagnostic %q", got)
+	}
+	if got := runtimeOpenFailure(raw).Error(); got != "runtime_preview_open_failed" {
+		t.Fatalf("unexpected raw diagnostic %q", got)
 	}
 }

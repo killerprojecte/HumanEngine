@@ -1,30 +1,56 @@
 # syntax=docker/dockerfile:1
-FROM node:24.22.1-bookworm-slim AS build
-WORKDIR /app
-# Native dependencies can compile on this ABI; openssl generates ephemeral HTTPS test certificates.
-RUN apt-get update && apt-get install -y --no-install-recommends python3 make g++ openssl \
+# Mainline writable Go host. Platform plugins are installed separately.
+# Only linux/amd64 has pinned native image/vector assets at this checkpoint.
+# Trixie supplies Python 3.13 for the ICU builder's filtered tar extraction.
+# Keep the CGo/ICU build and runtime on the same libc/libstdc++ distribution.
+FROM golang:1.27.3-trixie AS go-toolchain
+FROM node:24.22.1-trixie-slim AS build
+COPY --from=go-toolchain /usr/local/go /usr/local/go
+ENV PATH=/usr/local/go/bin:$PATH
+WORKDIR /src
+RUN apt-get update && apt-get install -y --no-install-recommends python3 make g++ ca-certificates \
     && rm -rf /var/lib/apt/lists/*
-COPY package.json package-lock.json ./
-# Root postinstall needs the Nuxt configuration, so install after copying safe sources.
 COPY . .
-RUN npm ci && npm run check && npm run build
-# npm build also emits the offline recovery-authority.mjs maintenance entrypoint.
-RUN test -s .output/server/recovery-authority.mjs
-# Supplement tracing only for native runtime packages and dynamically selected binaries.
-# No full project dependency tree: Nuxt development/server tooling stays in the build stage.
-RUN node --input-type=module -e "import {cpSync} from 'node:fs'; for(const p of ['better-sqlite3','sqlite-vec','sqlite-vec-linux-'+process.arch,'sharp','@img','detect-libc','semver']) cpSync('node_modules/'+p,'.output/server/node_modules/'+p,{recursive:true})"
+RUN test "$(uname -m)" = x86_64 && npm ci
+# Generate only the client UI. No TypeScript engine workers, credentials, or
+# database are needed at build time, and only the public result is shipped.
+RUN HUMANENGINE_BUILD_GO_PREVIEW_UI=1 ./node_modules/.bin/nuxt generate \
+    && test -s .output/public/index.html && test -s .output/public/200.html \
+    && test -d .output/public/_nuxt && test ! -e .output/public/api \
+    && test ! -e .output/server && test ! -e data
+RUN make -C backend native-icu-build
+RUN python3 backend/scripts/prepare-sqlite-vec.py --repository /src
+RUN mkdir -p /out && cd backend && . .native-build/icu/env.sh \
+    && sh packaging/runtime-preview/build-host.sh external-only /out/humanengine
+# Copy the existing provenance/source/notices without claiming its still-open
+# redistribution gate has been satisfied. ICU data and V1 workers are embedded.
+RUN mkdir -p /out/licenses /out/lib \
+    && cp node_modules/@img/sharp-libvips-linux-x64/lib/libvips-cpp.so.8.18.7 /out/lib/ \
+    && cp -a backend/internal/imagecodec/distribution /out/licenses/imagecodec \
+    && cp backend/native/icu/LICENSE /out/licenses/ICU-LICENSE \
+    && cp backend/.native-build/icu/build.json /out/licenses/ICU-build.json \
+    && cp backend/internal/vectorasset/LICENSE-MIT /out/licenses/sqlite-vec-LICENSE \
+    && cp backend/internal/vectorasset/manifest.json /out/licenses/sqlite-vec-manifest.json \
+    && cp package-lock.json /out/licenses/dependency-lock.json \
+    && sha256sum /out/humanengine /out/lib/* > /out/artifact-sha256.txt
 
-FROM node:24.22.1-bookworm-slim AS runtime
+FROM node:24.22.1-trixie-slim AS runtime
+ARG SOURCE_REVISION=unknown
+LABEL org.opencontainers.image.revision=$SOURCE_REVISION
+RUN apt-get update && apt-get install -y --no-install-recommends libstdc++6 libgomp1 ca-certificates \
+    && rm -rf /var/lib/apt/lists/*
 ENV NODE_ENV=production HOST=0.0.0.0 PORT=3000 \
     HUMANENGINE_DB=/app/data/humanengine.sqlite HUMANENGINE_LOG_DIR=/app/data/logs \
     HUMANENGINE_RECOVERY_AUTHORITY_DIRECTORY=/app/authority
 WORKDIR /app
-COPY --from=build --chown=node:node /app/.output ./.output
-RUN mkdir -p /app/data/media /app/data/logs /app/plugins /app/authority \
-    && chown -R node:node /app/data /app/plugins /app/authority
+COPY --from=build /out /opt/humanengine
+COPY --from=build /src/.output/public /opt/humanengine/ui
+RUN mkdir -p /app/data/media /app/data/logs /app/authority /app/plugins \
+    && chown -R node:node /app/data /app/authority /app/plugins
 USER node
 EXPOSE 3000
 STOPSIGNAL SIGTERM
 HEALTHCHECK --interval=15s --timeout=5s --start-period=45s --retries=4 \
   CMD node --input-type=module -e "const token=process.env.HUMANENGINE_ADMIN_TOKEN;if(!token)process.exit(1);try{const r=await fetch('http://127.0.0.1:3000/api/status',{headers:{Authorization:'Bearer '+token},signal:AbortSignal.timeout(4000)});if(!r.ok)process.exit(1)}catch{process.exit(1)}"
-CMD ["node", ".output/server/index.mjs"]
+ENTRYPOINT ["/opt/humanengine/humanengine"]
+CMD ["--runtime", "--database", "/app/data/humanengine.sqlite", "--authority", "/app/authority", "--listen", "0.0.0.0:3000", "--plugin-root", "/app/plugins", "--ui-root", "/opt/humanengine/ui", "--image-library", "/opt/humanengine/lib/libvips-cpp.so.8.18.7"]

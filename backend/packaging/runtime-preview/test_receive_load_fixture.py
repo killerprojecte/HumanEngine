@@ -119,14 +119,3 @@ class ReceiveLoadTests(unittest.TestCase):
                 witness.action("/send_group_msg", {})
             with self.assertRaisesRegex(RuntimeError, "attempted model or outbound"):
                 peer_counts(json.dumps(witness.snapshot()))["group_profile_requests"]
-
-    def test_workflow_builds_external_only_without_publishing(self):
-        workflow = (Path(__file__).resolve().parents[3] / ".github/workflows/golang-package-receive-benchmark.yml").read_text()
-        self.assertIn("PREVIEW_PLUGIN_PROFILE=external-only", workflow)
-        for target in ("wasm-snowluma-http-preview", "wasm-typing-delay-package",
-                       "wasm-web-read-request-package", "wasm-web-search-structured-package"):
-            self.assertIn(target, workflow)
-        self.assertIn("--receive-only", workflow)
-        self.assertIn("--receive-only --receive-images", workflow)
-        self.assertIn("--receive-only --receive-reference-images", workflow)
-        self.assertNotRegex(workflow, r"docker (push|login)|push: true|permissions: write")

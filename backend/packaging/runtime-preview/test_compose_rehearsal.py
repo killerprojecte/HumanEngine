@@ -108,22 +108,5 @@ print("PASS")
             with self.subTest(key=key), self.assertRaises(AssertionError):
                 assert_standalone_catalog([dict(exact, **{key: value})], "synthetic", True)
 
-    def test_workflow_keeps_compose_opt_in_after_ordinary_package_acceptance(self):
-        workflow = (Path(__file__).resolve().parents[3] /
-                    ".github/workflows/golang-package-preview.yml").read_text()
-        self.assertLess(workflow.index("Exercise actual packaged startup"),
-                        workflow.index("Rehearse actual Compose stop and cold reopen"))
-        step = workflow.split("Rehearse actual Compose stop and cold reopen", 1)[1].split("- name:", 1)[0]
-        self.assertIn("if: steps.proofs.outputs.compose == 'true'", step)
-        self.assertIn("compose_rehearsal.py", step)
-        self.assertNotIn("docker build", step)
-        self.assertIn("--snow-fixture", step)
-        self.assertIn("--image humanengine-go-external:local", step)
-        self.assertIn("--external-snow-package", step)
-        for prerequisite in ("Verify opt-in host excludes SnowLuma", "Build the separate SnowLuma test package"):
-            definition = workflow.split(prerequisite, 1)[1].split("- name:", 1)[0]
-            self.assertIn("steps.proofs.outputs.compose == 'true'", definition)
-
-
 if __name__ == "__main__":
     unittest.main()

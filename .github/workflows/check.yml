@@ -17,3 +17,20 @@ jobs:
       - run: npm ci
       - run: npm run check
       - run: npm run build
+  backend:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7.0.1
+      - uses: actions/setup-node@v7.1.0
+        with:
+          node-version: '24.22.1'
+          cache: npm
+      - uses: actions/setup-go@v6
+        with:
+          go-version-file: backend/go.mod
+          cache-dependency-path: backend/go.sum
+      - run: npm ci
+      - name: Test Go runtime and plugin boundaries
+        run: make -C backend plugin-layout-check test test-bundle test-sqlite-profile
+      - name: Verify source compatibility
+        run: make -C backend differential

@@ -79,13 +79,11 @@ func runRuntimePreview(ctx context.Context, database, address string, config run
 	if err != nil {
 		// Open may return a partial owner after unsuccessful physical drain. Never
 		// substitute a database Close, and never use the cancelled startup context.
+		failure := runtimeOpenFailure(err)
 		if application != nil {
-			return errors.Join(errors.New("runtime_preview_open_failed"), application.ShutdownAndFlush(context.Background()))
+			return errors.Join(failure, application.ShutdownAndFlush(context.Background()))
 		}
-		if errors.Is(err, app.ErrLegacyMediaRequiresMove) {
-			return app.ErrLegacyMediaRequiresMove
-		}
-		return errors.New("runtime_preview_open_failed")
+		return failure
 	}
 	logs := application.Logger()
 	var handler http.Handler = application
@@ -95,7 +93,7 @@ func runRuntimePreview(ctx context.Context, database, address string, config run
 	server := &http.Server{Handler: handler}
 	done := make(chan error, 1)
 	go func() { done <- server.Serve(listener) }()
-	_ = logs.Emit(observability.Event{Level: "info", Module: "server", Code: "server.listening", Message: "Go writable runtime preview ready; migration is incomplete", Fields: map[string]any{"address": listener.Addr().String(), "gomaxprocs": runtime.GOMAXPROCS(0)}})
+	_ = logs.Emit(observability.Event{Level: "info", Module: "server", Code: "server.listening", Message: "Go backend ready", Fields: map[string]any{"address": listener.Addr().String(), "gomaxprocs": runtime.GOMAXPROCS(0)}})
 	var serveErr error
 	select {
 	case <-ctx.Done():
@@ -115,6 +113,39 @@ func runRuntimePreview(ctx context.Context, database, address string, config run
 		serveErr = errors.New("runtime_preview_serve_failed")
 	}
 	return errors.Join(serveErr, httpErr, drainErr)
+}
+
+// Report actionable startup codes without writing paths or native/SQL error
+// details to the container log. Unknown failures keep the stable generic code.
+func runtimeOpenFailure(err error) error {
+	if errors.Is(err, app.ErrLegacyMediaRequiresMove) {
+		return app.ErrLegacyMediaRequiresMove
+	}
+	if code := startupCode(err); code != "" {
+		return fmt.Errorf("runtime_preview_open_failed: %s", code)
+	}
+	return errors.New("runtime_preview_open_failed")
+}
+
+func startupCode(err error) string {
+	switch err.Error() {
+	case "installation_writer_busy", "recovery_legacy_enrollment_required", "recovery_authority_missing",
+		"recovery_authority_head_changed", "recovery_quarantined_or_unsupported", "secret_security_schema_unsupported":
+		return err.Error()
+	}
+	switch wrapped := err.(type) {
+	case interface{ Unwrap() []error }:
+		for _, cause := range wrapped.Unwrap() {
+			if code := startupCode(cause); code != "" {
+				return code
+			}
+		}
+	case interface{ Unwrap() error }:
+		if cause := wrapped.Unwrap(); cause != nil {
+			return startupCode(cause)
+		}
+	}
+	return ""
 }
 
 // Validate native dependencies without touching the installation. The actual

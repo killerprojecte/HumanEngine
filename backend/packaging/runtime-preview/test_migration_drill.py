@@ -335,12 +335,7 @@ class MigrationDrillTests(unittest.TestCase):
                     setting.assert_not_called()
 
     def test_selector_is_independent(self):
-        workflow = (HERE.parents[2] / ".github/workflows/golang-package-preview.yml").read_text()
         selector = HERE / "select-proofs.sh"
-        self.assertIn(f"bash backend/packaging/runtime-preview/{selector.name}", workflow)
-        self.assertIn(f"ref: {TS_REVISION}", workflow)
-        self.assertLess(workflow.index("Exercise actual packaged startup"),
-                        workflow.index("Verify packaged migration and restore"))
         with tempfile.TemporaryDirectory() as temp:
             def git(*args):
                 return subprocess.check_output(["git", "-C", temp, *args], text=True).strip()

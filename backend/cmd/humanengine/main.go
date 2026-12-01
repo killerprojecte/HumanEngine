@@ -33,15 +33,17 @@ func main() {
 func run() (result error) {
 	database := flag.String("database", "data/humanengine.sqlite", "existing installation database")
 	address := flag.String("listen", "127.0.0.1:3001", "HTTP listen address")
-	runtimePreview := flag.Bool("runtime-preview", false, "run the writable native graph on a test installation; not production parity")
+	var writable bool
+	flag.BoolVar(&writable, "runtime", false, "run the writable Go backend")
+	flag.BoolVar(&writable, "runtime-preview", false, "alias for --runtime")
 	runtimeConfig := runtimeFlags(flag.CommandLine)
 	preview := flag.Bool("read-only-preview", false, "run the implemented query slice; not a production bot replacement")
 	inspect := flag.Bool("inspect-builtins", false, "load distributed WASM artifacts and print their manifests without Node or a database")
 	flag.Parse()
-	if *runtimePreview && (*preview || *inspect) {
+	if writable && (*preview || *inspect) {
 		return errors.New("runtime_preview_mode_conflict")
 	}
-	if *runtimePreview {
+	if writable {
 		if flag.NArg() != 0 {
 			return errors.New("runtime_preview_unexpected_arguments")
 		}
@@ -53,7 +55,7 @@ func run() (result error) {
 		return inspectBuiltins()
 	}
 	if !*preview {
-		return fmt.Errorf("Go migration is incomplete: use --read-only-preview on a test copy; existing production startup is unchanged")
+		return fmt.Errorf("choose --runtime for the writable Go backend or --read-only-preview for a test copy")
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()

@@ -110,7 +110,7 @@ func (o Options) mediaDirectory() (string, error) {
 
 // Open owns genuine installation enrollment, database and native application
 // lifetimes. No fixture schema, fake provider, synthetic authority or media fetch
-// implementation is selected here. The production command remains preview-only.
+// implementation is selected here.
 func Open(ctx context.Context, o Options) (_ *Application, err error) {
 	if o.Node == "" || o.PluginRoot == "" {
 		return nil, errors.New("application_dependencies_required")

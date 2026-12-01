@@ -51,7 +51,7 @@ def fixture_service(image, data, plugins, port):
 class BindDrill(Drill):
     def compose(self, *args, check=True, timeout=90):
         files = ("-f", str(self.baseline))
-        if self.candidate:
+        if self.candidate and not self.args.image_defaults:
             files += ("-f", str(HERE / "compose-go-candidate.yaml"))
         return docker("compose", "--env-file", "/dev/null", "-p", self.project, *files,
                       *args, check=check, timeout=timeout, env=self.env)
@@ -63,6 +63,11 @@ class BindDrill(Drill):
         self.env.update(HE_COMPOSE_IMAGE=self.args.go_image,
                         HE_COMPOSE_PLUGIN_ENTRIES=",".join(PACKAGES.values()) if installed else "")
         self.phase = f"{self.leg}-compose-config"
+        if self.args.image_defaults:
+            document = fixture_service(image, self.data, self.package, self.published)
+            document["services"]["humanengine"]["environment"]["HUMANENGINE_PLUGINS"] = (
+                self.env["HE_COMPOSE_PLUGIN_ENTRIES"] if self.candidate else "")
+            self.baseline.write_text(json.dumps(document))
         resolved = json.loads(self.compose("config", "--format", "json"))["services"]["humanengine"]
         volumes = {v["target"]: v for v in resolved["volumes"]}
         present = tuple(bool(resolved["environment"].get(key)) for key in (LEGACY_ACTION, LEGACY_EVENT))
@@ -79,7 +84,11 @@ class BindDrill(Drill):
             self.resource_shape = shape
         require(shape == self.resource_shape, "candidate changed the original Compose resources")
         if engine == "go":
-            cmd = resolved["command"]
+            if self.args.image_defaults:
+                require(not resolved.get("command") and not resolved.get("entrypoint"), "production defaults were overridden")
+                cmd = json.loads(docker("image", "inspect", "--format", "{{json .Config.Cmd}}", image))
+            else:
+                cmd = resolved["command"]
             require(all(cmd[cmd.index(flag) + 1] == value for flag, value in (
                 ("--database", DATABASE), ("--authority", AUTHORITY), ("--listen", "0.0.0.0:3000")
             )), "Go command does not use the deployed data filename and port")
@@ -211,6 +220,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     for key in ("ts-image", "go-image", "go-revision"):
         parser.add_argument("--" + key, required=True)
+    parser.add_argument("--image-defaults", action="store_true", help="exercise the production image without a command override")
     parser.add_argument("--external-package-dir", required=True, type=Path)
     parser.add_argument("--evidence", required=True, type=Path)
     args = parser.parse_args()

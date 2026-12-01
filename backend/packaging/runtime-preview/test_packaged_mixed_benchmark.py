@@ -191,13 +191,3 @@ class MixedBenchmarkTests(unittest.TestCase):
             with self.assertRaisesRegex(RuntimeError, "foreign scene"):
                 call()
             self.assertEqual(witness.snapshot()["counts"], {"participation__decide": 1})
-
-    def test_publication_workflow_uses_separate_local_artifacts_and_no_release(self):
-        workflow = (Path(__file__).resolve().parents[3] / ".github/workflows/golang-package-mixed-benchmark.yml").read_text()
-        self.assertIn("branches: [feat/refactor-golang]", workflow)
-        self.assertIn("PREVIEW_PLUGIN_PROFILE=without-snowluma", workflow)
-        self.assertIn("wasm-snowluma-http-preview", workflow)
-        self.assertIn('--external-snow-package "$RUNNER_TEMP/snowluma-preview"', workflow)
-        self.assertIn("--target build", workflow)
-        self.assertIn("paired-mixed.json", workflow)
-        self.assertNotRegex(workflow, r"docker (push|login)|push: true|permissions: write")

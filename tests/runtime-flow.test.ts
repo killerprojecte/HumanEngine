@@ -67,6 +67,7 @@ function fixture(
     messageId: crypto.randomUUID(),
   }),
   planning?: (messages: ChatMessage[]) => Promise<Completion>,
+  getMessage?: RuntimeAdapter['getMessage'],
 ) {
   const store = new Store(':memory:')
   store.set('settings', { ...store.settings, debounceMs: 5, maxWaitMs: 100 })
@@ -84,7 +85,7 @@ function fixture(
   const adapter: RuntimeAdapter = {
     send: receipt,
     history: async () => ({ items: [], coverage: 'partial' }),
-    getMessage: async () => ({ items: [], coverage: 'partial' }),
+    getMessage: getMessage ?? (async () => ({ items: [], coverage: 'partial' })),
     dispose() {},
   }
   runtime.addAdapter('fixture', adapter)
@@ -171,6 +172,134 @@ test('a mock group flow has correlated ingress, queue, decision, tool and two au
     balanced(f.store)
   } finally {
     f.end()
+  }
+})
+
+test('a text-only Planner tool call without emoji reaches the Replyer without repair', async () => {
+  let plans = 0
+  let replies = 0
+  let sends = 0
+  const f = fixture(
+    async (role) => {
+      if (role === 'planner') return decide()
+      if (role === 'replyer' && ++replies === 1) return send()
+      return completion()
+    },
+    async () => ({ status: 'sent', messageId: `fixture-sent-${++sends}` }),
+    async (messages) => {
+      plans++
+      const { targetMessageIds, contextMessageIds } = fixtureReplyPlan(messages)!
+      return completion([
+        {
+          id: 'fixture-text-only-plan',
+          name: 'reply.plan',
+          arguments: {
+            action: 'reply',
+            targetMessageIds,
+            contextMessageIds,
+            strategy: 'Answer the selected message directly in text.',
+            constraints: ['Keep it brief.'],
+            facts: [],
+            assets: [],
+            expressionGoals: ['Acknowledge the request.'],
+            actions: [],
+          },
+        },
+      ])
+    },
+  )
+  const s = scene()
+  f.add(s)
+  try {
+    f.runtime.ingest(message(s, '-42'), s)
+    await until(() => f.store.logs.some((row) => row.stage === 'turn' && row.status !== 'started'))
+    const turn = f.store.logs.find((row) => row.stage === 'turn' && row.status !== 'started')
+    assert.equal(turn?.reason, 'reply_delivered')
+    assert.equal(plans, 1)
+    assert.ok(replies > 0)
+    assert.equal(sends, 2)
+    balanced(f.store)
+  } finally {
+    f.end()
+  }
+})
+
+test('explicitly quoted bot text reaches Planner and Replyer without becoming a send target', async () => {
+  for (const source of ['cached', 'history', 'missing', 'recalled', 'foreign'] as const) {
+    const s = scene()
+    const quoted = {
+      ...message(s, 'quoted-bot'),
+      senderId: 'bot',
+      parts: [{ type: 'text' as const, text: 'original bot statement' }],
+    }
+    let planner: Record<string, unknown> | undefined
+    let replyer: Record<string, unknown> | undefined
+    let reads = 0
+    const f = fixture(
+      async (role, messages) => {
+        if (role === 'planner') {
+          const decision = decide()
+          decision.toolCalls[0]!.arguments.targetMessageIds = ['incoming']
+          return decision
+        }
+        if (role === 'replyer' && !replyer) {
+          replyer = JSON.parse(messages.find((m) => m.role === 'user')!.content)
+          return send()
+        }
+        return completion()
+      },
+      undefined,
+      async (messages) => {
+        planner = JSON.parse(messages.find((m) => m.role === 'user')!.content)
+        return fixturePlanCompletion('planner', messages, {
+          targetMessageIds: ['incoming'],
+          contextMessageIds: ['incoming'],
+        })!
+      },
+      async (_scene, id) => {
+        reads++
+        assert.equal(id, quoted.id)
+        return {
+          items:
+            source === 'missing'
+              ? []
+              : [
+                  {
+                    ...quoted,
+                    sceneId: source === 'foreign' ? 'different-group' : quoted.sceneId,
+                    receivedAt: new Date(Date.now() - 2 * 86400000).toISOString(),
+                    origin: 'history',
+                  },
+                ],
+          coverage: source === 'missing' ? 'partial' : 'complete',
+        }
+      },
+    )
+    f.add(s)
+    try {
+      if (source === 'cached') f.runtime.ingest(quoted, s, false)
+      if (source === 'recalled') f.runtime.recall(s.id, quoted.id)
+      f.runtime.ingest({ ...message(s), replyToId: quoted.id }, s)
+      await until(() =>
+        f.store.logs.some((row) => row.stage === 'turn' && row.status !== 'started'),
+      )
+      const turn = f.store.logs.find((row) => row.stage === 'turn' && row.status !== 'started')
+      assert.equal(turn?.reason, 'reply_delivered', source)
+      assert.ok(planner, source)
+      assert.ok(replyer, source)
+      const available = source === 'cached' || source === 'history'
+      assert.equal(JSON.stringify(planner).includes('original bot statement'), available, source)
+      assert.equal(JSON.stringify(replyer).includes('original bot statement'), available, source)
+      const visible = replyer.messages as RuntimeMessage[]
+      assert.equal(visible.find((m) => m.id === 'incoming')?.replyToId, quoted.id)
+      if (available) assert.equal(visible.find((m) => m.id === quoted.id)?.senderId, 'bot')
+      assert.deepEqual((replyer.plan as { targetMessageIds: string[] }).targetMessageIds, [
+        'incoming',
+      ])
+      assert.equal(reads, source === 'cached' || source === 'recalled' ? 0 : 1, source)
+    } finally {
+      f.end()
+    }
   }
 })
 
@@ -323,7 +452,8 @@ test('typing cancellation and router setup failure close every started span with
     await until(() =>
       f.store.logs.some((row) => row.stage === 'typing_delay' && row.status === 'started'),
     )
-    f.runtime.recall(s.id, 'incoming')
+    // This fixture tests explicit typing cancellation, not recall of unquoted context.
+    f.runtime.cancel(s.id)
     await until(() => f.runtime.activeTasks === 0)
     await until(() =>
       f.store.logs.some((row) => row.stage === 'turn' && row.status === 'cancel_requested'),

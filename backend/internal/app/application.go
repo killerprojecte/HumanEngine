@@ -494,21 +494,49 @@ func emit(logs observability.Emitter, event observability.Event) {
 }
 
 func (a *Application) observeModel(e modelservice.Event) {
-	fields := map[string]any{"modelId": e.ModelID, "attempt": e.Attempt, "reason": e.Code}
+	level := "info"
+	switch e.Kind {
+	case "failed":
+		level = "error"
+	case "retry":
+		level = "warn"
+	}
+	fields := map[string]any{"modelId": e.ModelID, "candidateIndex": e.Index, "attempt": e.Attempt, "reason": e.Code}
+	if e.MaxAttempts != 0 {
+		fields["maxAttempts"] = e.MaxAttempts
+		fields["timeoutMs"] = e.TimeoutMS
+	}
+	if e.Kind == "retry" {
+		fields["delayMs"] = e.DelayMS
+	}
 	if e.StreamCauseCode != "" {
 		fields["causeCode"] = e.StreamCauseCode
 	}
-	emit(a.options.Logs, observability.Event{Level: "info", Module: "model", Code: "model." + e.Kind, Message: e.Kind, Fields: fields})
+	emit(a.options.Logs, observability.Event{Level: level, Module: "model", Code: "model." + e.Kind, Message: e.Kind, Fields: fields})
 }
 
 func (a *Application) observeRuntime(e botruntime.Event) {
 	level := e.Level
 	if level == "" {
 		level = "info"
+		if e.Status == "failed" {
+			level = "error"
+		}
+	}
+	module := e.Module
+	if module == "" {
+		module = "runtime"
+	}
+	code := e.Code
+	if code == "" {
+		code = "runtime." + e.Stage + "." + e.Status
 	}
 	fields := map[string]any{"counts": e.Counts, "tool": e.ToolName, "failureCode": e.FailureCode}
+	if e.Reason != "" {
+		fields["reason"] = e.Reason
+	}
 	if e.ReceiptState != "" {
 		fields["receiptState"] = e.ReceiptState
 	}
-	emit(a.options.Logs, observability.Event{Level: level, Module: "runtime", Code: "runtime." + e.Stage + "." + e.Status, Message: e.Reason, SceneID: e.SceneID, TurnID: e.TurnID, Stage: e.Stage, Fields: fields})
+	emit(a.options.Logs, observability.Event{Level: level, Module: module, Code: code, Message: e.Reason, SceneID: e.SceneID, TurnID: e.TurnID, Stage: e.Stage, Fields: fields})
 }

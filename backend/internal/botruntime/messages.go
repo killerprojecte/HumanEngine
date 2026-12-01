@@ -42,6 +42,17 @@ func appendRecordValue[T any](previous []T, next T) []T {
 	return out
 }
 
+// packMessageBlocks freezes a freshly rebuilt history in one pass. In contrast
+// to appendRecord, no intermediate version of a partially filled block is visible.
+func packMessageBlocks(rows []*Object, records []*messageRecord) *messageBlock {
+	var root *messageBlock
+	for start := 0; start < len(rows); start += messageBlockWidth {
+		end := min(start+messageBlockWidth, len(rows))
+		root = &messageBlock{root, rows[start:end:end], records[start:end:end], end}
+	}
+	return root
+}
+
 func bodyRows(root *messageBlock) []*Object {
 	if root == nil {
 		return []*Object{}
@@ -103,9 +114,10 @@ func (r *Runtime) rebuildMessagesLocked(s *sceneState) {
 	byID := map[string]*messageRecord{}
 	byBody := map[*Object]*messageRecord{}
 	available := map[string]bool{}
-	s.history = nil
+	rows := append([]*Object(nil), s.messages...)
+	records := make([]*messageRecord, len(rows))
 	s.earliest = math.Inf(1)
-	for _, m := range s.messages {
+	for i, m := range rows {
 		record := s.byBody[m]
 		if record == nil {
 			panic("message_record_missing")
@@ -113,8 +125,9 @@ func (r *Runtime) rebuildMessagesLocked(s *sceneState) {
 		byID[idOf(m)] = record
 		byBody[m] = record
 		available[idOf(m)] = get(m, "status") == "available"
-		s.history = appendRecord(s.history, record)
+		records[i] = record
 		s.earliest = math.Min(s.earliest, record.receivedAt)
 	}
+	s.history = packMessageBlocks(rows, records)
 	s.byID, s.byBody, s.available = byID, byBody, available
 }

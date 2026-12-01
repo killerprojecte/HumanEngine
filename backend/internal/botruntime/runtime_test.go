@@ -190,7 +190,7 @@ func (c *testClock) Advance(ms float64) {
 	}
 }
 
-func testPolicy(t *testing.T) *replyplan.Policy {
+func testPolicy(t testing.TB) *replyplan.Policy {
 	t.Helper()
 	dates, err := jsdate.New("UTC")
 	if err != nil {
@@ -202,7 +202,7 @@ func testPolicy(t *testing.T) *replyplan.Policy {
 	}
 	return policy
 }
-func testRuntime(t *testing.T, model Models) (*Runtime, *testAuthority, *testClock) {
+func testRuntime(t testing.TB, model Models) (*Runtime, *testAuthority, *testClock) {
 	t.Helper()
 	authority := newTestAuthority()
 	clock := &testClock{now: fixtureEpoch}

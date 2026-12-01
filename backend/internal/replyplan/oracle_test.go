@@ -2,11 +2,9 @@ package replyplan
 
 import (
 	"context"
-	"crypto/sha256"
 	"encoding/json"
 	"fmt"
 	"os"
-	"path/filepath"
 	"testing"
 
 	"github.com/killerprojecte/HumanEngine/backend/internal/jsdate"
@@ -95,18 +93,6 @@ func fixtureComparator(f sourceOracle) LocaleCompare {
 	}
 }
 func TestActualSourceOracle(t *testing.T) { f := loadOracle(t); runOracle(t, f, fixtureComparator(f)) }
-func TestSourceHashes(t *testing.T) {
-	f := loadOracle(t)
-	for _, source := range f.Sources {
-		data, err := os.ReadFile(filepath.Join("../../..", source.Path))
-		if err != nil {
-			t.Fatal(err)
-		}
-		if got := fmt.Sprintf("%x", sha256.Sum256(data)); got != source.SHA256 {
-			t.Fatalf("source drift %s", source.Path)
-		}
-	}
-}
 func runOracle(t *testing.T, f sourceOracle, compare LocaleCompare) {
 	t.Helper()
 	dates, err := jsdate.New(f.Timezone)

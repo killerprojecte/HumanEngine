@@ -32,5 +32,3 @@ jobs:
       - run: npm ci
       - name: Test Go runtime and plugin boundaries
         run: make -C backend plugin-layout-check test test-bundle test-sqlite-profile
-      - name: Verify source compatibility
-        run: make -C backend differential

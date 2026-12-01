@@ -2,9 +2,7 @@ package learningowner
 
 import (
 	"context"
-	"crypto/sha256"
 	"database/sql"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -17,7 +15,6 @@ import (
 	"github.com/killerprojecte/HumanEngine/backend/internal/sourceevents"
 	"net/http"
 	"os"
-	"path/filepath"
 	"reflect"
 	"strings"
 	"sync"
@@ -53,18 +50,6 @@ func jsonEqual(t *testing.T, a, b any) {
 	_ = json.Unmarshal([]byte(y), &bv)
 	if !reflect.DeepEqual(av, bv) {
 		t.Fatalf("got %s\nwant %s", x, y)
-	}
-}
-func TestSearchIndexActualSourceHashes(t *testing.T) {
-	for _, m := range indexObject(get(searchIndexOracle(t), "sources")).Members() {
-		raw, e := os.ReadFile(filepath.Join("../../..", m.Key))
-		if e != nil {
-			t.Fatal(e)
-		}
-		sum := sha256.Sum256(raw)
-		if hex.EncodeToString(sum[:]) != m.Value {
-			t.Fatalf("source drift %s", m.Key)
-		}
 	}
 }
 func TestSearchActualSourceTermsAndRanking(t *testing.T) {

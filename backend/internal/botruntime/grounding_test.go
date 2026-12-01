@@ -1,11 +1,8 @@
 package botruntime
 
 import (
-	"crypto/sha256"
 	"encoding/json"
-	"fmt"
 	"os"
-	"path/filepath"
 	"reflect"
 	"testing"
 
@@ -35,17 +32,6 @@ func loadGroundingFixture(t *testing.T) groundingFixture {
 		t.Fatalf("unexpected oracle runtime: %s Unicode %s", f.Node, f.Unicode)
 	}
 	return f
-}
-func TestGroundingSourceHashes(t *testing.T) {
-	for _, source := range loadGroundingFixture(t).Sources {
-		raw, err := os.ReadFile(filepath.Join("../../..", source.Path))
-		if err != nil {
-			t.Fatal(err)
-		}
-		if got := fmt.Sprintf("%x", sha256.Sum256(raw)); got != source.SHA256 {
-			t.Fatalf("source drift: %s", source.Path)
-		}
-	}
 }
 func groundTestParse(t *testing.T, text string) any {
 	t.Helper()

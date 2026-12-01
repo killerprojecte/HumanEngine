@@ -130,17 +130,24 @@ live data, check permissions, enroll once and restart. Never run
 
 ## Go candidate rehearsal for an existing data bind
 
-Do not switch the backend by changing only the image in the TypeScript Compose file. The Go preview image default is `/app/data/main.sqlite` on port 3001. It does not inherit the TypeScript database and port environment variables. The optional [Go candidate override](../backend/packaging/runtime-preview/compose-go-candidate.yaml) explicitly opens `/app/data/humanengine.sqlite`, uses `/app/authority`, and listens on container port 3000. It overrides the image, command, and plugin entry list only. It does not declare a project, port mapping or volume.
-
-Use an isolated copy of the **original Compose file** and its matching data and authority. Do not layer the standalone preview Compose files over the original service: their different logical authority volume may replace the existing mount, and their different binding may add a second host port. Before any approved cutover, match the currently running container's project, service, data bind, actual named authority, and published port against the resolved candidate. Do not print resolved credential environment. Keep the original TypeScript image, command and plugin configuration for rollback, and stop all writers before switching. The override expects a tested local Go image; use `--no-build --pull never` for the disposable rehearsal rather than rebuilding or pulling the original service's default.
+Use an isolated copy of the original Compose service, data and matching authority.
+The production Go image defaults to the legacy paths and port. Do not overlay
+the development preview stack over the original service: it uses different port,
+database and authority defaults. Stop all writers before switching, and keep the
+original pinned TypeScript image and settings for rollback.
 
 If you use SnowLuma, check its transport and the saved-credential indicators in the current TypeScript settings before copying the database. WebSocket needs the action credential; signed HTTP needs the action and event-signing credentials. A working TypeScript connection is not enough: it can still be using legacy environment references that the independent Go package does not read. If a required credential is not saved, enter it in TypeScript's existing write-only settings, verify the indicator and reconnect before taking the cold copy. Keep the same data, credential key, and authority for rollback. No credential values are needed in the rehearsal report.
 
-The hosted rehearsal boots an external-only Go image with an empty catalog on a disposable copy of the original resource layout. It then mounts one read-only package per installed ID, converts synthetic SnowLuma environment references to saved credentials in TypeScript, and verifies the credentials through a signed loopback exchange in Go without those environment variables. The pinned TypeScript image also reconnects after rollback without them. It checks that all legs retain the same data path, authority, and port and never create a parallel `main.sqlite`. Chromium and rollback receipts compare the exact Go image ID and the hashes of the same four package manifests and WASM files. Trigger the paired proofs with the optional workflow-dispatch input on the Go branch. No image is published and nothing is switched in production.
+The hosted rehearsal boots an external-only Go image with an empty catalog on a disposable copy of the original resource layout. It then mounts one read-only package per installed ID, converts synthetic SnowLuma environment references to saved credentials in TypeScript, and verifies the credentials through a signed loopback exchange in Go without those environment variables. The pinned TypeScript image also reconnects after rollback without them. It checks that all legs retain the same data path, authority, and port and never create a parallel `main.sqlite`. Run the Container workflow on a pull request or on the main branch to repeat
+the rehearsal. For a release, dispatch Container from `master` with
+`publish=true`. Only that run pushes the tested `sha-<commit>` tag and verifies
+its registry digest. It does not update `latest` or deploy to a host.
 
 ## Verification and limits
 
-`node scripts/container-smoke.mjs <locally-loaded-image>` creates a uniquely named disposable Compose project. It verifies authenticated health, unauthenticated rejection, nonroot native SQLite/vector/image processing, settings and media persistence through restart **and recreation**, and graceful shutdown. Cleanup removes only that test project's volume. The workflow publishes the exact tested image, pulls its registry digest back, and checks its image identity before advancing `latest`.
+The hosted workflow builds and loads a real image before running the Compose
+rehearsal described above. The disposable rehearsal does not write to a live
+installation or publish independent plugin packages.
 
 Local authoring environments without Docker cannot claim local container execution; the GitHub-hosted workflow provides the actual image/Compose run. Live provider and QQ compatibility remain separate checks. Upstream dependency risks and observed production exposure are tracked in [security notes](../SECURITY.md), not represented as a clean audit.
 

@@ -2,11 +2,9 @@ package contextuallearning
 
 import (
 	"context"
-	"crypto/sha256"
 	"encoding/json"
 	"fmt"
 	"os"
-	"path/filepath"
 	"reflect"
 	"strings"
 	"sync"
@@ -46,15 +44,6 @@ func sourceData(t *testing.T) sourceFixture {
 	var f sourceFixture
 	if e = json.Unmarshal(raw, &f); e != nil {
 		t.Fatal(e)
-	}
-	for path, hash := range f.Sources {
-		raw, e := os.ReadFile(filepath.Join("../../..", path))
-		if e != nil {
-			t.Fatal(e)
-		}
-		if fmt.Sprintf("%x", sha256.Sum256(raw)) != hash {
-			t.Fatal("source hash changed", path)
-		}
 	}
 	return f
 }

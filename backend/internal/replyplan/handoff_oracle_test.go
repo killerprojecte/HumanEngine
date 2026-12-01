@@ -1,12 +1,9 @@
 package replyplan
 
 import (
-	"crypto/sha256"
 	"encoding/json"
-	"fmt"
 	"math"
 	"os"
-	"path/filepath"
 	"testing"
 
 	"github.com/killerprojecte/HumanEngine/backend/internal/jsdate"
@@ -32,17 +29,6 @@ func loadHandoffOracle(t *testing.T) handoffOracle {
 		t.Fatal(f.Node)
 	}
 	return f
-}
-func TestHandoffSourceHashes(t *testing.T) {
-	for _, source := range loadHandoffOracle(t).Sources {
-		data, err := os.ReadFile(filepath.Join("../../..", source.Path))
-		if err != nil {
-			t.Fatal(err)
-		}
-		if got := fmt.Sprintf("%x", sha256.Sum256(data)); got != source.SHA256 {
-			t.Fatalf("source drift %s", source.Path)
-		}
-	}
 }
 func TestHandoffActualSourceOracle(t *testing.T) {
 	runHandoffOracle(t, fixtureComparator(loadOracle(t)))

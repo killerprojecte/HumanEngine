@@ -18,15 +18,37 @@ const errorFrames = (log: Log) => {
   ]
 }
 const delivery = ref<components['schemas']['LogDelivery']>()
-const deliveryDegraded = computed(
-  () =>
-    delivery.value?.initializationFailed ||
-    delivery.value?.shutdownComplete === false ||
-    delivery.value?.unserializableRecords ||
-    delivery.value?.closedRejectedRecords ||
-    delivery.value?.memory.oversizedRecords ||
-    [delivery.value?.file, delivery.value?.stdout].some((sink) => sink?.state === 'degraded'),
-)
+const deliveryIssues = computed(() => {
+  const status = delivery.value
+  if (!status) return []
+  const issues: string[] = []
+  if (status.initializationFailed) issues.push(t('logDeliveryInitFailed'))
+  if (status.shutdownComplete === false) issues.push(t('logDeliveryShutdownIncomplete'))
+  for (const [count, label] of [
+    [status.unserializableRecords, 'logDeliveryUnserializable'],
+    [status.closedRejectedRecords, 'logDeliveryClosedRejected'],
+    [status.memory.oversizedRecords, 'logDeliveryMemoryOversized'],
+  ] as const) {
+    if (count) issues.push(t(label, { count }))
+  }
+  for (const [sink, label] of [
+    [status.file, 'logDeliveryFileSink'],
+    [status.stdout, 'logDeliveryStdoutSink'],
+  ] as const) {
+    if (sink?.state === 'degraded') {
+      issues.push(
+        t('logDeliverySinkIssue', {
+          sink: t(label),
+          reason: sink.lastFailure ?? t('logDeliveryUnknownReason'),
+          rejected: sink.rejectedRecords,
+          failed: sink.failedRecords,
+          unconfirmed: sink.unconfirmedRecords,
+        }),
+      )
+    }
+  }
+  return issues
+})
 const latest = ref<Log[]>([])
 const lastFetched = ref(''),
   logError = ref('')
@@ -102,6 +124,8 @@ const filtered = computed(() => {
           log.operation,
           log.phase,
           log.errorType,
+          (log as ReadableLog).causeCode,
+          (log as ReadableLog).failureCode,
           log.requestId,
           log.systemCode,
           log.httpStatus,
@@ -218,6 +242,8 @@ function context(log: Log) {
       operation: log.operation,
       phase: log.phase,
       errorType: log.errorType,
+      causeCode: (log as ReadableLog).causeCode,
+      failureCode: (log as ReadableLog).failureCode,
       errorCode: (log as ReadableLog).errorCode,
       errorMessage: (log as ReadableLog).errorMessage,
       adviceCode: (log as ReadableLog).adviceCode,
@@ -266,12 +292,14 @@ onBeforeUnmount(() => {
       </div>
     </header>
     <UAlert v-if="error" color="error" :title="error" />
-    <UAlert
-      v-if="deliveryDegraded"
-      color="warning"
-      :title="t('logDeliveryDegraded')"
-      :description="t('logDeliveryDegradedHelp')"
-    />
+    <UAlert v-if="deliveryIssues.length" color="warning" :title="t('logDeliveryDegraded')">
+      <template #description>
+        <p>{{ t('logDeliveryDegradedHelp') }}</p>
+        <ul class="mt-1 list-disc ps-4">
+          <li v-for="issue in deliveryIssues" :key="issue">{{ issue }}</li>
+        </ul>
+      </template>
+    </UAlert>
     <p class="text-sm text-muted">{{ t('flowHelp') }}</p>
     <section
       class="overflow-hidden rounded-lg border border-default"

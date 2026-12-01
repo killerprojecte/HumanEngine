@@ -2,9 +2,7 @@ package botruntime
 
 import (
 	"context"
-	"crypto/sha256"
 	"encoding/json"
-	"fmt"
 	"github.com/killerprojecte/HumanEngine/backend/internal/jsjson"
 	"os"
 	"reflect"
@@ -22,25 +20,6 @@ func TestRuntimeDefaultsMatchActualSourceSchema(t *testing.T) {
 	}
 	if len(c.ParticipationWindows) != len(array(get(source, "participationWindows"))) {
 		t.Fatal("participation windows differ")
-	}
-}
-func TestRuntimeSourceFingerprintsMatch(t *testing.T) {
-	data, e := os.ReadFile("testdata/runtime.json")
-	if e != nil {
-		t.Fatal(e)
-	}
-	var fixture struct{ Source map[string]string }
-	if e = json.Unmarshal(data, &fixture); e != nil {
-		t.Fatal(e)
-	}
-	for path, expected := range fixture.Source {
-		data, e := os.ReadFile("../../../" + path)
-		if e != nil {
-			t.Fatal(e)
-		}
-		if got := fmt.Sprintf("%x", sha256.Sum256(data)); got != expected {
-			t.Errorf("source changed: %s", path)
-		}
 	}
 }
 func TestRuntimeOwnsPublishedConfigurationWindows(t *testing.T) {

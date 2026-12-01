@@ -1,8 +1,15 @@
 # Docker Compose and GHCR
 
-The official image is `ghcr.io/killerprojecte/humanengine`. The container workflow builds Linux **amd64** with Node **24.22.1 LTS** on Debian bookworm, checks the application, starts the exact candidate with Compose, and only then publishes it. ARM64 is not yet a verified image target. Build and runtime use the same Node/libc ABI; native SQLite, sqlite-vec and sharp are exercised inside the final image, not just on the build host.
+The container workflow builds the writable Go host for Linux **amd64** on Debian
+Trixie. It tests the exact image with Compose before any publication. The Go
+host serves the Nuxt UI and API; Node 24.22.1 is available for legacy V1 workers,
+not as the application server. ARM64 is not yet a verified image target.
 
-`latest` follows successful master builds. For reproducible updates, select the full `sha-<commit>` tag or the immutable digest printed in the workflow summary. Do not infer successful publication from a commit alone: check the Container workflow outcome.
+The existing `latest` tag remains the TypeScript image during the opt-in Go
+rollout. Select a verified Go image by its full `sha-<commit>` tag or immutable
+digest when published. Check that the Container workflow actually published
+it; a passing build alone does not publish an image. The TypeScript source is
+retained on [`legacy`](https://github.com/killerprojecte/HumanEngine/tree/legacy).
 
 ## Start
 
@@ -28,8 +35,29 @@ A new GHCR package is private by default; this project does not change its visib
 - The separate `humanengine-authority` volume holds `/app/authority`, selected by `HUMANENGINE_RECOVERY_AUTHORITY_DIRECTORY`. Retain **both** volumes across upgrades, using the same Compose project and absolute mount paths. Authority records are private recovery metadata, not a replaceable cache. An old database copy cannot prove that later deletions never happened, and a matching old authority copy does not prove freshness. See [recovery authority custody](recovery-authority.md#container-deployment-custody).
 - The image runs as the unprivileged `node` user, with a read-only root filesystem, writable data and independent authority volumes and temporary directory, dropped capabilities and no privilege escalation. Named volumes receive the image directory's ownership. Existing bind mounts must be writable by UID/GID 1000; do not solve a permission error by running the application as root.
 - The authenticated health check queries `/api/status` without printing its token. Unauthenticated API access remains rejected; no separate unauthenticated management endpoint is added. Compose sends SIGTERM and gives the engine 30 seconds to drain shutdown.
-- Builtin SnowLuma configuration and encrypted tokens stay in SQLite; enter tokens directly in its plugin settings. Legacy environment references are optional. A WebSocket URL using `127.0.0.1` refers to the **container**, not the Docker host: configure a reachable private endpoint appropriate to your platform. No host network mode or automatic platform connection is enabled.
+- SnowLuma configuration and encrypted tokens stay in SQLite; enter tokens directly in its plugin settings. Legacy environment references are optional. A WebSocket URL using `127.0.0.1` refers to the **container**, not the Docker host: configure a reachable private endpoint appropriate to your platform. No host network mode or automatic platform connection is enabled.
 - Trusted local `.mjs` plugins are intentionally excluded from images. To use them, create a host plugin directory, enable the documented read-only `/app/plugins` mount in Compose, and list filenames in `HUMANENGINE_PLUGINS`. Untrusted plugins remain unsupported. Static custom-page assets must be included in a reviewed custom build's `public` directory.
+
+## Move an existing installation to Go
+
+Before switching an installation that uses SnowLuma, mount its independent
+package read-only at `/app/plugins` and include its manifest in the
+comma-separated `HUMANENGINE_PLUGINS` (for example, `snowluma-http.v2.json`).
+Retain any existing entries. The Go image does not embed SnowLuma or the
+other platform/utility packages. For a local build from this source, build the
+package separately with `make -C backend wasm-snowluma-http-preview
+SNOW_HTTP_PACKAGE_DIR=/absolute/path/to/plugins`; it produces a manifest
+and WASM file. See [the plugin packaging guide](../backend/docs/plugin-management.md)
+for the other independent packages. Do not delete or re-enter existing saved
+tokens merely to switch runtimes.
+
+For a normal enrolled installation, keep the same Compose service, data and
+authority mounts, and `/app/data/humanengine.sqlite`. Set only the chosen Go
+image reference after the plugin setup and run `docker compose pull` followed
+by `docker compose up -d --no-build`. Test on a disposable matching copy
+first. For rollback, stop Go and restore the existing pinned TypeScript image
+reference; retain the data and authority created by the upgrade. Do not run
+Go and TypeScript against the same writable installation concurrently.
 
 ## Update, stop, and local build
 
@@ -39,7 +67,7 @@ An existing pre-gate database can report `recovery_legacy_enrollment_required` o
 upgrade. This is a database safety gate, not an image-pull failure. Do not delete
 the database or authority to make startup succeed. Follow the
 [one-time stopped-service enrollment procedure](recovery-authority.md#one-time-upgrade-of-a-pre-gate-live-database)
-using the bundled `.output/server/recovery-authority.mjs` in the upgraded image.
+using the bundled `.output/server/recovery-authority.mjs` in the pinned TypeScript image before switching to Go.
 Only the current live pre-gate database may be deliberately enrolled; an already
 enrolled database with missing or mismatched authority requires recovery review,
 not new enrollment. Earlier production images did not include this maintenance
@@ -53,7 +81,7 @@ docker compose up -d --no-build
 docker compose ps
 ```
 
-To build reviewed source locally instead of pulling, set `HUMANENGINE_IMAGE=humanengine:local` in `.env`, then run `docker compose build` and `docker compose up -d --pull never`. Build context excludes local data, secrets and plugins. The build stage has compiler tools for native fallback; the runtime contains the built server, bundled offline enrollment/export entrypoint and required native packages, not the Nuxt build toolchain or `tsx`.
+To build reviewed source locally instead of pulling, set `HUMANENGINE_IMAGE=humanengine:local` in `.env`, then run `docker compose build` and `docker compose up -d --pull never`. Build context excludes local data, secrets and plugins. The build stage has compiler tools for native fallback; the Go runtime contains the Go server, static UI, native dependencies and support for lazy V1 workers, not the Nuxt build toolchain. Use the pinned TypeScript image for its offline enrollment/export entrypoint.
 
 ### Existing Compose installation using a data bind mount
 
@@ -100,9 +128,26 @@ to pull the selected image, stop every writer, privately cold-back up the actual
 live data, check permissions, enroll once and restart. Never run
 `docker compose down --volumes` as part of this procedure.
 
+## Go candidate rehearsal for an existing data bind
+
+Use an isolated copy of the original Compose service, data and matching authority.
+The production Go image defaults to the legacy paths and port. Do not overlay
+the development preview stack over the original service: it uses different port,
+database and authority defaults. Stop all writers before switching, and keep the
+original pinned TypeScript image and settings for rollback.
+
+If you use SnowLuma, check its transport and the saved-credential indicators in the current TypeScript settings before copying the database. WebSocket needs the action credential; signed HTTP needs the action and event-signing credentials. A working TypeScript connection is not enough: it can still be using legacy environment references that the independent Go package does not read. If a required credential is not saved, enter it in TypeScript's existing write-only settings, verify the indicator and reconnect before taking the cold copy. Keep the same data, credential key, and authority for rollback. No credential values are needed in the rehearsal report.
+
+The hosted rehearsal boots an external-only Go image with an empty catalog on a disposable copy of the original resource layout. It then mounts one read-only package per installed ID, converts synthetic SnowLuma environment references to saved credentials in TypeScript, and verifies the credentials through a signed loopback exchange in Go without those environment variables. The pinned TypeScript image also reconnects after rollback without them. It checks that all legs retain the same data path, authority, and port and never create a parallel `main.sqlite`. Run the Container workflow on a pull request or on the main branch to repeat
+the rehearsal. For a release, dispatch Container from `master` with
+`publish=true`. Only that run pushes the tested `sha-<commit>` tag and verifies
+its registry digest. It does not update `latest` or deploy to a host.
+
 ## Verification and limits
 
-`node scripts/container-smoke.mjs <locally-loaded-image>` creates a uniquely named disposable Compose project. It verifies authenticated health, unauthenticated rejection, nonroot native SQLite/vector/image processing, settings and media persistence through restart **and recreation**, and graceful shutdown. Cleanup removes only that test project's volume. The workflow publishes the exact tested image, pulls its registry digest back, and checks its image identity before advancing `latest`.
+The hosted workflow builds and loads a real image before running the Compose
+rehearsal described above. The disposable rehearsal does not write to a live
+installation or publish independent plugin packages.
 
 Local authoring environments without Docker cannot claim local container execution; the GitHub-hosted workflow provides the actual image/Compose run. Live provider and QQ compatibility remain separate checks. Upstream dependency risks and observed production exposure are tracked in [security notes](../SECURITY.md), not represented as a clean audit.
 

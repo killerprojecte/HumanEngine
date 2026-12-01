@@ -138,3 +138,19 @@ test('planner policy failures and stage budgets have specific advice in all loca
     /未捕获底层原因/,
   )
 })
+
+test('Go runtime failure codes are shown instead of cause_not_captured', () => {
+  for (const locale of ['en', 'zh-CN', 'zh-TW']) {
+    const stream = diagnosticLines(
+      {
+        level: 'error',
+        reason: 'provider_stream_invalid',
+        causeCode: 'provider_stream_invalid_json',
+      },
+      locale,
+    )
+    assert.match(stream[0]!, /\[provider_stream_invalid_json\]/)
+    const stage = diagnosticLines({ status: 'failed', failureCode: 'grounding_rejected' }, locale)
+    assert.match(stage[0]!, /\[grounding_rejected\]/)
+  }
+})

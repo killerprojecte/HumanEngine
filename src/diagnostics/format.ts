@@ -32,6 +32,8 @@ export interface ReadableError {
 }
 export type ReadableLog = Partial<Log> &
   ReadableError & {
+    causeCode?: string
+    failureCode?: string
     rootCause?: ReadableError
     causes?: ReadableError[]
   }
@@ -43,7 +45,7 @@ export function diagnosticLines(log: ReadableLog, locale = 'zh-CN'): string[] {
     catalog = flowCatalog(language)
   const root =
     log.rootCause ??
-    (log.errorType || log.errorCode || log.errorMessage
+    (log.errorType || log.errorCode || log.errorMessage || log.causeCode || log.failureCode
       ? log
       : log.level === 'error' || log.status === 'failed'
         ? { errorType: 'UnknownError', errorCode: 'cause_not_captured' }
@@ -51,6 +53,8 @@ export function diagnosticLines(log: ReadableLog, locale = 'zh-CN'): string[] {
   if (!root) return []
   const code =
     root.errorCode ??
+    log.causeCode ??
+    log.failureCode ??
     root.systemCode ??
     (root.httpStatus ? `provider_http_${root.httpStatus}` : undefined)
   const translated = localizedError(code, language)

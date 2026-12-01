@@ -1,0 +1,127 @@
+package recovery
+
+import (
+	"context"
+	"database/sql"
+	"errors"
+	"github.com/killerprojecte/HumanEngine/backend/internal/quiescence"
+	"github.com/killerprojecte/HumanEngine/backend/internal/storage"
+	"sync"
+)
+
+// ReadPublisher isolates HTTP snapshot checkout and the authority verification
+// connection from the application's writer pool/mutex. It does NOT bypass the
+// publication fence or treat an old head as reusable authorization. Authority
+// changes still invalidate the verification cache and may require a full audit.
+type ReadPublisher struct {
+	originMain      *sql.DB
+	originAuthority *Authority
+	main            *sql.DB
+	authority       *Authority
+	work            quiescence.Group
+	finish          sync.Once
+	closeErr        error
+}
+
+func NewReadPublisher(ctx context.Context, main *sql.DB, authority *Authority) (*ReadPublisher, error) {
+	return NewReadPublisherWithInitializer(ctx, main, authority, nil)
+}
+
+// NewReadPublisherWithInitializer attaches a pool-private physical connection
+// hook. It does not change publication fences, admission, or writer ownership.
+func NewReadPublisherWithInitializer(ctx context.Context, main *sql.DB, authority *Authority, initialize storage.ConnectionInitializer) (*ReadPublisher, error) {
+	if main == nil || authority == nil {
+		return nil, errors.New("recovery_read_owner_required")
+	}
+	rows, err := main.QueryContext(ctx, "PRAGMA database_list")
+	if err != nil {
+		return nil, err
+	}
+	path := ""
+	for rows.Next() {
+		var seq int
+		var name, file string
+		if err = rows.Scan(&seq, &name, &file); err != nil {
+			break
+		}
+		if name == "main" {
+			path = file
+		}
+	}
+	err = errors.Join(err, rows.Err(), rows.Close())
+	if err != nil {
+		return nil, err
+	}
+	if path == "" {
+		return nil, errors.New("recovery_read_disk_owner_required")
+	}
+	readMain, err := storage.OpenExistingInitialized(path, false, initialize)
+	if err != nil {
+		return nil, err
+	}
+	readAuthority, err := Open(ctx, authority.path)
+	if err != nil {
+		readMain.Close()
+		return nil, err
+	}
+	r := &ReadPublisher{originMain: main, originAuthority: authority, main: readMain, authority: readAuthority}
+	// Verify exact path/gate/head binding before exposure. No successful read
+	// permissions survive this transaction; every Publish repeats current checks.
+	err = r.Publish(ctx, func(*sql.Conn) ([]byte, error) { return nil, nil }, func([]byte) error { return nil })
+	if err != nil {
+		r.CloseAndWait(context.Background())
+		return nil, err
+	}
+	return r, nil
+}
+func (r *ReadPublisher) OwnedBy(main *sql.DB, authority *Authority) bool {
+	return r != nil && r.originMain == main && r.originAuthority == authority
+}
+func (r *ReadPublisher) Publish(ctx context.Context, read func(*sql.Conn) ([]byte, error), emit func([]byte) error) error {
+	return r.PublishWithGate(ctx, func(conn *sql.Conn, _ Gate) ([]byte, error) {
+		return read(conn)
+	}, emit)
+}
+
+// PublishWithGate passes the verified gate from the projection's own WAL snapshot.
+// Each publication still checks the current authority and validates again before emit.
+func (r *ReadPublisher) PublishWithGate(ctx context.Context, read func(*sql.Conn, Gate) ([]byte, error), emit func([]byte) error) error {
+	done, ok := r.work.Start()
+	if !ok {
+		return errors.New("recovery_read_publisher_closed")
+	}
+	defer done()
+	return r.authority.publish(ctx, r.main, read, emit)
+}
+
+// AwaitLocalIntent is for an HTTP read that has not published anything. It
+// waits only for this installation's known in-process intent, after the failed
+// read has released its connections and authority lock. A crash, foreign writer,
+// or unknown divergence is not retried. A caller must revalidate on a new read.
+func (r *ReadPublisher) AwaitLocalIntent(ctx context.Context, err error) bool {
+	var ahead *authorityHeadAhead
+	if !errors.As(err, &ahead) {
+		return false
+	}
+	flight := r.originAuthority.intent.Load()
+	if flight == nil {
+		return false
+	}
+	if expected := flight.expected.Load(); expected == nil || *expected != ahead.head {
+		return false
+	}
+	select {
+	case <-flight.done:
+		return flight.committed && ctx.Err() == nil
+	case <-ctx.Done():
+		return false
+	}
+}
+
+func (r *ReadPublisher) CloseAndWait(ctx context.Context) error {
+	if err := r.work.Wait(ctx); err != nil {
+		return err
+	}
+	r.finish.Do(func() { r.closeErr = errors.Join(r.authority.Close(), r.main.Close()) })
+	return r.closeErr
+}

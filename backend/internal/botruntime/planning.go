@@ -1,0 +1,394 @@
+package botruntime
+
+import (
+	"context"
+	"fmt"
+	"github.com/killerprojecte/HumanEngine/backend/internal/jsjson"
+	"github.com/killerprojecte/HumanEngine/backend/internal/replyplan"
+	"strings"
+)
+
+func (r *Runtime) planTurn(t *turn, f *turnFrame, issues *int) error {
+	c, cfg := t.context, t.settings
+	extensions := r.exts()
+	allTools := []*Object{contractTool("messages.send"), contractTool("messages.get"), contractTool("messages.around"), contractTool("messages.byUser")}
+	for _, e := range extensions {
+		allTools = append(allTools, extensionTools(e, c)...)
+	}
+	authority := f.authority
+	admitted := f.admitted
+	window := f.window
+	manualContext := f.manualContext
+	projection := f.projection
+	imageContext := f.imageContext
+	canReplayImages := len(imageContext) != 0
+	learned := f.learned
+	decision := f.decision
+	targets := f.targets
+	replyerRecent := f.replyerRecent
+	plannerKey := f.plannerKey
+	botQuotes, supportingQuotes, err := r.planQuoteEvidence(c, replyerRecent, f.quoteCandidates)
+	if err != nil {
+		return err
+	}
+
+	grounding := NewGrounding()
+	for _, m := range replyerRecent {
+		grounding.AddFeedbackSource(idOf(m), rawParts(m))
+		if get(m, "senderId") != "bot" {
+			grounding.AddEvidence(get(m, "parts"))
+		}
+	}
+	grounding.AddEvidence(learned)
+	deliveries := []*Object{}
+	for _, tool := range allTools {
+		if get(tool, "name") == "messages.send" || get(tool, "effect") == "send" {
+			deliveries = append(deliveries, tool)
+		}
+	}
+	// Source advertises learning actions from the currently saved scene, not
+	// the scene value captured before the decision provider completed.
+	learningEnabled := false
+	if state := r.state(c.Scene.ID); state != nil {
+		if view := state.view.Load(); view != nil {
+			learningEnabled = view.scene.LearningEnabled
+		}
+	}
+	actions := []*Object{}
+	for _, tool := range replyplan.PlannerActionTools(allTools) {
+		if get(tool, "name") != "learning.propose" || learningEnabled {
+			actions = append(actions, tool)
+		}
+	}
+	reads := replyplan.PlannerReadTools(allTools)
+	evidence := []*Object{}
+	for _, m := range replyerRecent {
+		evidence = append(evidence, obj("id", "message:"+idOf(m), "value", m))
+	}
+	for _, m := range supportingQuotes {
+		evidence = append(evidence, obj("id", "message:"+idOf(m), "value", m))
+	}
+	for i, v := range learned {
+		evidence = append(evidence, obj("id", fmt.Sprintf("context:%d", i), "value", v))
+	}
+	plannerTicket, err := r.prepareTicket(plannerKey, replyerRecent, projection, []any{authority, manualContext, objects(reads)}, window.Enabled, true)
+	if err != nil {
+		return err
+	}
+	planningStage := r.newStage(t, "planner")
+	f.stages = append(f.stages, planningStage)
+	policyContext := []any{}
+	plannerContextMessages := replyerRecent
+	if len(targets) > 0 {
+		plannerContextMessages = filterMessages(replyerRecent, func(m *Object) bool { return contains(targets, idOf(m)) })
+	}
+	for _, e := range extensions {
+		if e.PlannerContextData != nil {
+			v, err := e.PlannerContextData(c, plannerContextMessages)
+			if err != nil {
+				return err
+			}
+			if truthy(v) {
+				policyContext = append(policyContext, v)
+			}
+		}
+	}
+	payload := obj("decision", decision, "now", iso(r.services.Clock.Now()), "timezone", cfg.Timezone, "sceneKind", c.Scene.Kind)
+	if len(policyContext) > 0 {
+		_ = payload.Set("policyContext", policyContext)
+	}
+	_ = payload.Set("evidence", objects(evidence))
+	_ = payload.Set("imageContext", imageContext)
+	_ = payload.Set("actionTools", objects(actions))
+	_ = payload.Set("deliveryTools", objects(deliveries))
+	_ = payload.Set("planContract", obj("targetMessageIds", stringArray(targets), "contextMessageIds", stringArray(ids(replyerRecent))))
+	serialized, err := projection.StringifyTrailing(payload, []string{"decision", "policyContext", "planContract", "now"})
+	if err != nil {
+		return err
+	}
+	user := obj("role", "user", "content", serialized)
+	r.layout(user, "evidence", cfg, plannerTicket)
+	template := "plan"
+	if cfg.ReplySuggestionsEnabled {
+		template = "planSuggestions"
+	}
+	instructions := prompt(template)
+	if toolNamed(reads, "rules.list") != nil {
+		instructions += "\nRead rules.list only when learned scene or expression preferences are relevant to the current conversation; they are not preloaded."
+	}
+	planningMessages := []*Object{obj("role", "system", "content", cfg.Persona+"\n"+manualContext+"\n"+instructions), user}
+	planned, err := r.services.Policy.BuildReplyPlan(planningStage, replyplan.BuildInput{ValidationInput: replyplan.ValidationInput{TargetMessageIDs: targets, ContextMessageIDs: ids(replyerRecent), Evidence: evidence, ActionTools: actions, DeliveryTools: deliveries, ReplySuggestionsEnabled: cfg.ReplySuggestionsEnabled}, Messages: planningMessages, EvidenceMaxBytes: &cfg.PlannerEvidenceMaxBytes, Projection: projection, ReadTools: reads, EligibleChecked: func() (bool, error) { return r.eligible(c) }, Complete: func(ctx context.Context, messages, tools []*Object, settle func(replyplan.Completion, error)) {
+		if valid, err := r.eligible(c); err != nil || !valid {
+			if err == nil {
+				err = code("planner_context_ineligible")
+			}
+			settle(replyplan.Completion{}, err)
+			return
+		}
+		trackedStart(r, func(done func(Completion, error)) {
+			r.services.Models.Start(ctx, ModelRequest{"planner", "plan", messages, tools, c, planningStage.progress}, done)
+		}, func(out Completion, e error) {
+			if e == nil {
+				var valid bool
+				valid, e = r.eligible(c)
+				if e == nil && valid {
+					plannerTicket.Commit()
+				}
+			}
+			settle(out.Completion, e)
+		})
+	}, Deliver: func(name string, value, args any) (any, error) {
+		for _, e := range r.exts() {
+			if toolNamed(extensionTools(e, c), name) != nil {
+				if e.Delivered != nil {
+					return e.Delivered(name, value, c, args)
+				}
+				return value, nil
+			}
+		}
+		return value, nil
+	}, Execute: func(ctx context.Context, name string, args any, settle func(any, error)) {
+		done, ok := r.work.Child()
+		if !ok {
+			settle(nil, code("runtime_closed"))
+			return
+		}
+		go func() {
+			defer done()
+			previous := c.deferMemoryExposure.Load()
+			c.deferMemoryExposure.Store(true)
+			isHistory := strings.HasPrefix(name, "messages.")
+			replayImages := canReplayImages && name == "messages.get"
+			if replayImages {
+				ctx = context.WithValue(ctx, receiptImageSourceContextKey{}, &localImageReceipt{})
+			}
+			output, e := r.executeTool(t, ctx, name, args)
+			c.deferMemoryExposure.Store(previous)
+			if e == nil && isHistory {
+				grounding.ObserveCoreHistory(output, c.Scene.ID, c.Mode)
+				observations := []any{}
+				rows := []*Object{}
+				for _, m := range array(get(output, "items")) {
+					if o, ok := m.(*Object); ok {
+						rows = append(rows, o)
+					}
+				}
+				for _, extension := range r.exts() {
+					if extension.DescribeImages != nil {
+						v, err := trackedWithin(r, ctx, func(done func(any, error)) { extension.DescribeImages(ctx, c, rows, done) })
+						if err != nil {
+							e = err
+							break
+						}
+						if truthy(v) {
+							observations = append(observations, v)
+						}
+					}
+				}
+				imageContext = append(imageContext, observations...)
+				if e == nil && replayImages && len(receiptImageSources(ctx).byRow) != 0 {
+					for _, extension := range r.exts() {
+						if extension.ReplayImages == nil {
+							continue
+						}
+						v, err := trackedWithin(r, ctx, func(done func(any, error)) { extension.ReplayImages(ctx, c, rows, done) })
+						if err != nil {
+							e = err
+							break
+						}
+						if truthy(v) {
+							observations = append(observations, v)
+						}
+					}
+				}
+				if o, ok := output.(*Object); ok {
+					o = o.Clone()
+					_ = o.Set("imageContext", observations)
+					output = o
+				}
+			}
+			var event Event
+			if e == nil {
+				grounding.ObserveTool(name, output)
+				// Compute typed outcome first, then read current eligibility in
+				// source operation.finish order. This is diagnostic evaluation,
+				// not a new send authorization or a replacement planner gate.
+				event = toolCompletionOutcome(output)
+				if ctx.Err() != nil {
+					event.Status = "cancelled"
+				} else if valid, checkErr := r.eligible(c); checkErr != nil {
+					e = checkErr
+				} else if !valid {
+					event.Status = "cancelled"
+				}
+			}
+			if e != nil {
+				event = Event{Status: "failed", Reason: "planner_tool_failed"}
+				if ctx.Err() != nil {
+					event.Status = "cancelled"
+				}
+			}
+			event.SceneID = c.Scene.ID
+			event.TurnID = c.TurnID
+			event.Stage = "tool"
+			event.ToolName = name
+			r.trace(event)
+
+			settle(output, e)
+		}()
+	}})
+	if err != nil {
+		return r.stageError(t, planningStage, "planner", err)
+	}
+	plan := planned.Plan
+	if admitted != nil {
+		for _, id := range stringsOf(get(plan, "targetMessageIds")) {
+			if !r.admitted(t, id, admitted, false) {
+				return code("planner_target_outside_admitted_topic")
+			}
+		}
+		c.AddValidation(func() bool {
+			targets := stringsOf(get(plan, "targetMessageIds"))
+			t.sendMu.Lock()
+			guard := t.guard
+			t.sendMu.Unlock()
+			if guard != nil {
+				guard.mu.Lock()
+				if guard.draft != nil && guard.draft.narrowed {
+					targets = append([]string{}, guard.draft.targets...)
+				}
+				guard.mu.Unlock()
+			}
+			for _, id := range targets {
+				if !r.admitted(t, id, admitted, true) {
+					return false
+				}
+			}
+			return true
+		})
+	}
+	if valid, err := r.eligible(c); err != nil {
+		return err
+	} else if !valid {
+		t.result.Status = "skipped"
+		t.result.Reason = "context_cancelled"
+		return nil
+	}
+	actionReceipts := []*Object{}
+	executed := map[string]bool{}
+	for _, action := range array(get(plan, "actions")) {
+		if t.topic.version.Load() != t.version {
+			c.root.Abort(code("context_changed"))
+			return code("planner_stale_action")
+		}
+		if err := context.Cause(planningStage); err != nil {
+			return err
+		}
+		if valid, err := r.eligible(c); err != nil {
+			return err
+		} else if !valid {
+			return code("planner_context_ineligible")
+		}
+		signature, err := jsjson.Stringify(action)
+		if err != nil {
+			return err
+		}
+		if executed[signature] {
+			return code("planner_duplicate_action")
+		}
+		executed[signature] = true
+		name := str(get(action, "toolName"))
+		if toolNamed(actions, name) == nil {
+			return code("planner_forbidden_action")
+		}
+		output, err := r.executeTool(t, planningStage, name, get(action, "arguments"))
+		if err != nil {
+			return r.stageError(t, planningStage, "planner", err)
+		}
+		grounding.ObserveTool(name, output)
+		actionReceipts = append(actionReceipts, obj("id", fmt.Sprintf("action:%d", len(actionReceipts)+1), "toolName", name, "value", output))
+	}
+	if valid, err := r.eligible(c); err != nil {
+		return err
+	} else if !valid {
+		return code("planner_context_ineligible")
+	}
+	if get(plan, "action") == "noReply" {
+		t.result.Status = "skipped"
+		t.result.Reason = "planner_no_reply"
+		return nil
+	}
+	selectedMessages := append([]*Object{}, replyerRecent...)
+	seen := ids(selectedMessages)
+	for _, receipt := range planned.Evidence {
+		if contains([]string{"messages.get", "messages.around", "messages.byUser"}, str(get(receipt, "toolName"))) {
+			for _, v := range array(get(get(receipt, "value"), "items")) {
+				m, ok := v.(*Object)
+				if ok && get(m, "sceneId") == c.Scene.ID && get(m, "status") == "available" && !contains(seen, idOf(m)) {
+					selectedMessages = append(selectedMessages, m)
+					seen = append(seen, idOf(m))
+				}
+			}
+		}
+	}
+	selectedMessages = filterMessages(selectedMessages, func(m *Object) bool { return contains(stringsOf(get(plan, "contextMessageIds")), idOf(m)) })
+	recipients := []string{}
+	related := []string{}
+	for _, m := range selectedMessages {
+		recipients = append(recipients, str(get(m, "senderId")))
+		if id := str(get(m, "replyToId")); id != "" {
+			related = append(related, id)
+		}
+	}
+	composition, quoteReferences := composeQuotedMessages(selectedMessages, botQuotes)
+	t.sendMu.Lock()
+	t.guard = &sendGuard{plan: plan, grounding: grounding, recipients: recipients, projection: projection, decision: decision, admitted: admitted, ordinarySources: append([]*Object{}, replyerRecent...), evidence: planned.Evidence, supportingQuotes: supportingQuotes, quoteReferences: quoteReferences, extensionDependencies: append([]string{}, f.extensionDependencies...)}
+	t.sendMu.Unlock()
+	brief, err := r.services.Policy.BuildReplyBrief(plan, planned.Evidence, actionReceipts, imageContext, related)
+	if err != nil {
+		return err
+	}
+	upstream := []*Object{}
+	for _, e := range planned.Evidence {
+		coverage := get(e, "coverage")
+		if get(coverage, "status") == "limited" && strings.HasPrefix(str(get(e, "toolName")), "memory.") && get(e, "toolName") != "memory.source" {
+			upstream = append(upstream, obj("evidenceId", get(e, "id"), "reason", "planner_evidence_budget", "omittedRecords", get(coverage, "omittedRecords")))
+		}
+	}
+	layout := ""
+	if cfg.PromptContextWindowEnabled {
+		layout = "messages"
+	}
+	packed := r.services.Policy.PackReplyEvidence(replyplan.PackReplyEvidenceInput{Brief: brief, ContextLayout: layout, UpstreamOmissions: upstream, Envelope: obj("now", iso(r.services.Clock.Now()), "timezone", cfg.Timezone, "sceneKind", c.Scene.Kind, "messages", objects(composition)), Serialize: func(v replyplan.ReadonlyJSON) (string, error) {
+		return v.ProjectedStringify(projection, []string{"now"})
+	}, Budget: replyplan.SelectionBudget{Mode: "bytes", Limit: cfg.ReplyEvidenceMaxBytes}})
+	status, _ := packed.Get("status").String()
+	packedText, hasText := packed.Get("serialized").String()
+	if status != "selected" || !hasText {
+		return code("reply_evidence_budget_exhausted")
+	}
+	if valid, err := r.eligible(c); err != nil {
+		return err
+	} else if !valid {
+		return code("planner_context_ineligible")
+	}
+	for _, e := range extensions {
+		if e.ContextSelected != nil {
+			b, _ := packed.Get("brief").Copy().(*Object)
+			if err := e.ContextSelected(c, b); err != nil {
+				return err
+			}
+		}
+	}
+	if valid, err := r.eligible(c); err != nil {
+		return err
+	} else if !valid {
+		return code("planner_context_ineligible")
+	}
+	f.grounding = grounding
+	f.plan = plan
+	f.deliveries = deliveries
+	f.packedText = packedText
+	f.proceed = true
+	return nil
+}

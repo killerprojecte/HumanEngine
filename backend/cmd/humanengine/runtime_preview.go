@@ -28,7 +28,7 @@ import (
 )
 
 type runtimeConfig struct {
-	authority, vector, images, node, pluginRoot, timezone, locale, uiRoot string
+	authority, vector, images, node, pluginRoot, packagedPluginRoot, timezone, locale, uiRoot string
 }
 
 func runtimeFlags(flags *flag.FlagSet) *runtimeConfig {
@@ -38,6 +38,7 @@ func runtimeFlags(flags *flag.FlagSet) *runtimeConfig {
 	flags.StringVar(&c.images, "image-library", "", "absolute pinned libvips library path for runtime preview")
 	flags.StringVar(&c.node, "node", "node", "Node executable for lazy V1 plugin workers")
 	flags.StringVar(&c.pluginRoot, "plugin-root", "", "existing local plugin directory for runtime preview")
+	flags.StringVar(&c.packagedPluginRoot, "packaged-plugin-root", "", "read-only directory of image-supplied V2 plugin packages")
 	flags.StringVar(&c.timezone, "source-timezone", "UTC", "source installation IANA timezone")
 	flags.StringVar(&c.locale, "locale", "en-US", "native source collation locale")
 	flags.StringVar(&c.uiRoot, "ui-root", "", "static Nuxt output directory for the same-origin preview")
@@ -130,7 +131,8 @@ func runtimeOpenFailure(err error) error {
 func startupCode(err error) string {
 	switch err.Error() {
 	case "installation_writer_busy", "recovery_legacy_enrollment_required", "recovery_authority_missing",
-		"recovery_authority_head_changed", "recovery_quarantined_or_unsupported", "secret_security_schema_unsupported":
+		"recovery_authority_head_changed", "recovery_quarantined_or_unsupported", "secret_security_schema_unsupported",
+		"packaged_plugin_directory_unreadable", "packaged_plugin_manifest_invalid":
 		return err.Error()
 	}
 	switch wrapped := err.(type) {
@@ -214,6 +216,7 @@ func (c runtimeConfig) preflight(ctx context.Context, database string) (app.Opti
 	}
 	options.Installation = installation.Options{Database: db, AuthorityDirectory: authority, VectorExtension: c.vector, SourceTimezone: c.timezone}
 	options.Locale, options.Node, options.PluginRoot = c.locale, node, root
+	options.PackagedPluginRoot = c.packagedPluginRoot
 	return options, nil
 }
 

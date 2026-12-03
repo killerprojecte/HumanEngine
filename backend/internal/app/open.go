@@ -52,7 +52,8 @@ type Options struct {
 	relationExposurePort                                              func(*Application, Owners) (*memoryservice.ExposurePort, error)
 	Installation                                                      installation.Options
 	ImageLibrary, Locale, MemeDirectory, PluginRoot, Node, AdminToken string
-	// Entries are installed local V1 modules, relative to PluginRoot. Registration
+	PackagedPluginRoot                                                string
+	// Entries are installed local plugin manifests or V1 modules, relative to PluginRoot. Registration
 	// never enables an unconfigured plugin or replays durable source events.
 	Entries     []string
 	Builtins    []string

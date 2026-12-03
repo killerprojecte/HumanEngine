@@ -34,10 +34,19 @@ type V2AdapterResolver func(V2AdapterDescriptor) (V2AdapterBinding, error)
 // RegisterExternalV2 resolves an explicitly configured manifest within the
 // plugin root again when a generation starts.
 func (m *Manager) RegisterExternalV2(entry string, resolve V2AdapterResolver) error {
+	return m.registerV2(m.root, entry, resolve, false)
+}
+
+// RegisterPackagedV2 loads an image-supplied package, not a statically linked guest.
+func (m *Manager) RegisterPackagedV2(root, entry string, resolve V2AdapterResolver) error {
+	return m.registerV2(root, entry, resolve, true)
+}
+
+func (m *Manager) registerV2(directory, entry string, resolve V2AdapterResolver, packaged bool) error {
 	if !filepath.IsLocal(entry) || !strings.HasSuffix(entry, ".v2.json") {
 		return errors.New("invalid_local_plugin_path")
 	}
-	root, err := os.OpenRoot(m.root)
+	root, err := os.OpenRoot(directory)
 	if err != nil {
 		return err
 	}
@@ -130,7 +139,7 @@ func (m *Manager) RegisterExternalV2(entry string, resolve V2AdapterResolver) er
 	}
 	return m.registerWASM(BuiltinDescriptor{
 		Manifest: wire, LoadArtifact: func() ([]byte, error) {
-			root, err := os.OpenRoot(m.root)
+			root, err := os.OpenRoot(directory)
 			if err != nil {
 				return nil, err
 			}
@@ -144,7 +153,7 @@ func (m *Manager) RegisterExternalV2(entry string, resolve V2AdapterResolver) er
 			}
 			return artifact, nil
 		}, Start: binding.Start, Policy: binding.Policy,
-	}, false)
+	}, packaged)
 }
 
 // A schema-form send hook has no credential policy. Do not accept secret

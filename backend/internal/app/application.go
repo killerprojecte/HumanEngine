@@ -335,11 +335,14 @@ func assemble(ctx context.Context, owners Owners, options Options, collator *top
 			return app, err
 		}
 	}
+	resolveAdapter := app.externalAdapterResolver(owners)
+	if err = app.registerPackagedPlugins(options.PackagedPluginRoot, resolveAdapter); err != nil {
+		return app, err
+	}
 	entries, err := localEntries(ctx, owners, options)
 	if err != nil {
 		return app, err
 	}
-	resolveAdapter := app.externalAdapterResolver(owners)
 	for _, entry := range entries {
 		if strings.HasSuffix(entry, ".v2.json") {
 			err = app.Plugins.RegisterExternalV2(entry, resolveAdapter)

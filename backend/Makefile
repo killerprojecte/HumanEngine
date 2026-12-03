@@ -366,3 +366,12 @@ WEB_READ_REQUEST_PACKAGE_DIR ?= plugins/web-read/dist/public-request
 wasm-web-read-request-package:
 	$(MAKE) wasm-web-read-get-package WEB_READ_GET_PACKAGE_DIR="$(WEB_READ_REQUEST_PACKAGE_DIR)"
 	$(PYTHON) -c 'import json,pathlib,sys; p=pathlib.Path(sys.argv[1])/"web-read.v2.json"; m=json.loads(p.read_text()); m.update(toolWire="public-request-v1", description="Public structured GET, HEAD and OPTIONS plus readable webpages. Stream encoded responses to the turn cache."); p.write_text(json.dumps(m,indent=2)+"\n")' "$(WEB_READ_REQUEST_PACKAGE_DIR)"
+
+# Image-owned packages: update with the image without linking any guest into the host.
+.PHONY: wasm-distribution-packages
+wasm-distribution-packages:
+	@test -n "$(DISTRIBUTION_PLUGIN_DIR)" || { echo "Set DISTRIBUTION_PLUGIN_DIR" >&2; exit 2; }
+	$(MAKE) wasm-snowluma-http-preview SNOW_HTTP_PACKAGE_DIR="$(DISTRIBUTION_PLUGIN_DIR)"
+	$(MAKE) wasm-typing-delay-package TYPING_DELAY_PACKAGE_DIR="$(DISTRIBUTION_PLUGIN_DIR)"
+	$(MAKE) wasm-web-read-request-package WEB_READ_REQUEST_PACKAGE_DIR="$(DISTRIBUTION_PLUGIN_DIR)"
+	$(MAKE) wasm-web-search-structured-package WEB_SEARCH_PROFILE=routed-profile.json WEB_SEARCH_STRUCTURED_PACKAGE_DIR="$(DISTRIBUTION_PLUGIN_DIR)"

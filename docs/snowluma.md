@@ -8,7 +8,9 @@ capability declarations are supplied by `OneBotProfile`. This release supplies
 
 ## Built-in plugin and compatibility
 
-SnowLuma is bundled in `src/plugins/builtin/snowluma/` and appears on the Plugins page.
+SnowLuma comes with the Go Docker image as an independent WASM package and appears
+on the Plugins page without a separate installation. The legacy TypeScript image
+uses the corresponding source plugin in `src/plugins/builtin/snowluma/`.
 It is disabled on a fresh installation. Existing stored enable state, connection
 configuration and normalized scene/message identifiers are preserved. Configure
 and explicitly enable the plugin; disabled configuration saves do not connect.

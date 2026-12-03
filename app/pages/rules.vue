@@ -343,22 +343,20 @@ const date = (at: string) => new Date(at).toLocaleString(locale.value)
 </script>
 <template>
   <div class="space-y-5">
-    <header class="flex justify-between items-start gap-4">
-      <div>
-        <h1 class="page-heading">{{ t('ruTitle') }}</h1>
-        <p class="mt-2 text-sm text-muted">{{ t('ruIntro') }}</p>
-      </div>
-      <UButton
-        class="shrink-0 whitespace-nowrap"
-        icon="i-lucide-refresh-cw"
-        variant="outline"
-        color="neutral"
-        :loading="busy && !editOpen && !hintOpen"
-        :disabled="busy || editOpen || hintOpen"
-        @click="load()"
-        >{{ t('refresh') }}</UButton
+    <WorkspacePageHeader :title="t('ruTitle')" :description="t('ruIntro')">
+      <template #actions
+        ><UButton
+          class="shrink-0 whitespace-nowrap"
+          icon="i-lucide-refresh-cw"
+          variant="outline"
+          color="neutral"
+          :loading="busy && !editOpen && !hintOpen"
+          :disabled="busy || editOpen || hintOpen"
+          @click="load()"
+          >{{ t('refresh') }}</UButton
+        ></template
       >
-    </header>
+    </WorkspacePageHeader>
     <UAlert v-if="error && !editOpen && !hintOpen" color="error" :title="error" /><UAlert
       v-if="success"
       color="success"

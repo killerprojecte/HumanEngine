@@ -768,10 +768,9 @@ function date(value: string) {
 </script>
 <template>
   <div class="memory-page space-y-2 sm:space-y-4 min-w-0">
-    <header class="flex flex-wrap sm:flex-nowrap items-center justify-between gap-2 sm:gap-3">
-      <div class="flex items-center gap-1.5 sm:gap-3 min-w-0">
-        <h1 class="page-heading">{{ t('memoryTitle') }}</h1>
-        <UBadge
+    <WorkspacePageHeader :title="t('memoryTitle')">
+      <template #meta
+        ><UBadge
           v-if="loaded"
           color="neutral"
           variant="subtle"
@@ -779,10 +778,10 @@ function date(value: string) {
           :aria-label="t('mxTotal', { count: total })"
           ><span class="sm:hidden">{{ total }}</span
           ><span class="hidden sm:inline">{{ t('mxTotal', { count: total }) }}</span></UBadge
-        >
-      </div>
-      <div class="flex shrink-0 items-center gap-1 sm:gap-2">
-        <UButton
+        ></template
+      >
+      <template #actions
+        ><UButton
           v-if="section === 'records'"
           class="hidden sm:inline-flex"
           variant="ghost"
@@ -825,9 +824,9 @@ function date(value: string) {
           :disabled="busy || !loaded || recoveryRequired"
           @click="begin()"
           ><span class="hidden sm:inline">{{ t('mxCreate') }}</span></UButton
-        >
-      </div>
-    </header>
+        ></template
+      >
+    </WorkspacePageHeader>
     <UAlert v-if="error && !modalOpen" color="error" :title="error" /><UAlert
       v-if="saved"
       color="success"

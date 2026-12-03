@@ -16,20 +16,47 @@ const logoutFailed = ref(false)
 const secret = ref(''),
   error = ref(''),
   busy = ref(false)
-const links = computed(() =>
-  [
-    { label: t('overview'), icon: 'i-lucide-layout-dashboard', to: '/' },
-    { label: t('models'), icon: 'i-lucide-brain', to: '/models' },
-    { label: t('chat'), icon: 'i-lucide-message-circle', to: '/chat' },
-    { label: t('memories'), icon: 'i-lucide-notebook-pen', to: '/memories' },
-    { label: t('rules'), icon: 'i-lucide-book-open', to: '/rules' },
-    { label: t('memes'), icon: 'i-lucide-images', to: '/memes' },
-    { label: t('plugins'), icon: 'i-lucide-puzzle', to: '/plugins' },
-    { label: t('scenes'), icon: 'i-lucide-messages-square', to: '/scenes' },
-    { label: t('settings'), icon: 'i-lucide-sliders-horizontal', to: '/settings' },
-    { label: t('logs'), icon: 'i-lucide-scroll-text', to: '/logs' },
-    { label: t('mcallsTitle'), icon: 'i-lucide-gauge', to: '/model-calls' },
-  ].map((item) => ({ ...item, 'aria-label': item.label })),
+const navigation = [
+  {
+    label: 'workspace',
+    items: [
+      ['overview', 'i-lucide-layout-dashboard', '/'],
+      ['chat', 'i-lucide-message-circle', '/chat'],
+      ['scenes', 'i-lucide-messages-square', '/scenes'],
+    ],
+  },
+  {
+    label: 'uxKnowledge',
+    items: [
+      ['memories', 'i-lucide-notebook-pen', '/memories'],
+      ['rules', 'i-lucide-book-open', '/rules'],
+      ['memes', 'i-lucide-images', '/memes'],
+    ],
+  },
+  {
+    label: 'uxSystem',
+    items: [
+      ['models', 'i-lucide-brain', '/models'],
+      ['plugins', 'i-lucide-puzzle', '/plugins'],
+      ['settings', 'i-lucide-sliders-horizontal', '/settings'],
+      ['logs', 'i-lucide-scroll-text', '/logs'],
+      ['mcallsTitle', 'i-lucide-gauge', '/model-calls'],
+    ],
+  },
+] as const
+const groups = computed(() =>
+  navigation.map((group) => ({
+    label: t(group.label),
+    items: group.items.map(([label, icon, to]) => ({
+      label: t(label),
+      icon,
+      to,
+      'aria-label': t(label),
+    })),
+  })),
+)
+const currentPage = computed(
+  () => groups.value.flatMap((group) => group.items).find((item) => item.to === route.path)?.label,
 )
 let authChannel: BroadcastChannel | undefined
 function notifyAuthChange() {
@@ -95,9 +122,9 @@ onBeforeUnmount(() => {
   <UApp>
     <div
       v-if="!authenticated || !authReady || busy"
-      class="min-h-screen grid place-items-center p-6"
+      class="workspace-shell min-h-dvh grid place-items-center p-4 sm:p-6"
     >
-      <UCard class="w-full max-w-md">
+      <UCard class="w-full max-w-md surface">
         <template #header
           ><div class="flex items-center gap-3">
             <UIcon name="i-lucide-sparkles" class="text-primary text-3xl" />
@@ -134,15 +161,16 @@ onBeforeUnmount(() => {
         </form>
       </UCard>
     </div>
-    <UDashboardGroup v-else unit="rem" :persistent="false">
+    <UDashboardGroup v-else unit="rem" :persistent="false" class="workspace-shell">
       <UDashboardSidebar
         :collapsed="collapsed"
         @update:collapsed="setCollapsed"
         collapsible
-        :default-size="11.5"
+        class="workspace-nav bg-default"
+        :default-size="13"
         :collapsed-size="4"
-        :min-size="11.5"
-        :max-size="11.5"
+        :min-size="13"
+        :max-size="13"
         :ui="{ body: 'px-2 py-3 gap-5', header: 'px-4', footer: 'px-4 py-4' }"
       >
         <template #header="{ collapsed: compact }">
@@ -159,18 +187,10 @@ onBeforeUnmount(() => {
           </NuxtLink>
         </template>
         <template #default="{ collapsed: compact }">
-          <div
-            v-for="(group, index) in [links.slice(0, 3), links.slice(3, 6), links.slice(6)]"
-            :key="index"
-          >
-            <p
-              v-if="!compact"
-              class="px-3 mb-2 text-[11px] font-semibold uppercase tracking-wider text-dimmed"
-            >
-              {{ t(['workspace', 'uxKnowledge', 'uxSystem'][index]!) }}
-            </p>
+          <div v-for="group in groups" :key="group.label" class="space-y-1.5">
+            <p v-if="!compact" class="workspace-section-label">{{ group.label }}</p>
             <UNavigationMenu
-              :items="group"
+              :items="group.items"
               orientation="vertical"
               :collapsed="compact"
               tooltip
@@ -185,28 +205,18 @@ onBeforeUnmount(() => {
         </template>
       </UDashboardSidebar>
       <UDashboardPanel
+        class="min-w-0 bg-muted"
         :ui="{
-          body:
-            route.path === '/chat'
-              ? 'p-0 sm:p-0 gap-0 overflow-hidden'
-              : [
-                    '/',
-                    '/logs',
-                    '/model-calls',
-                    '/models',
-                    '/scenes',
-                    '/memories',
-                    '/rules',
-                    '/settings',
-                    '/memes',
-                    '/plugins',
-                  ].includes(route.path)
-                ? 'p-4 sm:p-6 gap-4'
-                : 'p-4 sm:p-5 gap-4',
+          body: route.path === '/chat' ? 'p-0 sm:p-0 gap-0 overflow-hidden' : 'p-4 md:p-6 gap-4',
         }"
       >
         <template #header>
-          <UDashboardNavbar :title="t('workspace')" :toggle="false">
+          <UDashboardNavbar
+            :as="{ title: 'span' }"
+            :title="currentPage ?? t('workspace')"
+            :toggle="false"
+            class="workspace-navbar bg-default"
+          >
             <template #leading
               ><UDashboardSidebarToggle class="lg:hidden" /><UDashboardSidebarCollapse
                 class="hidden lg:flex"
@@ -220,7 +230,7 @@ onBeforeUnmount(() => {
                   { label: t('localeTraditional'), value: 'zh-TW' },
                 ]"
                 :aria-label="t('uxLanguage')"
-                class="w-32"
+                class="w-24 sm:w-32"
                 size="sm"
                 variant="ghost"
                 @update:model-value="setLocale($event as 'en' | 'zh-CN' | 'zh-TW')"

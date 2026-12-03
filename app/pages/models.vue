@@ -835,21 +835,18 @@ watch(section, () => {
 </script>
 <template>
   <div class="model-settings space-y-5">
-    <header class="flex items-start justify-between gap-4">
-      <div>
-        <h1 class="page-heading">{{ t('mcTitle') }}</h1>
-        <p class="mt-2 text-sm text-muted">{{ t('mcIntro') }}</p>
-      </div>
-      <UButton
-        variant="ghost"
-        color="neutral"
-        icon="i-lucide-refresh-cw"
-        :loading="busy && !editorOpen"
-        :disabled="operationBusy"
-        :aria-label="t('mcRefresh')"
-        @click="load"
-      />
-    </header>
+    <WorkspacePageHeader :title="t('mcTitle')" :description="t('mcIntro')">
+      <template #actions
+        ><UButton
+          variant="ghost"
+          color="neutral"
+          icon="i-lucide-refresh-cw"
+          :loading="busy && !editorOpen"
+          :disabled="operationBusy"
+          :aria-label="t('mcRefresh')"
+          @click="load"
+      /></template>
+    </WorkspacePageHeader>
     <UAlert v-if="error" color="error" :title="error" />
     <UAlert v-if="saved" color="success" variant="subtle" :title="t('mcSaved')" />
     <EmbeddingIndexPanel ref="embeddingPanel" :config-busy="operationBusy || editorOpen" />

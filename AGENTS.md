@@ -1,6 +1,7 @@
 # HumanEngine contributor guide
 
 - Keep the interface in Nuxt UI and prefer small vertical slices.
+- Use the pinned UI UX Pro Max tool for every frontend design change. Read `design-system/humanengine/README.md` and its generated profiles, query the relevant UX or Nuxt UI guidance, and use the shared tokens and components instead of inventing a standalone style. Run `scripts/ui-ux-pro-max.sh generate` for system-wide design changes.
 - Source identifiers, comments, and commit messages use English. Translation strings belong in locale files.
 - Preserve scene/person isolation, simulation isolation, recall tombstones, and no restart replay.
 - OpenAPI is generated from server schemas. Regenerate the typed client after contract edits; never hand-edit generated files.

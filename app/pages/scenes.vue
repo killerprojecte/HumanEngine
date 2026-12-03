@@ -150,21 +150,19 @@ onBeforeUnmount(() => {
 </script>
 <template>
   <div class="space-y-5">
-    <header class="flex items-start justify-between gap-4">
-      <div>
-        <h1 class="page-heading">{{ t('scTitle') }}</h1>
-        <p class="mt-2 text-sm text-muted">{{ t('scHelp') }}</p>
-      </div>
-      <UButton
-        variant="outline"
-        color="neutral"
-        icon="i-lucide-refresh-cw"
-        :loading="loading"
-        :disabled="loading || anyPending"
-        @click="load"
-        >{{ t('refresh') }}</UButton
+    <WorkspacePageHeader :title="t('scTitle')" :description="t('scHelp')">
+      <template #actions
+        ><UButton
+          variant="outline"
+          color="neutral"
+          icon="i-lucide-refresh-cw"
+          :loading="loading"
+          :disabled="loading || anyPending"
+          @click="load"
+          >{{ t('refresh') }}</UButton
+        ></template
       >
-    </header>
+    </WorkspacePageHeader>
     <UAlert v-if="error" color="error" :title="error" />
     <section class="rounded-lg border border-default bg-default overflow-hidden">
       <div class="flex flex-wrap gap-3 p-4 border-b border-default">

@@ -519,22 +519,20 @@ const date = (at: string) => new Date(at).toLocaleString(locale.value)
 </script>
 <template>
   <div class="space-y-5">
-    <header class="flex items-start justify-between gap-4">
-      <div>
-        <h1 class="page-heading">{{ t('meTitle') }}</h1>
-        <p class="mt-2 text-sm text-muted">{{ t('meIntro') }}</p>
-      </div>
-      <UButton
-        class="shrink-0 whitespace-nowrap"
-        icon="i-lucide-refresh-cw"
-        color="neutral"
-        variant="outline"
-        :loading="loading"
-        :disabled="busy || modalOpen"
-        @click="load()"
-        >{{ t('refresh') }}</UButton
+    <WorkspacePageHeader :title="t('meTitle')" :description="t('meIntro')">
+      <template #actions
+        ><UButton
+          class="shrink-0 whitespace-nowrap"
+          icon="i-lucide-refresh-cw"
+          color="neutral"
+          variant="outline"
+          :loading="loading"
+          :disabled="busy || modalOpen"
+          @click="load()"
+          >{{ t('refresh') }}</UButton
+        ></template
       >
-    </header>
+    </WorkspacePageHeader>
     <UAlert v-if="error && !modalOpen" color="error" :title="error" /><UAlert
       v-if="success"
       color="success"

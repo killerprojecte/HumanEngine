@@ -280,10 +280,7 @@ const timingFields = [
 </script>
 <template>
   <div class="settings-page space-y-5 max-w-5xl">
-    <header>
-      <h1 class="page-heading">{{ t('stTitle') }}</h1>
-      <p class="mt-2 text-sm text-muted">{{ t('stIntro') }}</p>
-    </header>
+    <WorkspacePageHeader :title="t('stTitle')" :description="t('stIntro')" />
     <section class="settings-section">
       <div class="settings-heading">
         <h2>{{ t('stLearningStatus') }}</h2>

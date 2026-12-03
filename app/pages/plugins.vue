@@ -607,22 +607,20 @@ const capabilityLabel = (name: string) => (capabilityKeys[name] ? t(capabilityKe
 </script>
 <template>
   <div class="space-y-5">
-    <header class="flex justify-between items-start gap-4">
-      <div>
-        <h1 class="page-heading">{{ t('pluginsTitle') }}</h1>
-        <p class="text-sm text-muted mt-2">{{ t('pgIntro') }}</p>
-      </div>
-      <UButton
-        class="shrink-0 whitespace-nowrap"
-        color="neutral"
-        variant="outline"
-        icon="i-lucide-refresh-cw"
-        :loading="loading"
-        :disabled="busy || loading || dirty || uncertain"
-        @click="load()"
-        >{{ t('refresh') }}</UButton
+    <WorkspacePageHeader :title="t('pluginsTitle')" :description="t('pgIntro')">
+      <template #actions
+        ><UButton
+          class="shrink-0 whitespace-nowrap"
+          color="neutral"
+          variant="outline"
+          icon="i-lucide-refresh-cw"
+          :loading="loading"
+          :disabled="busy || loading || dirty || uncertain"
+          @click="load()"
+          >{{ t('refresh') }}</UButton
+        ></template
       >
-    </header>
+    </WorkspacePageHeader>
     <p class="text-sm text-muted rounded-md border border-default px-4 py-3">
       {{ t('pluginsTrust') }}
     </p>

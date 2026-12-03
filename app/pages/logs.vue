@@ -285,12 +285,7 @@ onBeforeUnmount(() => {
 </script>
 <template>
   <div class="space-y-4">
-    <header class="flex flex-wrap items-start justify-between gap-3">
-      <div>
-        <h1 class="page-heading">{{ t('logs') }}</h1>
-        <p class="mt-1 text-sm text-muted">{{ t('logsHelp') }}</p>
-      </div>
-    </header>
+    <WorkspacePageHeader :title="t('logs')" :description="t('logsHelp')" />
     <UAlert v-if="error" color="error" :title="error" />
     <UAlert v-if="deliveryIssues.length" color="warning" :title="t('logDeliveryDegraded')">
       <template #description>
@@ -301,10 +296,7 @@ onBeforeUnmount(() => {
       </template>
     </UAlert>
     <p class="text-sm text-muted">{{ t('flowHelp') }}</p>
-    <section
-      class="overflow-hidden rounded-lg border border-default"
-      :aria-label="t('uxLogConsole')"
-    >
+    <section class="surface overflow-hidden" :aria-label="t('uxLogConsole')">
       <div class="flex flex-wrap items-center gap-2 bg-default px-3 py-3 border-b border-default">
         <UInput
           v-model="search"
@@ -382,10 +374,10 @@ onBeforeUnmount(() => {
         ref="consolePanel"
         tabindex="0"
         :aria-label="t('uxLogConsole')"
-        class="h-[min(62vh,640px)] min-h-72 overflow-auto bg-[#0b1220] text-slate-200 px-3 py-2 font-mono text-xs leading-[22px] focus-visible:outline-2 focus-visible:outline-indigo-400"
+        class="workspace-console h-[min(62vh,640px)] min-h-72 overflow-auto px-3 py-2 font-mono text-xs leading-[22px]"
         @scroll.passive="onScroll"
       >
-        <p v-if="!filtered.length" class="px-2 py-8 text-center text-slate-400">
+        <p v-if="!filtered.length" class="console-muted px-2 py-8 text-center">
           {{
             t(
               !lastFetched
@@ -398,24 +390,20 @@ onBeforeUnmount(() => {
             )
           }}
         </p>
-        <div
-          v-for="log in filtered"
-          :key="log.id"
-          class="border-b border-slate-800/40 last:border-0"
-        >
+        <div v-for="log in filtered" :key="log.id" class="console-divider border-b last:border-0">
           <button
-            class="log-row w-full text-left items-start rounded-sm px-1 hover:bg-slate-800/50 focus-visible:outline-2 focus-visible:outline-indigo-400"
+            class="log-row w-full cursor-pointer text-left items-start rounded-sm px-1"
             :aria-expanded="expanded.has(log.id)"
             :aria-label="t('uxLogContext') + ': ' + log.code"
             @click="toggleContext(log.id)"
           >
             <UIcon
               :name="expanded.has(log.id) ? 'i-lucide-chevron-down' : 'i-lucide-chevron-right'"
-              class="log-chevron mt-1.5 size-3 text-slate-500"
+              class="log-chevron console-muted mt-1.5 size-3"
             />
             <time
               :datetime="log.at"
-              class="log-time text-slate-500 tabular-nums whitespace-nowrap"
+              class="log-time console-muted tabular-nums whitespace-nowrap"
               >{{ timestamp(log.at) }}</time
             >
             <span
@@ -502,6 +490,24 @@ onBeforeUnmount(() => {
 </template>
 
 <style scoped>
+.workspace-console {
+  background: var(--he-color-background);
+  color: var(--he-color-foreground);
+}
+.workspace-console:focus-visible,
+.log-row:focus-visible {
+  outline: 2px solid var(--he-color-ring);
+  outline-offset: -2px;
+}
+.console-muted {
+  color: var(--he-color-muted-foreground);
+}
+.console-divider {
+  border-color: var(--he-color-border);
+}
+.log-row:hover {
+  background: var(--he-color-muted);
+}
 .log-row {
   display: grid;
   grid-template-columns: 12px 148px 44px 130px minmax(0, 1fr) 64px;
@@ -525,6 +531,11 @@ onBeforeUnmount(() => {
 }
 .log-duration {
   grid-column: 6;
+}
+@media (pointer: coarse) {
+  .log-row {
+    min-height: 44px;
+  }
 }
 @media (max-width: 767px) {
   .log-row {

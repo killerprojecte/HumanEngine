@@ -413,14 +413,16 @@ onBeforeUnmount(() => {
   <div class="flex flex-1 min-h-0 flex-col overflow-hidden">
     <div class="flex flex-1 min-h-0 overflow-hidden">
       <aside
-        class="conversation-sidebar shrink-0 flex-col border-r border-default bg-default"
+        class="conversation-sidebar shrink-0 flex-col border-e border-default bg-default"
         :class="mobileList ? 'flex w-full md:w-72' : 'hidden md:flex md:w-72'"
         :aria-label="t('cwConversations')"
       >
         <div class="px-5 pt-5 pb-4 space-y-4">
           <div class="flex items-center justify-between">
-            <h1 class="text-lg font-semibold">{{ t('cwConversations') }}</h1>
-            <span class="text-xs text-muted">{{ scenes.length + 1 }}</span>
+            <h1 class="page-heading">{{ t('cwConversations') }}</h1>
+            <UBadge color="neutral" variant="subtle" class="tabular">{{
+              scenes.length + 1
+            }}</UBadge>
           </div>
           <UInput
             v-model="search"
@@ -464,7 +466,7 @@ onBeforeUnmount(() => {
             }}</UButton>
           </div>
           <template v-for="group in groupedScenes" :key="group.kind">
-            <h2 class="px-3 pt-3 pb-2 text-xs font-medium text-muted">
+            <h2 class="workspace-section-label pt-3 pb-2">
               {{ t(group.kind === 'group' ? 'cfGroup' : 'cfPrivate') }}
               <span class="ml-1 opacity-60">{{ group.items.length }}</span>
             </h2>
@@ -508,7 +510,7 @@ onBeforeUnmount(() => {
         :class="mobileList ? 'hidden md:flex' : 'flex'"
       >
         <header
-          class="shrink-0 px-4 sm:px-6 py-4 border-b border-default flex flex-wrap items-start justify-between gap-3"
+          class="shrink-0 px-4 sm:px-6 py-3 bg-default border-b border-default flex flex-wrap items-center justify-between gap-3"
         >
           <UButton
             class="md:hidden shrink-0"
@@ -529,7 +531,7 @@ onBeforeUnmount(() => {
             :group="selectedScene.kind === 'group'"
           />
           <div class="min-w-0 flex-1">
-            <h2 class="font-medium break-words">
+            <h2 class="panel-heading break-words">
               {{
                 mode === 'simulation'
                   ? t('cwSimulation')
@@ -608,7 +610,7 @@ onBeforeUnmount(() => {
         </div>
         <div
           ref="transcript"
-          class="flex-1 min-h-0 overflow-y-auto p-4 sm:p-6 bg-muted/20"
+          class="flex-1 min-h-0 overflow-y-auto p-4 sm:p-6 bg-muted"
           tabindex="0"
           :aria-label="t('cfTranscript')"
           @scroll.passive="scroll"
@@ -731,7 +733,7 @@ onBeforeUnmount(() => {
         </div>
         <form
           v-if="mode === 'simulation'"
-          class="shrink-0 border-t border-default p-4 sm:px-6"
+          class="shrink-0 bg-default border-t border-default p-4 sm:px-6"
           @submit.prevent="send"
         >
           <div class="max-w-4xl mx-auto">
@@ -834,12 +836,13 @@ onBeforeUnmount(() => {
   display: flex;
   width: 100%;
   align-items: center;
-  gap: 12px;
-  padding: 12px;
+  gap: var(--he-space-lg);
+  padding: var(--he-space-md);
   text-align: left;
-  border-radius: 12px;
+  border-radius: calc(var(--ui-radius) * 2);
   font-size: 14px;
-  transition: background 120ms;
+  cursor: pointer;
+  transition: background-color 200ms;
 }
 .conversation-row:hover {
   background: var(--ui-bg-elevated);
@@ -861,11 +864,11 @@ onBeforeUnmount(() => {
   height: 38px;
   color: var(--ui-primary);
   background: color-mix(in srgb, var(--ui-primary) 13%, var(--ui-bg));
-  border-radius: 13px;
+  border-radius: calc(var(--ui-radius) * 2);
 }
 .unread-badge {
   background: var(--ui-primary);
-  color: var(--ui-bg);
+  color: var(--ui-text-inverted);
   border-radius: 999px;
   min-width: 18px;
   padding: 1px 5px;

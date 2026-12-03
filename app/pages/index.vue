@@ -103,24 +103,23 @@ onBeforeUnmount(() => {
 </script>
 <template>
   <div class="space-y-5">
-    <header class="flex justify-between items-start gap-4">
-      <div>
-        <h1 class="page-heading">{{ t('overview') }}</h1>
-        <p class="mt-2 text-sm text-muted">
-          {{ status?.name ?? 'HumanEngine' }} · {{ t('ovIntro') }}
-        </p>
-      </div>
-      <UButton
-        class="shrink-0 whitespace-nowrap"
-        color="neutral"
-        variant="outline"
-        icon="i-lucide-refresh-cw"
-        :loading="loading"
-        :disabled="loading"
-        @click="refreshAll"
-        >{{ t('refresh') }}</UButton
+    <WorkspacePageHeader
+      :title="t('overview')"
+      :description="(status?.name ?? 'HumanEngine') + ' · ' + t('ovIntro')"
+    >
+      <template #actions
+        ><UButton
+          class="shrink-0 whitespace-nowrap"
+          color="neutral"
+          variant="outline"
+          icon="i-lucide-refresh-cw"
+          :loading="loading"
+          :disabled="loading"
+          @click="refreshAll"
+          >{{ t('refresh') }}</UButton
+        ></template
       >
-    </header>
+    </WorkspacePageHeader>
     <UAlert
       v-if="error"
       color="error"

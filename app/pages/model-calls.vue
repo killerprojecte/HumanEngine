@@ -57,15 +57,13 @@ onBeforeUnmount(() => pager.dispose())
 
 <template>
   <div class="space-y-4">
-    <header class="flex flex-wrap items-start justify-between gap-3">
-      <div>
-        <h1 class="page-heading">{{ t('mcallsTitle') }}</h1>
-        <p class="mt-1 text-sm text-muted">{{ t('mcallsHelp') }}</p>
-      </div>
-      <UButton icon="i-lucide-refresh-cw" variant="soft" @click="pager.reset()">{{
-        t('refresh')
-      }}</UButton>
-    </header>
+    <WorkspacePageHeader :title="t('mcallsTitle')" :description="t('mcallsHelp')">
+      <template #actions
+        ><UButton icon="i-lucide-refresh-cw" variant="soft" @click="pager.reset()">{{
+          t('refresh')
+        }}</UButton></template
+      >
+    </WorkspacePageHeader>
     <form
       class="flex flex-wrap items-end gap-3 rounded-lg border border-default p-4"
       @submit.prevent="apply"

@@ -6,7 +6,7 @@ export default defineNuxtConfig({
     // Nitro still discovers server plugins and handlers during static generation.
     // The Go preview must never bundle or initialize the TypeScript engine.
     serverDir: 'backend/packaging/runtime-preview/ui-only-server',
-    icon: { provider: 'none' },
+    icon: { provider: 'none', clientBundle: { scan: { globInclude: ['app/**/*.{vue,ts}'] } } },
   }),
   compatibilityDate: '2026-10-25',
   modules: ['@nuxt/ui', '@nuxtjs/i18n'],

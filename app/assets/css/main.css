@@ -1,47 +1,133 @@
+@import '@fontsource/fira-sans/latin-400.css';
+@import '@fontsource/fira-sans/latin-500.css';
+@import '@fontsource/fira-sans/latin-600.css';
+@import '@fontsource/fira-code/latin-400.css';
+@import '@fontsource/fira-code/latin-600.css';
 @import 'tailwindcss';
 @import '@nuxt/ui';
+@import './ui-pro-max.css';
+
+@theme inline {
+  --font-sans: var(--he-font-body), system-ui, sans-serif;
+  --font-mono: var(--he-font-heading), ui-monospace, monospace;
+}
+
+:root,
+:root.dark {
+  --ui-radius: 0.375rem;
+  --ui-header-height: 3.5rem;
+  --ui-primary: var(--he-action);
+  --ui-text: var(--he-color-foreground);
+  --ui-text-highlighted: var(--he-color-foreground);
+  --ui-text-toned: var(--he-color-muted-foreground);
+  --ui-text-muted: var(--he-color-muted-foreground);
+  --ui-text-dimmed: var(--he-color-muted-foreground);
+  --ui-text-inverted: var(--he-on-action);
+  --ui-bg: var(--he-color-card);
+  --ui-bg-muted: var(--he-color-background);
+  --ui-bg-elevated: var(--he-color-muted);
+  --ui-bg-accented: var(--he-color-muted);
+  --ui-border: var(--he-color-border);
+  --ui-border-muted: var(--he-color-border);
+  --ui-border-accented: var(--he-color-border);
+}
 
 :root {
-  --ui-radius: 0.25rem;
-  --ui-header-height: 3.25rem;
+  --he-action: var(--he-color-primary);
+  --he-on-action: var(--he-color-on-primary);
 }
+
+:root.dark {
+  --he-action: var(--he-color-accent);
+  --he-on-action: var(--he-color-on-accent);
+}
+
 body {
   background: var(--ui-bg-muted);
   font-size: 0.875rem;
   line-height: 1.5;
 }
-button,
-a,
-input,
-textarea {
-  -webkit-tap-highlight-color: transparent;
+
+:where(a, button, input, textarea, select, [tabindex]):focus-visible {
+  outline: 2px solid var(--he-color-ring);
+  outline-offset: 2px;
 }
+
+.workspace-page-header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--he-space-lg) var(--he-space-xl);
+  padding-block-end: var(--he-space-xl);
+  border-block-end: 1px solid var(--ui-border);
+}
+
+.workspace-page-description {
+  max-inline-size: 70ch;
+  margin-block-start: var(--he-space-sm);
+  color: var(--ui-text-muted);
+}
+
+.workspace-page-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--he-space-md);
+}
+
 .page-heading {
-  font-size: 1.5rem;
+  font-family: var(--font-mono);
+  font-size: clamp(1.25rem, 1.1rem + 0.55vw, 1.625rem);
   line-height: 1.3;
-  font-weight: 650;
-  letter-spacing: -0.025em;
+  font-weight: 600;
+  letter-spacing: -0.035em;
+  text-wrap: balance;
+  color: var(--ui-text-highlighted);
 }
+
 .panel-heading {
   font-size: 1rem;
   font-weight: 600;
   color: var(--ui-text-highlighted);
 }
+
+.workspace-section-label {
+  padding-inline: var(--he-space-md);
+  color: var(--ui-text-muted);
+  font-size: 0.75rem;
+  font-weight: 600;
+}
+
 .surface {
   border: 1px solid var(--ui-border);
-  border-radius: 0.5rem;
+  border-radius: calc(var(--ui-radius) * 2);
   background: var(--ui-bg);
 }
+
 .tabular {
   font-variant-numeric: tabular-nums;
 }
-@media (max-width: 639px) {
-  .page-heading {
-    font-size: 1.25rem;
-  }
+
+@media (max-width: 767px), (pointer: coarse) {
   button:not([role='checkbox']):not([role='radio']):not([role='switch']),
   input:not([type='checkbox']):not([type='radio']),
-  select {
+  select,
+  .workspace-nav a {
     min-height: 2.75rem;
+  }
+
+  :where(.workspace-nav, .workspace-navbar) :where(button, a) {
+    min-width: 2.75rem;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .workspace-shell *,
+  .workspace-shell *::before,
+  .workspace-shell *::after {
+    animation-duration: 0.01ms !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
   }
 }

@@ -50,7 +50,9 @@ const deliveryIssues = computed(() => {
   return issues
 })
 const lastFetched = ref(''),
-  logError = ref('')
+  logError = ref(''),
+  diagnosticError = ref(''),
+  deliveryError = ref('')
 const roleLabel = (role: string) =>
   ['planner', 'replyer', 'thinker', 'learning', 'vision', 'embedding'].includes(role)
     ? t('mcRole' + role[0]!.toUpperCase() + role.slice(1))
@@ -58,8 +60,7 @@ const roleLabel = (role: string) =>
 const logs = ref<Log[]>([]),
   diagnostics = ref<Diagnostic[]>([])
 const busy = ref(false),
-  live = ref(true),
-  error = ref('')
+  live = ref(true)
 const search = ref(''),
   level = ref('all'),
   moduleFilter = ref('*'),
@@ -164,38 +165,41 @@ async function refresh(force = false) {
   controller = new AbortController()
   busy.value = true
   const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(10000)])
-  try {
-    const [result, detail, health] = await Promise.all([
-      client.GET('/api/logs', { signal }),
-      client.GET('/api/diagnostics', { signal }),
-      client.GET('/api/logs/status', { signal }),
-    ])
-    if (disposed || current !== generation || (!force && (!live.value || document.hidden))) return
-    error.value = ''
-    delivery.value = health.data
-    if (!health.data) error.value = health.error?.error ?? t('networkError')
-    if (result.data) {
-      lastFetched.value = new Date().toISOString()
-      logError.value = ''
-      // The API returns newest first. Keep one bounded snapshot, oldest at the top.
-      logs.value = result.data.slice(0, 500).reverse()
-      expanded.value = new Set(
-        [...expanded.value].filter((id) => logs.value.some((log) => log.id === id)),
+  const active = () =>
+    !disposed && current === generation && (force || (live.value && !document.hidden))
+  async function read<T>(
+    request: Promise<{ data?: T; error?: { error?: string } }>,
+    apply: (data: T | undefined, failure: string) => void,
+  ) {
+    const result = await request.catch(() => undefined)
+    if (active())
+      apply(
+        result?.data,
+        result?.data === undefined ? (result?.error?.error ?? t('networkError')) : '',
       )
-    } else {
-      logError.value = result.error?.error ?? t('networkError')
-      error.value = logError.value
-    }
-    // Never retain old model I/O when the server clears it or verification fails.
-    diagnostics.value = detail.data?.slice(0, 20) ?? []
-    if (!detail.data) error.value ||= detail.error?.error ?? t('networkError')
-    if (live.value) await scrollToLatest()
-  } catch {
-    if (current === generation && !disposed && (force || (live.value && !document.hidden))) {
-      error.value = t('networkError')
-      logError.value = error.value
-      diagnostics.value = []
-    }
+  }
+  try {
+    await Promise.all([
+      read(client.GET('/api/logs', { signal }), (items, failure) => {
+        logError.value = failure
+        if (!items) return
+        lastFetched.value = new Date().toISOString()
+        // The API returns newest first. Keep one bounded snapshot, oldest at the top.
+        logs.value = items.slice(0, 500).reverse()
+        const visible = new Set(logs.value.map((log) => log.id))
+        expanded.value = new Set([...expanded.value].filter((id) => visible.has(id)))
+        if (live.value) void scrollToLatest()
+      }),
+      read(client.GET('/api/diagnostics', { signal }), (items, failure) => {
+        // Never retain old model I/O when the server clears it or verification fails.
+        diagnostics.value = items?.slice(0, 20) ?? []
+        diagnosticError.value = failure
+      }),
+      read(client.GET('/api/logs/status', { signal }), (status, failure) => {
+        delivery.value = status
+        deliveryError.value = failure
+      }),
+    ])
   } finally {
     if (current === generation) {
       busy.value = false
@@ -287,7 +291,13 @@ onBeforeUnmount(() => {
 <template>
   <div class="space-y-4">
     <WorkspacePageHeader :title="t('logs')" :description="t('logsHelp')" />
-    <UAlert v-if="error" color="error" :title="error" />
+    <UAlert v-if="logError" color="error" :title="t('lgFetchFailed')" :description="logError" />
+    <UAlert
+      v-if="deliveryError"
+      color="warning"
+      :title="t('lgDeliveryFetchFailed')"
+      :description="deliveryError"
+    />
     <UAlert v-if="deliveryIssues.length" color="warning" :title="t('logDeliveryDegraded')">
       <template #description>
         <p>{{ t('logDeliveryDegradedHelp') }}</p>
@@ -467,7 +477,13 @@ onBeforeUnmount(() => {
         }}</NuxtLink>
       </div>
       <p class="text-muted text-sm mb-4">{{ t('visibleDiagnosticsHelp') }}</p>
-      <p v-if="!diagnostics.length" class="text-sm text-muted">{{ t('lgNoDiagnostics') }}</p>
+      <UAlert
+        v-if="diagnosticError"
+        color="warning"
+        :title="t('lgDiagnosticsFetchFailed')"
+        :description="diagnosticError"
+      />
+      <p v-else-if="!diagnostics.length" class="text-sm text-muted">{{ t('lgNoDiagnostics') }}</p>
       <details
         v-for="entry in diagnostics"
         :key="entry.id"

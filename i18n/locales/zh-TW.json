@@ -671,6 +671,8 @@
   "lgRefreshView": "更新目前顯示",
   "lgFollowing": "正在跟隨最新項目",
   "lgPaused": "已暫停自動重新整理",
+  "lgDeliveryFetchFailed": "無法讀取日誌投遞狀態",
+  "lgDiagnosticsFetchFailed": "無法讀取模型診斷",
   "lgFetchFailed": "最近讀取日誌失敗，目前項目可能已過時",
   "lgUpdated": "最近成功讀取：{time}",
   "lgNotFetched": "尚未取得有效日誌快照",

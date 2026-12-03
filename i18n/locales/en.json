@@ -671,6 +671,8 @@
   "lgRefreshView": "Refresh displayed logs",
   "lgFollowing": "Following latest entries",
   "lgPaused": "Auto-refresh paused",
+  "lgDeliveryFetchFailed": "Could not read log delivery status",
+  "lgDiagnosticsFetchFailed": "Could not read model diagnostics",
   "lgFetchFailed": "Latest log fetch failed; displayed entries may be stale",
   "lgUpdated": "Last successful fetch: {time}",
   "lgNotFetched": "No verified log snapshot yet",

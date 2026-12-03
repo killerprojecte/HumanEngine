@@ -149,8 +149,13 @@ and port without creating a parallel `main.sqlite`. Run the Container workflow
 on a pull request or on the main branch to repeat
 the rehearsal. For a release, dispatch Container from `master` with
 `publish=true`. Only that run pushes the tested `sha-<commit>` tag and verifies
-its registry digest. The one-time cutover release also promotes the exact
-tested digest to `latest`; ordinary CI and manual version-only releases do not.
+its registry digest. To promote to `latest`, first require both Check and Container to pass on the
+current `master` candidate. Then push one release commit with the exact subject
+`ci: publish tested image to latest`, a blank line, and
+`Release-Latest-From: sha256:<current latest digest>`. Container checks both
+candidate runs, builds and rehearses the candidate again, then promotes only
+if the current tag still points to the expected digest. Ordinary CI and
+manual version-only releases do not move `latest`.
 None of these workflows deploy to a host.
 
 ## Verification and limits

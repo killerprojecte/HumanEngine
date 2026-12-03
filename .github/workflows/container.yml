@@ -18,17 +18,36 @@ jobs:
   image:
     runs-on: ubuntu-latest
     permissions:
+      actions: read
       contents: read
       packages: write
     env:
-      # Only the explicitly authorized cutover push can move the channel tag.
+      # Ordinary pushes and pull requests only build and rehearse.
       PROMOTE_GO_LATEST: >-
-        ${{ github.event_name == 'push' && github.ref == 'refs/heads/master' && github.event.before == '377140aad829ace5d40e592a213225994b9f3cd5' && github.event.head_commit.message == 'ci: publish verified Go cutover to latest' }}
+        ${{ github.event_name == 'push' && github.ref == 'refs/heads/master' && startsWith(github.event.head_commit.message, 'ci: publish tested image to latest') }}
     steps:
       - name: Select the verified release revision
         id: checkout
         if: env.PROMOTE_GO_LATEST == 'true'
-        run: echo 'ref=377140aad829ace5d40e592a213225994b9f3cd5' >> "$GITHUB_OUTPUT"
+        env:
+          RELEASE_MESSAGE: ${{ github.event.head_commit.message }}
+          CANDIDATE: ${{ github.event.before }}
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          mapfile -t lines <<< "$RELEASE_MESSAGE"
+          test "${lines[0]}" = 'ci: publish tested image to latest'
+          [[ "${lines[2]:-}" =~ ^Release-Latest-From:\ (sha256:[0-9a-f]{64})$ ]]
+          previous="${BASH_REMATCH[1]}"
+          for workflow in check.yml container.yml; do
+            result="$(gh api --method GET "repos/$GITHUB_REPOSITORY/actions/workflows/$workflow/runs" \
+              -f head_sha="$CANDIDATE" -f branch=master -f event=push \
+              --jq '.workflow_runs[0].conclusion // ""')"
+            test "$result" = success
+          done
+          echo "ref=$CANDIDATE" >> "$GITHUB_OUTPUT"
+          echo "previous-digest=$previous" >> "$GITHUB_OUTPUT"
       - uses: actions/checkout@v7.0.1
         with:
           ref: ${{ steps.checkout.outputs.ref }}
@@ -100,6 +119,7 @@ jobs:
         env:
           IMAGE_TAG: ${{ steps.image.outputs.tag }}
           GO_DIGEST: ${{ steps.publish.outputs.digest }}
+          EXPECTED_LATEST: ${{ steps.checkout.outputs.previous-digest }}
           TS_ROLLBACK: ghcr.io/killerprojecte/humanengine@sha256:f71f5636eb34bff2a8b9bcd5436285def62fdbf4a8b1d72e8aed7806a37e9d84
           TS_TAG: ghcr.io/killerprojecte/humanengine:sha-39d8deb8922684298bab8ecb139be04555e8474a
         shell: bash
@@ -113,7 +133,7 @@ jobs:
           test "$(manifest_digest "$TS_TAG")" = "${TS_ROLLBACK#*@}"
           current="$(manifest_digest "$latest")"
           if [ "$current" != "${GO_DIGEST#*@}" ]; then
-            test "$current" = "${TS_ROLLBACK#*@}"
+            test "$current" = "$EXPECTED_LATEST"
             docker buildx imagetools create --prefer-index=false --tag "$latest" "$GO_DIGEST"
           fi
           test "$(manifest_digest "$latest")" = "${GO_DIGEST#*@}"

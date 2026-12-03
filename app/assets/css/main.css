@@ -1,11 +1,46 @@
-@import '@fontsource/fira-sans/latin-400.css';
-@import '@fontsource/fira-sans/latin-500.css';
-@import '@fontsource/fira-sans/latin-600.css';
-@import '@fontsource/fira-code/latin-400.css';
-@import '@fontsource/fira-code/latin-600.css';
 @import 'tailwindcss';
 @import '@nuxt/ui';
 @import './ui-pro-max.css';
+
+@font-face {
+  font-family: 'Fira Sans';
+  font-style: normal;
+  font-weight: 400;
+  font-display: swap;
+  src: url('../fonts/fira-sans-latin-400-normal.woff2') format('woff2');
+}
+
+@font-face {
+  font-family: 'Fira Sans';
+  font-style: normal;
+  font-weight: 500;
+  font-display: swap;
+  src: url('../fonts/fira-sans-latin-500-normal.woff2') format('woff2');
+}
+
+@font-face {
+  font-family: 'Fira Sans';
+  font-style: normal;
+  font-weight: 600;
+  font-display: swap;
+  src: url('../fonts/fira-sans-latin-600-normal.woff2') format('woff2');
+}
+
+@font-face {
+  font-family: 'Fira Code';
+  font-style: normal;
+  font-weight: 400;
+  font-display: swap;
+  src: url('../fonts/fira-code-latin-400-normal.woff2') format('woff2');
+}
+
+@font-face {
+  font-family: 'Fira Code';
+  font-style: normal;
+  font-weight: 600;
+  font-display: swap;
+  src: url('../fonts/fira-code-latin-600-normal.woff2') format('woff2');
+}
 
 @theme inline {
   --font-sans: var(--he-font-body), system-ui, sans-serif;
@@ -129,5 +164,22 @@ body {
     animation-duration: 0.01ms !important;
     transition-duration: 0.01ms !important;
     scroll-behavior: auto !important;
+  }
+}
+
+/* Keep long admin editors usable when the on-screen keyboard reduces the viewport. */
+@media (width < 40rem) {
+  .workspace-editor {
+    inset: 0;
+    translate: none;
+    width: 100%;
+    max-width: none;
+    height: 100dvh;
+    max-height: 100dvh;
+    border-radius: 0;
+  }
+
+  .workspace-editor [data-slot='footer'] {
+    padding-block-end: max(1rem, env(safe-area-inset-bottom));
   }
 }

@@ -531,10 +531,10 @@ const date = (at: string) => new Date(at).toLocaleString(locale.value)
       :dismissible="!busy"
       :close="!busy"
       :ui="{
-        content: 'max-w-[680px] max-h-[calc(100dvh-3rem)]',
+        content: 'workspace-editor max-w-[680px] max-h-[calc(100dvh-3rem)]',
         header: 'p-4 sm:p-6 shrink-0',
         body: 'p-4 sm:p-6 min-h-0 overflow-y-auto',
-        footer: 'p-4 sm:p-6 shrink-0 justify-between',
+        footer: 'p-4 sm:p-6 shrink-0 justify-between flex-wrap',
       }"
       @update:open="requestClose"
     >
@@ -613,10 +613,10 @@ const date = (at: string) => new Date(at).toLocaleString(locale.value)
       :dismissible="!busy"
       :close="!busy"
       :ui="{
-        content: 'max-w-[680px] max-h-[calc(100dvh-3rem)]',
+        content: 'workspace-editor max-w-[680px] max-h-[calc(100dvh-3rem)]',
         header: 'p-4 sm:p-6 shrink-0',
         body: 'p-4 sm:p-6 min-h-0 overflow-y-auto',
-        footer: 'p-4 sm:p-6 shrink-0 justify-between',
+        footer: 'p-4 sm:p-6 shrink-0 justify-between flex-wrap',
       }"
     >
       <template #body

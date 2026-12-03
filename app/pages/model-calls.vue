@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { createModelCallPager, type CallFilters } from '../utils/model-call-pager'
-const { t, locale } = useI18n()
+const { t, te, locale } = useI18n()
 const { client } = useApi()
 const role = ref('*'),
   status = ref('*'),
@@ -13,9 +13,14 @@ const pager = createModelCallPager(async (query, signal) => {
 })
 const { state } = pager
 const roles = ['planner', 'replyer', 'learning', 'vision', 'embedding']
+const roleLabel = (value: string) => t('mcRole' + value[0]!.toUpperCase() + value.slice(1))
+const failureLabel = (value: string) => {
+  const key = 'mcallsFailure_' + value
+  return te(key) ? t(key) : value
+}
 const roleOptions = computed(() => [
   { value: '*', label: t('mcallsAllRoles') },
-  ...roles.map((value) => ({ value, label: value })),
+  ...roles.map((value) => ({ value, label: roleLabel(value) })),
 ])
 const statusOptions = computed(() => [
   { value: '*', label: t('mcallsAllStatuses') },
@@ -59,7 +64,7 @@ onBeforeUnmount(() => pager.dispose())
   <div class="space-y-4">
     <WorkspacePageHeader :title="t('mcallsTitle')" :description="t('mcallsHelp')">
       <template #actions
-        ><UButton icon="i-lucide-refresh-cw" variant="soft" @click="pager.reset()">{{
+        ><UButton icon="i-lucide-refresh-cw" variant="soft" loading-auto @click="pager.reset()">{{
           t('refresh')
         }}</UButton></template
       >
@@ -81,10 +86,12 @@ onBeforeUnmount(() => pager.dispose())
         ><USelect v-model="status" :items="statusOptions" class="w-40"
       /></UFormField>
       <UButton type="submit">{{ t('mcallsApply') }}</UButton
-      ><UButton color="neutral" variant="outline" @click="reset">{{ t('mcallsReset') }}</UButton>
+      ><UButton type="button" color="neutral" variant="outline" @click="reset">{{
+        t('mcallsReset')
+      }}</UButton>
     </form>
     <div class="text-sm text-muted space-y-1">
-      <p>
+      <p v-if="state.loaded">
         {{ t('mcallsRetention', { days: state.retentionDays, count: number(state.maxRecords) }) }}
       </p>
       <p>{{ t('mcallsMetricsHelp') }}</p>
@@ -110,7 +117,16 @@ onBeforeUnmount(() => pager.dispose())
       >
         {{ t('mcallsEmpty') }}
       </p>
-      <div v-if="state.items.length" class="overflow-x-auto">
+      <p v-if="state.items.length" class="px-4 py-2 text-xs text-muted lg:hidden">
+        {{ t('mcallsScrollColumns') }}
+      </p>
+      <div
+        v-if="state.items.length"
+        class="overflow-x-auto"
+        tabindex="0"
+        role="region"
+        :aria-label="t('mcallsTitle')"
+      >
         <table class="w-full text-sm whitespace-nowrap">
           <caption class="sr-only">
             {{
@@ -156,7 +172,7 @@ onBeforeUnmount(() => pager.dispose())
                   >{{ call.providerId }} · {{ call.apiModelName }}</span
                 >
               </td>
-              <td class="px-4 py-3">{{ call.role }}</td>
+              <td class="px-4 py-3">{{ roleLabel(call.role) }}</td>
               <td class="px-4 py-3">
                 <UBadge
                   :color="call.status === 'completed' ? 'success' : 'error'"
@@ -164,7 +180,7 @@ onBeforeUnmount(() => pager.dispose())
                   >{{ t('mcallsStatus_' + call.status) }}</UBadge
                 >
                 <span v-if="call.failureReason" class="mt-1 block text-xs text-muted">{{
-                  t('mcallsFailure_' + call.failureReason)
+                  failureLabel(call.failureReason)
                 }}</span>
               </td>
               <td class="px-4 py-3">

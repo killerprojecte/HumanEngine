@@ -49,22 +49,16 @@ const deliveryIssues = computed(() => {
   }
   return issues
 })
-const latest = ref<Log[]>([])
 const lastFetched = ref(''),
   logError = ref('')
 const roleLabel = (role: string) =>
   ['planner', 'replyer', 'thinker', 'learning', 'vision', 'embedding'].includes(role)
     ? t('mcRole' + role[0]!.toUpperCase() + role.slice(1))
     : role
-const newCount = computed(() => {
-  const shownIds = new Set(logs.value.map((log) => log.id))
-  return latest.value.filter((log) => !shownIds.has(log.id)).length
-})
 const logs = ref<Log[]>([]),
   diagnostics = ref<Diagnostic[]>([])
 const busy = ref(false),
   live = ref(true),
-  following = ref(true),
   error = ref('')
 const search = ref(''),
   level = ref('all'),
@@ -144,22 +138,27 @@ let timer: ReturnType<typeof setTimeout> | undefined
 let controller: AbortController | undefined
 let generation = 0,
   disposed = false
-async function jumpToLatest() {
-  live.value = true
-  following.value = true
-  logs.value = latest.value
+async function scrollToLatest() {
   await nextTick()
-  if (consolePanel.value) consolePanel.value.scrollTop = consolePanel.value.scrollHeight
+  if (live.value && consolePanel.value)
+    consolePanel.value.scrollTop = consolePanel.value.scrollHeight
+}
+function pause() {
+  live.value = false
+  clearTimeout(timer)
+}
+function resume() {
+  live.value = true
+  void refresh()
+  void scrollToLatest()
 }
 function onScroll() {
   const panel = consolePanel.value
-  if (panel && panel.scrollHeight - panel.scrollTop - panel.clientHeight > 100) {
-    following.value = false
-    live.value = false
-  }
+  if (live.value && panel && panel.scrollHeight - panel.scrollTop - panel.clientHeight > 100)
+    pause()
 }
 async function refresh(force = false) {
-  if (busy.value || disposed) return
+  if (busy.value || disposed || (!force && (!live.value || document.hidden))) return
   clearTimeout(timer)
   const current = ++generation
   controller = new AbortController()
@@ -171,7 +170,7 @@ async function refresh(force = false) {
       client.GET('/api/diagnostics', { signal }),
       client.GET('/api/logs/status', { signal }),
     ])
-    if (disposed || current !== generation) return
+    if (disposed || current !== generation || (!force && (!live.value || document.hidden))) return
     error.value = ''
     delivery.value = health.data
     if (!health.data) error.value = health.error?.error ?? t('networkError')
@@ -179,8 +178,7 @@ async function refresh(force = false) {
       lastFetched.value = new Date().toISOString()
       logError.value = ''
       // The API returns newest first. Keep one bounded snapshot, oldest at the top.
-      latest.value = result.data.slice(0, 500).reverse()
-      if (live.value || force) logs.value = latest.value
+      logs.value = result.data.slice(0, 500).reverse()
       expanded.value = new Set(
         [...expanded.value].filter((id) => logs.value.some((log) => log.id === id)),
       )
@@ -191,9 +189,9 @@ async function refresh(force = false) {
     // Never retain old model I/O when the server clears it or verification fails.
     diagnostics.value = detail.data?.slice(0, 20) ?? []
     if (!detail.data) error.value ||= detail.error?.error ?? t('networkError')
-    if (following.value) await jumpToLatest()
+    if (live.value) await scrollToLatest()
   } catch {
-    if (current === generation && !disposed) {
+    if (current === generation && !disposed && (force || (live.value && !document.hidden))) {
       error.value = t('networkError')
       logError.value = error.value
       diagnostics.value = []
@@ -202,15 +200,14 @@ async function refresh(force = false) {
     if (current === generation) {
       busy.value = false
       controller = undefined
-      if (!disposed) timer = setTimeout(() => void refresh(), 2500)
+      if (!disposed && live.value && !document.hidden)
+        timer = setTimeout(() => void refresh(), 2500)
     }
   }
 }
-function toggleLive() {
-  if (live.value) {
-    live.value = false
-    following.value = false
-  } else void jumpToLatest()
+function onVisibilityChange() {
+  if (document.hidden) clearTimeout(timer)
+  else void refresh()
 }
 function toggleContext(id: string) {
   const next = new Set(expanded.value)
@@ -272,11 +269,15 @@ const timestamp = (at: string) =>
     hour12: false,
   })
 watch([search, level, moduleFilter, traceFilter, statusFilter], () => {
-  if (following.value) void jumpToLatest()
+  if (live.value) void scrollToLatest()
 })
-onMounted(() => void refresh())
+onMounted(() => {
+  document.addEventListener('visibilitychange', onVisibilityChange)
+  void refresh()
+})
 onBeforeUnmount(() => {
   disposed = true
+  document.removeEventListener('visibilitychange', onVisibilityChange)
   ++generation
   clearTimeout(timer)
   controller?.abort()
@@ -330,7 +331,7 @@ onBeforeUnmount(() => {
             :icon="live ? 'i-lucide-pause' : 'i-lucide-play'"
             color="neutral"
             variant="outline"
-            @click="toggleLive"
+            @click="live ? pause() : resume()"
             >{{ t(live ? 'uxLogPause' : 'uxLogResume') }}</UButton
           ><UButton
             icon="i-lucide-refresh-cw"
@@ -360,14 +361,14 @@ onBeforeUnmount(() => {
           ><span>{{ t('uxLogBounded') }}</span>
         </div>
         <button
-          v-if="!following"
+          v-if="!live"
+          type="button"
           class="inline-flex items-center gap-1 text-indigo-300 hover:text-indigo-200"
-          @click="jumpToLatest"
+          @click="resume"
         >
-          <UIcon name="i-lucide-arrow-down-to-line" class="size-3.5" />{{ t('uxLogFollow')
-          }}<span v-if="newCount" class="ml-1 rounded bg-indigo-400/15 px-1.5 text-indigo-200">{{
-            t('uxLogNewCount', { count: newCount })
-          }}</span></button
+          <UIcon name="i-lucide-arrow-down-to-line" class="size-3.5" />{{
+            t('uxLogFollow')
+          }}</button
         ><span v-else class="text-slate-400">{{ t('uxLogFollowing') }}</span>
       </div>
       <div

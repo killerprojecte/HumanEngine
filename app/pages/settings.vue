@@ -341,8 +341,7 @@ const timingFields = [
         </div>
       </div>
     </section>
-    <UAlert v-if="error" color="error" :title="error" />
-    <UAlert v-if="saved && !dirty" color="success" :title="t('stSaved')" />
+    <UAlert v-if="error && (!settings || uncertain)" color="error" :title="error" />
     <section
       v-if="uncertain"
       class="rounded-lg border border-warning/40 bg-warning/5 p-4 space-y-3"
@@ -813,8 +812,22 @@ const timingFields = [
       <footer
         class="sticky bottom-0 z-10 rounded-lg border border-default bg-default p-4 flex flex-wrap gap-3 items-center justify-between shadow-sm"
       >
-        <p class="text-sm text-muted">{{ t(dirty ? 'stDraftNotice' : 'stNoChanges') }}</p>
-        <div class="flex gap-2">
+        <p
+          v-if="error && !uncertain"
+          role="alert"
+          class="min-w-0 flex-1 break-words text-sm text-error"
+        >
+          {{ error }}
+        </p>
+        <p
+          v-else
+          class="min-w-0 flex-1 text-sm"
+          role="status"
+          :class="saved && !dirty ? 'text-success' : 'text-muted'"
+        >
+          {{ t(dirty ? 'stDraftNotice' : saved ? 'stSaved' : 'stNoChanges') }}
+        </p>
+        <div class="flex shrink-0 flex-wrap gap-2">
           <UButton
             type="button"
             variant="outline"

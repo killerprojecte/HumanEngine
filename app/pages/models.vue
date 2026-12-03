@@ -460,7 +460,7 @@ async function loadUsage() {
   plannerTimelineIncomplete.value = false
   usage.value = []
   timeline.value = []
-  selectedRange.value = range
+  selectedRange.value = undefined
   const bucket = Date.parse(range.end) - Date.parse(range.start) <= 2 * 86400000 ? 'hour' : 'day'
   try {
     const [result, points] = await Promise.all([
@@ -475,6 +475,7 @@ async function loadUsage() {
       usageError.value = result.error?.error ?? points.error?.error ?? t('networkError')
       return
     }
+    selectedRange.value = range
     usage.value = result.data
     timeline.value = points.data
     usageIncomplete.value = result.response.headers.get('X-Usage-Incomplete') === 'true'
@@ -1127,13 +1128,17 @@ watch(section, () => {
               </template>
             </div>
           </div>
+          <p v-if="selectedRange" class="text-xs text-muted tabular-nums">
+            {{
+              t('usageAppliedRange', {
+                start: localTime(selectedRange.start),
+                end: localTime(selectedRange.end),
+              })
+            }}
+          </p>
           <details class="text-xs text-muted rounded-lg border border-default px-3 py-2">
             <summary class="cursor-pointer">{{ t('usageAccountingDetails') }}</summary>
             <p class="mt-2">{{ t('usageTimezone', { timezone: usageTimezone }) }}</p>
-            <p v-if="selectedRange" class="text-xs text-muted">
-              {{ localTime(selectedRange.start) }} ≤ {{ t('usageTime') }} &lt;
-              {{ localTime(selectedRange.end) }}
-            </p>
             <p class="mt-2">{{ t('usageEstimateHelp') }}</p>
           </details>
           <p v-if="usageError" role="alert" class="text-error">{{ usageError }}</p>
@@ -1637,10 +1642,10 @@ watch(section, () => {
       :dismissible="!operationBusy"
       :close="!operationBusy"
       :ui="{
-        content: 'max-w-[680px] max-h-[calc(100dvh-3rem)]',
+        content: 'workspace-editor max-w-[680px] max-h-[calc(100dvh-3rem)]',
         header: 'p-4 sm:p-6 shrink-0',
         body: 'p-4 sm:p-6 min-h-0 overflow-y-auto',
-        footer: 'p-4 sm:p-6 shrink-0 justify-between',
+        footer: 'p-4 sm:p-6 shrink-0 justify-between flex-wrap',
       }"
       @update:open="requestClose"
     >

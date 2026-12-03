@@ -302,6 +302,16 @@ onBeforeUnmount(() => {
                   >
                     {{ rowErrors[scene.id] || t('scSaving') }}
                   </p>
+                  <UButton
+                    v-if="rowErrors[scene.id]"
+                    size="sm"
+                    variant="outline"
+                    color="neutral"
+                    class="mt-2"
+                    :disabled="loading || anyPending"
+                    @click="load"
+                    >{{ t('scVerifyState') }}</UButton
+                  >
                 </td>
               </tr></template
             >
@@ -381,6 +391,16 @@ onBeforeUnmount(() => {
             >
               {{ rowErrors[scene.id] || t('scSaving') }}
             </p>
+            <UButton
+              v-if="rowErrors[scene.id]"
+              size="sm"
+              variant="outline"
+              color="neutral"
+              class="mt-2"
+              :disabled="loading || anyPending"
+              @click="load"
+              >{{ t('scVerifyState') }}</UButton
+            >
           </article>
         </div>
       </template>

@@ -298,7 +298,7 @@ async function preview(localFirst = false) {
   const current = () => !disposed && version === historyGeneration
   historyLoading.value = true
   historyError.value = ''
-  let remoteFinished = false
+  let remoteUsable = false
   // Run independently: a slow platform must not hold already-retained messages off screen.
   if (localFirst)
     void (async () => {
@@ -307,7 +307,7 @@ async function preview(localFirst = false) {
           params: { path: { id }, query: { source: 'local' } },
           signal: requestController.signal,
         })
-        if (!current() || remoteFinished || !local.data || local.error) return
+        if (!current() || remoteUsable || !local.data || local.error) return
         void replaceHistory(local.data.items, version)
         lastMessages.value[id] = local.data.items.at(-1)
         coverage.value = local.data.coverage
@@ -327,17 +327,18 @@ async function preview(localFirst = false) {
       historyError.value = t('cwHistoryRefreshFailed')
       return
     }
-    remoteFinished = true
-    void replaceHistory(r.data.items, version)
-    lastMessages.value[id] = history.value.at(-1)
     if (r.data.coverage === 'unavailable') {
       historyError.value = t('cwHistoryRefreshFailed')
-      coverage.value = history.value.length ? 'partial' : r.data.coverage
-      historyReason.value = history.value.length ? 'local_history_window' : (r.data.reason ?? '')
-      historyAt.value = new Date().toISOString()
+      if (!historyAt.value) {
+        coverage.value = 'unavailable'
+        historyReason.value = r.data.reason ?? ''
+      }
       return
     }
-    coverage.value = 'partial'
+    remoteUsable = true
+    void replaceHistory(r.data.items, version)
+    lastMessages.value[id] = r.data.items.at(-1)
+    coverage.value = r.data.coverage
     historyReason.value = r.data.reason ?? ''
     historyAt.value = new Date().toISOString()
   } catch {

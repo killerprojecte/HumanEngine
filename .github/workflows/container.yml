@@ -55,10 +55,6 @@ jobs:
             org.opencontainers.image.title=HumanEngine
           cache-from: type=gha
           cache-to: type=gha,mode=max
-      - uses: actions/setup-go@v6
-        with:
-          go-version-file: backend/go.mod
-          cache-dependency-path: backend/go.sum
       - name: Rehearse Go upgrade and Node rollback with production image defaults
         env:
           GO_IMAGE: ${{ steps.image.outputs.tag }}
@@ -66,14 +62,9 @@ jobs:
           TS_IMAGE: ghcr.io/killerprojecte/humanengine@sha256:f71f5636eb34bff2a8b9bcd5436285def62fdbf4a8b1d72e8aed7806a37e9d84
         run: |
           docker pull --platform linux/amd64 "$TS_IMAGE"
-          dir="$RUNNER_TEMP/operator-plugins"
-          make -C backend wasm-snowluma-http-preview SNOW_HTTP_PACKAGE_DIR="$dir"
-          make -C backend wasm-typing-delay-package TYPING_DELAY_PACKAGE_DIR="$dir"
-          make -C backend wasm-web-read-request-package WEB_READ_REQUEST_PACKAGE_DIR="$dir"
-          make -C backend wasm-web-search-structured-package WEB_SEARCH_PROFILE=routed-profile.json WEB_SEARCH_STRUCTURED_PACKAGE_DIR="$dir"
           python3 backend/packaging/runtime-preview/bind_compose_drill.py --image-defaults \
             --ts-image "$TS_IMAGE" --go-image "$GO_IMAGE" --go-revision "$REVISION" \
-            --external-package-dir "$dir" --evidence "$RUNNER_TEMP/go-bind-evidence.json"
+            --evidence "$RUNNER_TEMP/go-bind-evidence.json"
       - name: Log in to GHCR
         if: env.PROMOTE_GO_LATEST == 'true' || (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/master' && inputs.publish)
         uses: docker/login-action@81c6f93d4bc991e510b342a00b419b3bb4efc5c6 # v4.7.0

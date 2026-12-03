@@ -65,8 +65,6 @@ class BindDrill(Drill):
         self.phase = f"{self.leg}-compose-config"
         if self.args.image_defaults:
             document = fixture_service(image, self.data, self.package, self.published)
-            document["services"]["humanengine"]["environment"]["HUMANENGINE_PLUGINS"] = (
-                self.env["HE_COMPOSE_PLUGIN_ENTRIES"] if self.candidate else "")
             self.baseline.write_text(json.dumps(document))
         resolved = json.loads(self.compose("config", "--format", "json"))["services"]["humanengine"]
         volumes = {v["target"]: v for v in resolved["volumes"]}
@@ -151,23 +149,26 @@ class BindDrill(Drill):
         self.record("ts-legacy-snowluma-env-to-database-and-reconnect")
         self.stop()
         del self.env[LEGACY_ACTION], self.env[LEGACY_EVENT]
-        self.leg = "go-bare"
-        self.start("go", installed=False)
-        require(self.api("GET", "/api/plugins") == [], "bare candidate catalog not empty")
-        self.stop()
+        if not self.args.image_defaults:
+            self.leg = "go-bare"
+            self.start("go", installed=False)
+            require(self.api("GET", "/api/plugins") == [], "bare candidate catalog not empty")
+            self.stop()
         self.leg = "go-reopen"
-        self.start("go")
+        self.start("go", installed=not self.args.image_defaults)
         self.verify_unicode_memory(marker, self.leg)
         self.prove_credential()
         self.phase = "independent-catalog"
         rows = self.api("GET", "/api/plugins")
         require(sorted(p["id"] for p in rows) == sorted(PACKAGES) and
-                all(p["builtin"] is False and p["apiVersion"] == 2 and p["enabled"] is False for p in rows),
-                "expected exactly one inactive external package per plugin ID")
+                all(p["builtin"] is self.args.image_defaults and p["apiVersion"] == 2
+                    and p["enabled"] is False for p in rows),
+                "expected exactly one inactive V2 package per plugin ID")
         self.phase = "loopback-snowluma-exchange"
         media = self.prove_snowluma_login(seed_media=True)
         self.verify_media(media)
-        self.record("operator-bind-four-external-packages-and-active-synthetic-snowluma")
+        self.record("image-only-bundled-snowluma-signed-receipt" if self.args.image_defaults
+                    else "operator-bind-four-external-packages-and-active-synthetic-snowluma")
         require(self.setting(not initial) is not initial, "Go settings write did not persist")
         self.record("go-bind-identity-external-plugin-and-encrypted-key")
         self.stop()
@@ -186,8 +187,6 @@ class BindDrill(Drill):
             "go": self.image(self.args.go_image, self.args.go_revision),
         }
         self.phase = "prepare-synthetic-bind"
-        self.package = self.args.external_package_dir.resolve(strict=True)
-        self.report["external_packages"] = load_packages(self.package)
         require(json.loads(docker("run", "--rm", "--network", "none", self.report["images"]["go"],
                                   "--inspect-builtins")) == [], "Go candidate embeds plugins")
         self.project = self.name + "-bind"
@@ -198,6 +197,20 @@ class BindDrill(Drill):
         with tempfile.TemporaryDirectory(prefix="he-bind-") as tmp:
             work = Path(tmp).resolve()
             self.baseline = work / "fixture.yaml"
+            if self.args.image_defaults:
+                # Keep the operator bind empty: it must neither supply nor shadow
+                # the packages distributed in the image.
+                self.package = work / "operator-plugins"
+                self.package.mkdir()
+                candidate = docker("create", self.report["images"]["go"])
+                try:
+                    docker("cp", f"{candidate}:/opt/humanengine/plugins", str(work / "image-plugins"))
+                finally:
+                    docker("rm", candidate)
+                self.report["image_packages"] = load_packages(work / "image-plugins")
+            else:
+                self.package = self.args.external_package_dir.resolve(strict=True)
+                self.report["external_packages"] = load_packages(self.package)
             self.data = work / "data"
             self.data.mkdir()
             # The fixture container is uid 1000; this directory has synthetic data only.
@@ -221,9 +234,11 @@ def main():
     for key in ("ts-image", "go-image", "go-revision"):
         parser.add_argument("--" + key, required=True)
     parser.add_argument("--image-defaults", action="store_true", help="exercise the production image without a command override")
-    parser.add_argument("--external-package-dir", required=True, type=Path)
+    parser.add_argument("--external-package-dir", type=Path)
     parser.add_argument("--evidence", required=True, type=Path)
     args = parser.parse_args()
+    if not args.image_defaults and args.external_package_dir is None:
+        parser.error("--external-package-dir is required without --image-defaults")
     report = {"status": "failed", "ts_revision": TS_REVISION, "go_revision": args.go_revision, "checks": []}
     drill = BindDrill(args, report)
     try:

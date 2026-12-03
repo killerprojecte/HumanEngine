@@ -41,22 +41,19 @@ A new GHCR package is private by default; this project does not change its visib
 
 ## Move an existing installation to Go
 
-Before switching an installation that uses SnowLuma, mount its independent
-package read-only at `/app/plugins` and include its manifest in the
-comma-separated `HUMANENGINE_PLUGINS` (for example, `snowluma-http.v2.json`).
-Retain any existing entries. The Go image does not embed SnowLuma or the
-other platform/utility packages. For a local build from this source, build the
-package separately with `make -C backend wasm-snowluma-http-preview
-SNOW_HTTP_PACKAGE_DIR=/absolute/path/to/plugins`; it produces a manifest
-and WASM file. See [the plugin packaging guide](../backend/docs/plugin-management.md)
-for the other independent packages. Do not delete or re-enter existing saved
-tokens merely to switch runtimes.
+The Go Docker image includes SnowLuma, Typing Delay, Web Read and Web Search as
+separate WASM packages. They update with the image and are listed automatically
+on the Plugins page. They are not linked into the engine. No plugin download,
+extra mount or `HUMANENGINE_PLUGINS` entry is needed for these four. Keep any
+unrelated local plugin entries; if you previously added the same package by
+hand, remove its redundant entry.
 
 For a normal enrolled installation, keep the same Compose service, data and
-authority mounts, and `/app/data/humanengine.sqlite`. Set only the chosen Go
-image reference after the plugin setup. Put `HUMANENGINE_IMAGE` and
-`HUMANENGINE_PLUGINS` in the project `.env` or use a Compose-level `--env-file`;
-a service `env_file` alone does not set these Compose substitutions.
+authority mounts, and `/app/data/humanengine.sqlite`. Keep saved credentials
+and plugin enable settings. A legacy TypeScript setup that only references
+environment credentials must save them before migration, as described below.
+Put an explicit `HUMANENGINE_IMAGE` override in the project `.env` or use
+Compose's `--env-file`, not the service's `env_file`.
 Check the selected image with `docker compose config --images`, then run
 `docker compose pull` followed
 by `docker compose up -d --no-build`. Test on a disposable matching copy
@@ -143,7 +140,13 @@ original pinned TypeScript image and settings for rollback.
 
 If you use SnowLuma, check its transport and the saved-credential indicators in the current TypeScript settings before copying the database. WebSocket needs the action credential; signed HTTP needs the action and event-signing credentials. A working TypeScript connection is not enough: it can still be using legacy environment references that the independent Go package does not read. If a required credential is not saved, enter it in TypeScript's existing write-only settings, verify the indicator and reconnect before taking the cold copy. Keep the same data, credential key, and authority for rollback. No credential values are needed in the rehearsal report.
 
-The hosted rehearsal boots an external-only Go image with an empty catalog on a disposable copy of the original resource layout. It then mounts one read-only package per installed ID, converts synthetic SnowLuma environment references to saved credentials in TypeScript, and verifies the credentials through a signed loopback exchange in Go without those environment variables. The pinned TypeScript image also reconnects after rollback without them. It checks that all legs retain the same data path, authority, and port and never create a parallel `main.sqlite`. Run the Container workflow on a pull request or on the main branch to repeat
+The hosted rehearsal uses the image defaults and an empty operator plugin bind
+on a disposable copy of the original resource layout. It verifies the four
+manifest/WASM pairs in the image, checks they register without a local selection,
+and exercises stored SnowLuma credentials and signed loopback receipt. It then
+rolls back to the pinned TypeScript image with the same data path, authority
+and port without creating a parallel `main.sqlite`. Run the Container workflow
+on a pull request or on the main branch to repeat
 the rehearsal. For a release, dispatch Container from `master` with
 `publish=true`. Only that run pushes the tested `sha-<commit>` tag and verifies
 its registry digest. The one-time cutover release also promotes the exact

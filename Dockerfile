@@ -1,5 +1,5 @@
 # syntax=docker/dockerfile:1
-# Mainline writable Go host. Platform plugins are installed separately.
+# Mainline writable Go host. Plugin guests are packaged separately from the Go executable.
 # Only linux/amd64 has pinned native image/vector assets at this checkpoint.
 # Trixie supplies Python 3.13 for the ICU builder's filtered tar extraction.
 # Keep the CGo/ICU build and runtime on the same libc/libstdc++ distribution.
@@ -22,6 +22,7 @@ RUN make -C backend native-icu-build
 RUN python3 backend/scripts/prepare-sqlite-vec.py --repository /src
 RUN mkdir -p /out && cd backend && . .native-build/icu/env.sh \
     && sh packaging/runtime-preview/build-host.sh external-only /out/humanengine
+RUN make -C backend wasm-distribution-packages DISTRIBUTION_PLUGIN_DIR=/out/plugins
 # Copy the existing provenance/source/notices without claiming its still-open
 # redistribution gate has been satisfied. ICU data and V1 workers are embedded.
 RUN mkdir -p /out/licenses /out/lib \
@@ -53,4 +54,4 @@ STOPSIGNAL SIGTERM
 HEALTHCHECK --interval=15s --timeout=5s --start-period=45s --retries=4 \
   CMD node --input-type=module -e "const token=process.env.HUMANENGINE_ADMIN_TOKEN;if(!token)process.exit(1);try{const r=await fetch('http://127.0.0.1:3000/api/status',{headers:{Authorization:'Bearer '+token},signal:AbortSignal.timeout(4000)});if(!r.ok)process.exit(1)}catch{process.exit(1)}"
 ENTRYPOINT ["/opt/humanengine/humanengine"]
-CMD ["--runtime", "--database", "/app/data/humanengine.sqlite", "--authority", "/app/authority", "--listen", "0.0.0.0:3000", "--plugin-root", "/app/plugins", "--ui-root", "/opt/humanengine/ui", "--image-library", "/opt/humanengine/lib/libvips-cpp.so.8.18.7"]
+CMD ["--runtime", "--database", "/app/data/humanengine.sqlite", "--authority", "/app/authority", "--listen", "0.0.0.0:3000", "--plugin-root", "/app/plugins", "--packaged-plugin-root", "/opt/humanengine/plugins", "--ui-root", "/opt/humanengine/ui", "--image-library", "/opt/humanengine/lib/libvips-cpp.so.8.18.7"]

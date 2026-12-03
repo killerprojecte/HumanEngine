@@ -9,7 +9,26 @@ import (
 
 	"github.com/killerprojecte/HumanEngine/backend/internal/jsjson"
 	"github.com/killerprojecte/HumanEngine/backend/internal/observability"
+	"github.com/killerprojecte/HumanEngine/backend/internal/pluginmanager"
 )
+
+func (a *Application) registerPackagedPlugins(root string, resolve pluginmanager.V2AdapterResolver) error {
+	if root == "" {
+		return nil
+	}
+	entries, err := os.ReadDir(root)
+	if err != nil {
+		return errors.New("packaged_plugin_directory_unreadable")
+	}
+	for _, entry := range entries {
+		if strings.HasSuffix(entry.Name(), ".v2.json") {
+			if err := a.Plugins.RegisterPackagedV2(root, entry.Name(), resolve); err != nil {
+				return errors.New("packaged_plugin_manifest_invalid")
+			}
+		}
+	}
+	return nil
+}
 
 func (a *Application) restorePlugins(ctx context.Context, owners Owners) error {
 	for _, id := range a.Plugins.RegisteredIDs() {

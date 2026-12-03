@@ -4,7 +4,10 @@
 
 The Plugins page labels bundled plugins as **Built-in** and offers the same
 configure, enable, disable and reload controls as trusted local plugins. They
-cannot be uninstalled from the UI. Both are disabled on a new installation;
+cannot be uninstalled from the UI. The Go Docker image ships independent WASM
+packages for SnowLuma, Typing Delay, Web Read and Web Search in an image-owned
+directory. These four update with the image and need no local manifest selection.
+They are disabled on a new installation;
 explicit saved enable state is restored on restart. Merely saving a disabled
 plugin's configuration never opens a connection or listener.
 

@@ -3,9 +3,11 @@ package botruntime
 import (
 	"context"
 	"fmt"
+	"strings"
+	"time"
+
 	"github.com/killerprojecte/HumanEngine/backend/internal/jsjson"
 	"github.com/killerprojecte/HumanEngine/backend/internal/replyplan"
-	"strings"
 )
 
 func (r *Runtime) planTurn(t *turn, f *turnFrame, issues *int) error {
@@ -14,6 +16,9 @@ func (r *Runtime) planTurn(t *turn, f *turnFrame, issues *int) error {
 	webSearch := r.planWebSearch(c)
 	searched := false
 	allTools := []*Object{contractTool("messages.send"), contractTool("messages.get"), contractTool("messages.around"), contractTool("messages.byUser")}
+	if c.Scene.Kind == "group" && c.Mode == "real" {
+		allTools = append(allTools, messageSearchTool.Clone())
+	}
 	for _, e := range extensions {
 		allTools = append(allTools, extensionTools(e, c)...)
 	}
@@ -118,6 +123,12 @@ func (r *Runtime) planTurn(t *turn, f *turnFrame, issues *int) error {
 		template = "planSuggestions"
 	}
 	instructions := prompt(template)
+	if toolNamed(reads, "messages.search") != nil {
+		instructions += messageSearchPrompt
+	}
+	if c.Scene.Kind == "group" && toolNamed(reads, "memory.search") != nil {
+		instructions += "\nWhen a group reply depends on missing earlier context, retrieve before planning: use messages.get for a known quote, messages.around for a known message with missing neighbors, or messages.byUser when a known speaker's earlier messages matter. For a remembered preference, recurring habit, or previously learned fact rather than specific wording, use memory.search with concrete terms from the conversation; check a retained source when an exact quote or attribution matters. Skip extra retrieval when the supplied evidence already answers the question or the reply is ordinary conversation. An empty bounded result does not settle what happened."
+	}
 	if toolNamed(reads, "rules.list") != nil {
 		instructions += "\nRead rules.list only when learned scene or expression preferences are relevant to the current conversation; they are not preloaded."
 	}
@@ -130,6 +141,7 @@ func (r *Runtime) planTurn(t *turn, f *turnFrame, issues *int) error {
 			settle(replyplan.Completion{}, err)
 			return
 		}
+		start := time.Now()
 		trackedStart(r, func(done func(Completion, error)) {
 			r.services.Models.Start(ctx, ModelRequest{"planner", "plan", messages, tools, c, planningStage.progress}, done)
 		}, func(out Completion, e error) {
@@ -140,6 +152,7 @@ func (r *Runtime) planTurn(t *turn, f *turnFrame, issues *int) error {
 					plannerTicket.Commit()
 				}
 			}
+			t.recordCompletion("plan", time.Since(start), out, e, tools)
 			settle(out.Completion, e)
 		})
 	}, Deliver: func(name string, value, args any) (any, error) {
@@ -250,6 +263,7 @@ func (r *Runtime) planTurn(t *turn, f *turnFrame, issues *int) error {
 			event.TurnID = c.TurnID
 			event.Stage = "tool"
 			event.ToolName = name
+			t.recordTool(event)
 			r.trace(event)
 
 			settle(output, e)
@@ -339,7 +353,7 @@ func (r *Runtime) planTurn(t *turn, f *turnFrame, issues *int) error {
 	selectedMessages := append([]*Object{}, replyerRecent...)
 	seen := ids(selectedMessages)
 	for _, receipt := range planned.Evidence {
-		if contains([]string{"messages.get", "messages.around", "messages.byUser"}, str(get(receipt, "toolName"))) {
+		if replyplan.IsMessageReadTool(str(get(receipt, "toolName"))) {
 			for _, v := range array(get(get(receipt, "value"), "items")) {
 				m, ok := v.(*Object)
 				if ok && get(m, "sceneId") == c.Scene.ID && get(m, "status") == "available" && !contains(seen, idOf(m)) {

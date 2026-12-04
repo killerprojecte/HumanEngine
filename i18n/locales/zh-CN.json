@@ -1777,5 +1777,64 @@
   "usageKnownCost": "已知费用小计（美元）",
   "usageReportedTokens": "已报告 Token 小计",
   "usageReportedCoverage": "已报告用量：{known} / {total} 次调用",
-  "usageReportedRate": "{rate}（已报告部分）"
+  "usageReportedRate": "{rate}（已报告部分）",
+  "replyTrace": {
+    "open": "回溯",
+    "title": "回复回溯",
+    "help": "查看这条回复如何决策、生成和发送。已确认发送的回复可查询 24 小时。",
+    "missing": "这条消息没有回溯记录",
+    "missingHelp": "它可能不是 AI 回复、发送时没有确认的消息 ID，或记录已过期。",
+    "failed": "回溯查询失败",
+    "failedHelp": "暂时无法读取回溯服务，请重试。",
+    "retry": "重新查询",
+    "turnId": "回合 ID：",
+    "steps": "决策与执行",
+    "matches": "结果数：{count}",
+    "noSteps": "未记录模型或工具步骤。",
+    "references": "消息引用与发送详情",
+    "reason": "结果原因",
+    "action": "决策动作",
+    "deliveryTool": "发送工具",
+    "targets": "目标消息 ID",
+    "context": "上下文消息 ID",
+    "deliveries": "已确认发送的分段",
+    "current": "当前消息",
+    "decision": {
+      "title": "模型决策内容",
+      "participation": "参与决策",
+      "strategy": "Planner 回复策略",
+      "supporting": "查看证据、约束与表达目标",
+      "constraints": "约束",
+      "claims": "Planner 采用的说法（不代表已核实）",
+      "expressionGoals": "表达目标",
+      "notRecorded": "这条回溯没有记录决策内容。"
+    },
+    "participationAction": {
+      "reply": "回复",
+      "wait": "等待",
+      "silent": "不回复"
+    },
+    "stage": {
+      "decision": "参与决策",
+      "plan": "Planner 规划",
+      "tool": "工具调用",
+      "replyer": "Replyer 生成",
+      "validation": "回复复核"
+    },
+    "status": {
+      "completed": "已完成",
+      "sent": "已发送",
+      "partial": "部分已发送",
+      "failed": "失败",
+      "cancelled": "已取消",
+      "skipped": "已跳过",
+      "unknown": "未确认"
+    },
+    "count": {
+      "sentSegments": "已发送",
+      "failedSegments": "失败",
+      "unknownSegments": "未确认",
+      "cancelledSegments": "已取消"
+    }
+  }
 }

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import ChatReplyTrace from '~/components/ChatReplyTrace.vue'
 import type { components } from '~/types/api'
 import { humanName, mediaLabelKey } from '~/utils/chatIdentity'
 import { historyReasonKey } from '~/utils/chatMedia'
@@ -47,6 +48,7 @@ const mobileList = ref(true),
   scenesError = ref('')
 const identityMessage = ref<Message>(),
   identityOpen = ref(false)
+const traceModal = ref<InstanceType<typeof ChatReplyTrace> | null>(null)
 const simulationUnread = ref(0)
 const lastMessages = ref<Record<string, Message | undefined>>({})
 const sceneName = (scene: Scene) =>
@@ -689,6 +691,17 @@ onBeforeUnmount(() => {
                   >
                     {{ senderName(message) }}</button
                   ><time :datetime="message.sentAt">{{ time(message.sentAt) }}</time>
+                  <UButton
+                    v-if="mode === 'real'"
+                    type="button"
+                    color="neutral"
+                    variant="ghost"
+                    size="xs"
+                    class="min-h-11 sm:min-h-0"
+                    icon="i-lucide-history"
+                    :label="t('replyTrace.open')"
+                    @click="traceModal?.inspect(message, $event.currentTarget as HTMLElement)"
+                  />
                 </div>
                 <div
                   class="message-bubble text-left rounded-2xl px-4 py-3 text-sm leading-6 border border-default"
@@ -785,6 +798,7 @@ onBeforeUnmount(() => {
         </div>
       </section>
     </div>
+    <ChatReplyTrace ref="traceModal" :active-scene-id="mode === 'real' ? sceneId : ''" />
     <UModal
       v-model:open="identityOpen"
       :title="identityMessage ? senderName(identityMessage) : t('cwUnknownMember')"

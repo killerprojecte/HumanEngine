@@ -1777,5 +1777,64 @@
   "usageKnownCost": "已知費用小計（美元）",
   "usageReportedTokens": "已回報 Token 小計",
   "usageReportedCoverage": "已回報用量：{known} / {total} 次呼叫",
-  "usageReportedRate": "{rate}（已回報部分）"
+  "usageReportedRate": "{rate}（已回報部分）",
+  "replyTrace": {
+    "open": "回溯",
+    "title": "回覆回溯",
+    "help": "查看這則回覆如何決策、產生和傳送。已確認傳送的回覆可查詢 24 小時。",
+    "missing": "這則訊息沒有回溯紀錄",
+    "missingHelp": "它可能不是 AI 回覆、傳送時沒有確認的訊息 ID，或紀錄已過期。",
+    "failed": "回溯查詢失敗",
+    "failedHelp": "暫時無法讀取回溯服務，請重試。",
+    "retry": "重新查詢",
+    "turnId": "回合 ID：",
+    "steps": "決策與執行",
+    "matches": "結果數：{count}",
+    "noSteps": "未記錄模型或工具步驟。",
+    "references": "訊息引用與傳送詳情",
+    "reason": "結果原因",
+    "action": "決策動作",
+    "deliveryTool": "傳送工具",
+    "targets": "目標訊息 ID",
+    "context": "上下文訊息 ID",
+    "deliveries": "已確認傳送的分段",
+    "current": "目前訊息",
+    "decision": {
+      "title": "模型決策內容",
+      "participation": "參與決策",
+      "strategy": "Planner 回覆策略",
+      "supporting": "查看證據、約束與表達目標",
+      "constraints": "約束",
+      "claims": "Planner 採用的說法（不代表已核實）",
+      "expressionGoals": "表達目標",
+      "notRecorded": "這則回溯沒有記錄決策內容。"
+    },
+    "participationAction": {
+      "reply": "回覆",
+      "wait": "等待",
+      "silent": "不回覆"
+    },
+    "stage": {
+      "decision": "參與決策",
+      "plan": "Planner 規劃",
+      "tool": "工具呼叫",
+      "replyer": "Replyer 產生",
+      "validation": "回覆複核"
+    },
+    "status": {
+      "completed": "已完成",
+      "sent": "已傳送",
+      "partial": "部分已傳送",
+      "failed": "失敗",
+      "cancelled": "已取消",
+      "skipped": "已跳過",
+      "unknown": "未確認"
+    },
+    "count": {
+      "sentSegments": "已傳送",
+      "failedSegments": "失敗",
+      "unknownSegments": "未確認",
+      "cancelledSegments": "已取消"
+    }
+  }
 }

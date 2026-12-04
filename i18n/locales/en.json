@@ -1777,5 +1777,64 @@
   "usageKnownCost": "Known cost subtotal (USD)",
   "usageReportedTokens": "Reported token subtotal",
   "usageReportedCoverage": "Reported usage: {known} / {total} calls",
-  "usageReportedRate": "{rate} (reported subset)"
+  "usageReportedRate": "{rate} (reported subset)",
+  "replyTrace": {
+    "open": "Trace",
+    "title": "Reply trace",
+    "help": "How this reply was planned, composed, and sent. Confirmed replies can be looked up for 24 hours.",
+    "missing": "No trace for this message",
+    "missingHelp": "This message may not be an AI reply, may not have a confirmed send ID, or its trace has expired.",
+    "failed": "Could not load the trace",
+    "failedHelp": "The trace service did not respond. Retry to check this message again.",
+    "retry": "Retry lookup",
+    "turnId": "Turn ID:",
+    "steps": "Decision and execution",
+    "matches": "Results: {count}",
+    "noSteps": "No model or tool steps were recorded.",
+    "references": "Message references and delivery",
+    "reason": "Result reason",
+    "action": "Selected action",
+    "deliveryTool": "Delivery tool",
+    "targets": "Target message IDs",
+    "context": "Context message IDs",
+    "deliveries": "Confirmed segments",
+    "current": "This message",
+    "decision": {
+      "title": "Model decisions",
+      "participation": "Participation decision",
+      "strategy": "Planner strategy",
+      "supporting": "Evidence, constraints and expression goals",
+      "constraints": "Constraints",
+      "claims": "Claims selected by Planner (not verified facts)",
+      "expressionGoals": "Expression goals",
+      "notRecorded": "No decision details were recorded for this trace."
+    },
+    "participationAction": {
+      "reply": "Reply",
+      "wait": "Wait",
+      "silent": "Stay silent"
+    },
+    "stage": {
+      "decision": "Participation",
+      "plan": "Planner",
+      "tool": "Tool",
+      "replyer": "Replyer",
+      "validation": "Reply check"
+    },
+    "status": {
+      "completed": "Completed",
+      "sent": "Sent",
+      "partial": "Partially sent",
+      "failed": "Failed",
+      "cancelled": "Cancelled",
+      "skipped": "Skipped",
+      "unknown": "Unconfirmed"
+    },
+    "count": {
+      "sentSegments": "Sent",
+      "failedSegments": "Failed",
+      "unknownSegments": "Unconfirmed",
+      "cancelledSegments": "Cancelled"
+    }
+  }
 }

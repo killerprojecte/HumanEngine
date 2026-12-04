@@ -3,6 +3,7 @@ package botruntime
 import (
 	"context"
 	"math"
+	"slices"
 )
 
 func (r *Runtime) read(t *turn, ctx context.Context, name string, input any) (any, error) {
@@ -26,18 +27,19 @@ func (r *Runtime) readWithRequestedTracking(t *turn, ctx context.Context, name s
 		r.trimLocked(s, false)
 		r.publishLocked(s)
 	}
-	var rows []*Object
-	var history *messageBlock
-	if name == "messages.get" {
-		history = s.history
-	} else {
-		rows = append([]*Object{}, s.messages...)
-	}
-	s.mu.Unlock()
 	var adapter *Adapter
 	if a, ok := r.adapters.Load(c.Scene.AdapterID); ok {
 		adapter = a.(*Adapter)
 	}
+	localWindow := name != "messages.get" && (c.Mode != "real" || adapter == nil || adapter.History == nil)
+	var rows []*Object
+	var history *messageBlock
+	if name == "messages.get" {
+		history = s.history
+	} else if localWindow {
+		rows = slices.Clone(s.messages)
+	}
+	s.mu.Unlock()
 	result := obj("items", []any{}, "coverage", "partial", "reason", "bounded_cache")
 	items := []*Object{}
 	if name == "messages.get" {
@@ -98,7 +100,19 @@ func (r *Runtime) readWithRequestedTracking(t *turn, ctx context.Context, name s
 		if math.IsNaN(limit) || math.Trunc(limit) != limit || limit < 1 || limit > 30 {
 			return nil, code("runtime_invalid_tool_input")
 		}
-		if c.Mode == "real" && adapter != nil && adapter.History != nil {
+		field := "messageId"
+		if name == "messages.byUser" {
+			field = "userId"
+		}
+		key, ok := get(input, field).(string)
+		if !ok {
+			return nil, code("runtime_invalid_tool_input")
+		}
+		if localWindow {
+			var reason string
+			items, reason = localHistorySelection(rows, name, key, int(limit))
+			_ = result.Set("reason", reason)
+		} else {
 			out, err := r.adapterHistory(ctx, adapter, c.Scene, int(limit))
 			if err != nil {
 				return nil, err
@@ -109,35 +123,20 @@ func (r *Runtime) readWithRequestedTracking(t *turn, ctx context.Context, name s
 					items = append(items, m)
 				}
 			}
-		} else {
-			for _, m := range suffix(rows, int(limit)) {
-				copy := m.Clone()
-				_ = copy.Set("origin", "history")
-				items = append(items, copy)
-
-			}
-		}
-		if name == "messages.byUser" {
-			user, ok := get(input, "userId").(string)
-			if !ok {
-				return nil, code("runtime_invalid_tool_input")
-			}
-			items = filterMessages(items, func(m *Object) bool { return get(m, "senderId") == user })
-			_ = result.Set("reason", "bounded_user_scan")
-		} else {
-			messageID, ok := get(input, "messageId").(string)
-			if !ok {
-				return nil, code("runtime_invalid_tool_input")
-			}
-			for i, m := range items {
-				if idOf(m) == messageID {
-					start := max(0, i-int(limit)/2)
-					end := min(len(items), i+int(math.Ceil(limit/2)))
-					items = items[start:end]
-					break
+			if name == "messages.byUser" {
+				items = filterMessages(items, func(m *Object) bool { return get(m, "senderId") == key })
+				_ = result.Set("reason", "bounded_user_scan")
+			} else {
+				for i, m := range items {
+					if idOf(m) == key {
+						start := max(0, i-int(limit)/2)
+						end := min(len(items), i+int(math.Ceil(limit/2)))
+						items = items[start:end]
+						break
+					}
 				}
+				_ = result.Set("reason", "bounded_history_not_native_around")
 			}
-			_ = result.Set("reason", "bounded_history_not_native_around")
 		}
 		_ = result.Set("coverage", "partial")
 		for _, m := range items {
@@ -153,6 +152,9 @@ func (r *Runtime) readWithRequestedTracking(t *turn, ctx context.Context, name s
 			}
 			if !recalled {
 				row := r.normalize(m, c.Scene)
+				if localWindow {
+					_ = row.Set("origin", "history")
+				}
 				if proofs != nil {
 					if body := proofs.byRow[m]; body != nil {
 						delete(proofs.byRow, m)
@@ -170,6 +172,29 @@ func (r *Runtime) readWithRequestedTracking(t *turn, ctx context.Context, name s
 	}
 	_ = result.Set("items", selected)
 	return result, nil
+}
+
+// Apply the requested limit after selecting from the retained scene, not to
+// the unfiltered tail; unrelated recent traffic must not hide a known anchor.
+func localHistorySelection(rows []*Object, name, key string, limit int) ([]*Object, string) {
+	if name == "messages.byUser" {
+		var matches []*Object
+		for i := len(rows) - 1; i >= 0 && len(matches) < limit; i-- {
+			if get(rows[i], "senderId") == key {
+				matches = append(matches, rows[i])
+			}
+		}
+		slices.Reverse(matches)
+		return matches, "bounded_user_scan"
+	}
+	for i, row := range rows {
+		if idOf(row) == key {
+			count := min(len(rows), limit)
+			start := min(max(0, i-count/2), len(rows)-count)
+			return rows[start : start+count], "bounded_history_not_native_around"
+		}
+	}
+	return nil, "anchor_not_in_retained_history"
 }
 
 func (r *Runtime) adapterHistory(ctx context.Context, adapter *Adapter, scene Scene, limit int) (*Object, error) {

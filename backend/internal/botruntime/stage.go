@@ -4,8 +4,11 @@ import (
 	"context"
 	"github.com/killerprojecte/HumanEngine/backend/internal/dispatch"
 	"github.com/killerprojecte/HumanEngine/backend/internal/modelservice"
+	"github.com/killerprojecte/HumanEngine/backend/internal/replyplan"
+	"github.com/killerprojecte/HumanEngine/backend/internal/replytrace"
 	"github.com/killerprojecte/HumanEngine/backend/internal/scheduler"
 	"sync"
+	"time"
 )
 
 type stage struct {
@@ -130,12 +133,58 @@ func (r *Runtime) eligibleSignal(c *TurnContext, signal *dispatch.Signal) (bool,
 }
 func (r *Runtime) completion(t *turn, s *stage, role, stageName string, messages, tools []*Object) (Completion, error) {
 	r.trace(Event{SceneID: t.context.Scene.ID, TurnID: t.context.TurnID, Stage: stageName, Status: "started"})
-	return trackedWithin(r, s, func(settle func(Completion, error)) {
+	start := time.Now()
+	result, err := trackedWithin(r, s, func(settle func(Completion, error)) {
 		r.services.Models.Start(s, ModelRequest{role, stageName, messages, tools, t.context, s.progress}, settle)
 	})
+	t.recordCompletion(stageName, time.Since(start), result, err, tools)
+	return result, err
 }
+
+func (t *turn) recordCompletion(stageName string, duration time.Duration, result Completion, err error, tools []*Object) {
+	if t.replyTrace == nil {
+		return
+	}
+	step := replytrace.Step{Stage: stageName, Status: "completed", ModelID: result.ModelID, DurationMS: duration.Milliseconds()}
+	if err != nil {
+		step.Status = "failed"
+	}
+	for _, call := range result.ToolCalls {
+		// Do not archive arbitrary tool names invented by the model.
+		if toolNamed(tools, call.Name) != nil {
+			step.Tools = append(step.Tools, call.Name)
+		}
+	}
+	t.appendReplyStep(step)
+}
+
+func (t *turn) recordTool(event Event) {
+	if t.replyTrace == nil {
+		return
+	}
+	var results *int
+	if count, ok := event.Counts["results"]; ok {
+		results = &count
+	}
+	t.appendReplyStep(replytrace.Step{
+		Stage: "tool", Status: event.Status, Reason: event.Reason,
+		Tools: []string{event.ToolName}, Results: results,
+	})
+}
+
+func (t *turn) appendReplyStep(step replytrace.Step) {
+	t.context.mu.Lock()
+	defer t.context.mu.Unlock()
+	if !t.replyTraceClosed {
+		t.replyTrace.Steps = append(t.replyTrace.Steps, step)
+	}
+}
+
 func (r *Runtime) executeTool(t *turn, ctx context.Context, name string, args any) (any, error) {
-	if name == "messages.get" || name == "messages.around" || name == "messages.byUser" {
+	if name == "messages.search" {
+		return r.searchMessages(t, args)
+	}
+	if replyplan.IsMessageReadTool(name) {
 		return r.read(t, ctx, name, args)
 	}
 	return r.executeExtensionTool(t, ctx, name, args, "")

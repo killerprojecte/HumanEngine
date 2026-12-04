@@ -29,3 +29,18 @@ The Fira Sans and Fira Code Latin WOFF2 files are unchanged OFL-licensed assets 
 `@fontsource/fira-sans@5.3.0` and `@fontsource/fira-code@5.3.0`. Only used weights
 are stored in `app/assets/fonts`. The licenses are in `public/licenses`. This keeps
 fonts independent of the application dependency lock used by the Go parity fixtures.
+
+## Chat reply trace
+
+The pinned tool's **Modal Dialog Focus**, **Touch Friendly**, **Error Recovery**
+and Nuxt UI overlay and skeleton guidance inform the click-to-load trace. Keep a
+labeled dialog with keyboard dismissal and return focus to its message action.
+Increase the action's touch target on narrow screens, show distinctly empty and
+retryable error states, and put long diagnostic references behind a disclosure.
+Do not prefetch a lookup for each message.
+
+For decision content, the pinned **Heading Hierarchy**, **Line Length** and
+**Truncation** guidance surface the actual participation reason and Planner
+strategy before execution timing, wrap long language intact, and put detailed
+claims, references and constraints behind an accessible disclosure. Claims are
+labeled as selected by the Planner rather than independently verified.

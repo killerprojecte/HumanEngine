@@ -98,6 +98,7 @@ type Request struct {
 	credentialUsed    func(string)
 	diagnostic        func(context.Context, *Completion, []string)
 	diagnosticSecrets []string
+	hostedWebSearch   bool
 	ImageRequestLimit *int
 
 	Provider     Provider
@@ -216,6 +217,9 @@ func (c *Client) Request(ctx context.Context, r Request) (result map[string]any,
 		gate, e := c.Budgets.Current(ctx)
 		if e != nil {
 			return nil, budgetFailure(e)
+		}
+		if gate != nil && r.hostedWebSearch {
+			return nil, safe("budget_protocol_unsupported")
 		}
 		if gate != nil && r.Descriptor != nil {
 			attempt, e = gate.Prepare(ctx, *r.Descriptor, body)

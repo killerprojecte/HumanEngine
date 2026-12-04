@@ -11,9 +11,14 @@ import (
 func (r *Runtime) planTurn(t *turn, f *turnFrame, issues *int) error {
 	c, cfg := t.context, t.settings
 	extensions := r.exts()
+	webSearch := r.planWebSearch(c)
+	searched := false
 	allTools := []*Object{contractTool("messages.send"), contractTool("messages.get"), contractTool("messages.around"), contractTool("messages.byUser")}
 	for _, e := range extensions {
 		allTools = append(allTools, extensionTools(e, c)...)
+	}
+	if webSearch != nil {
+		allTools = useProviderWebSearch(allTools)
 	}
 	authority := f.authority
 	admitted := f.admitted
@@ -162,7 +167,14 @@ func (r *Runtime) planTurn(t *turn, f *turnFrame, issues *int) error {
 			if replayImages {
 				ctx = context.WithValue(ctx, receiptImageSourceContextKey{}, &localImageReceipt{})
 			}
-			output, e := r.executeTool(t, ctx, name, args)
+			var output any
+			var e error
+			var billed *int
+			if webSearch != nil && name == "provider.webSearch" {
+				output, billed, e = executeProviderWebSearch(ctx, webSearch, args, &searched)
+			} else {
+				output, e = r.executeTool(t, ctx, name, args)
+			}
 			c.deferMemoryExposure.Store(previous)
 			if e == nil && isHistory {
 				grounding.ObserveCoreHistory(output, c.Scene.ID, c.Mode)
@@ -227,6 +239,12 @@ func (r *Runtime) planTurn(t *turn, f *turnFrame, issues *int) error {
 				if ctx.Err() != nil {
 					event.Status = "cancelled"
 				}
+			}
+			if billed != nil {
+				if event.Counts == nil {
+					event.Counts = make(map[string]int, 1)
+				}
+				event.Counts["billableSearchRequests"] = *billed
 			}
 			event.SceneID = c.Scene.ID
 			event.TurnID = c.TurnID
@@ -389,6 +407,7 @@ func (r *Runtime) planTurn(t *turn, f *turnFrame, issues *int) error {
 	f.plan = plan
 	f.deliveries = deliveries
 	f.packedText = packedText
+	f.providerWebEvidence = webSearch != nil && providerWebEvidence(packed.Get("brief"))
 	f.proceed = true
 	return nil
 }

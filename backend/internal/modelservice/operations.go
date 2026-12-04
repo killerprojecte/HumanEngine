@@ -53,7 +53,7 @@ func (p *Policy) RunProviderOperation(ctx context.Context, providerID, modelID, 
 	}
 	candidate := Candidate{Role: role, Model: model, Provider: *provider}
 	if role != "models" || !IsBuiltin(provider.Protocol) {
-		return p.attempts(ctx, candidate, invoke)
+		return p.attempts(ctx, candidate, invoke, false)
 	}
 	policy, err := ProviderPolicy(*provider)
 	if err != nil {

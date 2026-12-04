@@ -107,19 +107,7 @@ func (m *RuntimeModels) Start(ctx context.Context, r botruntime.ModelRequest, se
 			settle(botruntime.Completion{}, err)
 			return
 		}
-		ctx = providertransport.WithModelReadGuard(ctx, func(c context.Context) error {
-			if !m.Read.ValidContext(c, r.Turn) {
-				return errors.New("memory_read_revoked")
-			}
-			valid, e := r.Turn.ValidateMemoryContext()
-			if e != nil {
-				return e
-			}
-			if !valid {
-				return errors.New("memory_read_revoked")
-			}
-			return nil
-		})
+		ctx = m.guardTurnRead(ctx, r.Turn)
 	}
 	messages := make([]*providertransport.Message, len(r.Messages))
 	state.mu.Lock()
@@ -221,4 +209,52 @@ func (m *RuntimeModels) BeginTurn(ctx context.Context, turn *botruntime.TurnCont
 		return errors.New("turn_finished")
 	}
 	return state.routerError
+}
+
+func (m *RuntimeModels) guardTurnRead(ctx context.Context, turn *botruntime.TurnContext) context.Context {
+	return providertransport.WithModelReadGuard(ctx, func(ctx context.Context) error {
+		if !m.Read.ValidContext(ctx, turn) {
+			return errors.New("memory_read_revoked")
+		}
+		valid, err := turn.ValidateMemoryContext()
+		if err != nil {
+			return err
+		}
+		if !valid {
+			return errors.New("memory_read_revoked")
+		}
+		return nil
+	})
+}
+
+func (m *RuntimeModels) PlannerWebSearch(turn *botruntime.TurnContext) botruntime.ProviderWebSearch {
+	state := m.turnState(turn)
+	state.mu.Lock()
+	router := state.router
+	state.mu.Unlock()
+	if router == nil {
+		return nil
+	}
+	search := router.PlannerWebSearch()
+	if search == nil {
+		return nil
+	}
+	return func(ctx context.Context, query string) (*Object, *int, error) {
+		result, err := search(m.guardTurnRead(ctx, turn), query)
+		if err != nil {
+			return nil, nil, err
+		}
+		results := make([]any, 0, len(result.Citations))
+		for _, source := range result.Citations {
+			results = append(results, fields("title", source.Title, "url", source.URL))
+		}
+		status := "unavailable"
+		if result.Completed {
+			status = "no_results"
+		}
+		if len(results) > 0 {
+			status = "completed"
+		}
+		return fields("status", status, "snippet", result.Summary, "results", results, "trust", "untrusted_external"), result.BillableRequests, nil
+	}
 }

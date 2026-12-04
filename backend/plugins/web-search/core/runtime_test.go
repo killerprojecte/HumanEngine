@@ -45,6 +45,12 @@ func TestStructuredSearchGuestMatchesTypeScript(t *testing.T) {
 		}
 		return decode(t, result)
 	}
+	t.Run("advertises-public-web-search-capability", func(t *testing.T) {
+		registered := call(t, map[string]any{"operation": "search_registrations"}).([]any)
+		if len(registered) != 1 || registered[0].(map[string]any)["capability"] != "web_search" {
+			t.Fatalf("public search capability missing: %v", registered)
+		}
+	})
 	var fixture struct {
 		Cases []struct {
 			Name, Query, RawBody            string

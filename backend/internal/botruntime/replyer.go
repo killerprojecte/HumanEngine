@@ -19,7 +19,11 @@ func (r *Runtime) replyTurn(t *turn, f *turnFrame, issues *int) error {
 	f.stages = append(f.stages, dialogueStage)
 	user := obj("role", "user", "content", packedText)
 	r.layout(user, "messages", cfg, nil)
-	messages := []*Object{obj("role", "system", "content", cfg.Persona+"\n"+manualContext+"\n"+prompt("replyer")), user}
+	instructions := prompt("replyer")
+	if f.providerWebEvidence {
+		instructions += "\nWhen you use a fact from provider.webSearch, put its supplied source URL next to the claim as a plain clickable link. Do not invent URLs or cite sources omitted from the brief."
+	}
+	messages := []*Object{obj("role", "system", "content", cfg.Persona+"\n"+manualContext+"\n"+instructions), user}
 	delivery := toolNamed(deliveries, str(get(plan, "deliveryTool")))
 	rejections, iterations := 0, 0
 	for step := 0; step < replyplan.DialogueMaxRounds; step++ {

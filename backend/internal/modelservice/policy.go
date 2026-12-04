@@ -40,6 +40,7 @@ type Request struct {
 	Role      string   `json:"role"`
 	ToolNames []string `json:"toolNames"`
 	HasImages bool     `json:"hasImages"`
+	single    *Candidate
 }
 type Candidate struct {
 	Role      string

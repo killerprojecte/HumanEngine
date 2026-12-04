@@ -71,7 +71,7 @@ test('actual chat page shows local messages before remote, retains them on failu
       true,
       'cached transcript is visible while platform is pending',
     )
-    requests[1]!.resolve(page([message('cached')], 'unavailable'))
+    requests[1]!.resolve(page([], 'unavailable', 'context_cancelled'))
     await first
     assert.equal(component.history.value[0].id, 'cached')
     assert.equal(component.historyError.value, 'cwHistoryRefreshFailed')

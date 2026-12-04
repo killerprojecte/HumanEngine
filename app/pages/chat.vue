@@ -327,7 +327,7 @@ async function preview(localFirst = false) {
       historyError.value = t('cwHistoryRefreshFailed')
       return
     }
-    if (r.data.coverage === 'unavailable') {
+    if (r.data.coverage === 'unavailable' && !r.data.items.length) {
       historyError.value = t('cwHistoryRefreshFailed')
       if (!historyAt.value) {
         coverage.value = 'unavailable'
@@ -598,14 +598,32 @@ onBeforeUnmount(() => {
         </div>
         <div v-else class="shrink-0 px-4 sm:px-6 pt-3 space-y-2">
           <UAlert v-if="historyError" color="error" :title="historyError" />
+          <UAlert
+            v-else-if="coverage === 'unavailable' && historyAt"
+            color="warning"
+            variant="subtle"
+            :title="t('cwHistoryLocalFallback')"
+          />
           <p v-if="historyLoading" role="status" class="text-xs text-muted">
             {{ t('cwHistoryRefreshing') }}
           </p>
           <p v-if="historyAt" class="text-xs text-muted">
-            {{ t(historyError ? 'cfStaleAt' : 'cfFetchedAt', { time: time(historyAt) }) }} ·
-            {{ t(coverage) }}
+            {{
+              t(
+                historyError
+                  ? 'cfStaleAt'
+                  : coverage === 'unavailable'
+                    ? 'cwHistoryLocalFetchedAt'
+                    : 'cfFetchedAt',
+                { time: time(historyAt) },
+              )
+            }}
+            <template v-if="coverage !== 'unavailable'"> · {{ t(coverage) }} </template>
           </p>
-          <p v-if="historyReason" class="text-sm text-muted break-words">
+          <p
+            v-if="historyReason && (!historyAt || coverage !== 'unavailable')"
+            class="text-sm text-muted break-words"
+          >
             {{ t(historyReasonKey(historyReason)) }}
           </p>
         </div>

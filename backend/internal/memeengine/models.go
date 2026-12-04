@@ -182,11 +182,25 @@ func (m *RuntimeModels) Start(ctx context.Context, r botruntime.ModelRequest, se
 	}()
 }
 
+func (m *RuntimeModels) turnState(turn *botruntime.TurnContext) *continuationState {
+	return turn.OwnedExtensionState(m, func() any {
+		return &continuationState{messages: map[*Object]*providertransport.Message{}}
+	}).(*continuationState)
+}
+
+func (m *RuntimeModels) PlannerPromptBreakpoints(turn *botruntime.TurnContext) bool {
+	state := m.turnState(turn)
+	state.mu.Lock()
+	router := state.router
+	state.mu.Unlock()
+	return router != nil && router.PlannerPromptBreakpoints()
+}
+
 func (m *RuntimeModels) BeginTurn(ctx context.Context, turn *botruntime.TurnContext) error {
 	if m.Native == nil || turn == nil {
 		return errors.New("native_model_turn_dependencies_required")
 	}
-	state := turn.OwnedExtensionState(m, func() any { return &continuationState{messages: map[*Object]*providertransport.Message{}} }).(*continuationState)
+	state := m.turnState(turn)
 	state.routerOnce.Do(func() {
 		router, release, err := m.Native.AcquireRouter(ctx)
 		state.mu.Lock()

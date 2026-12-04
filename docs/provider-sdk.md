@@ -23,3 +23,13 @@ mode on the official endpoint. Compatibility gateways still require an
 explicit setting. The option does not establish a remote cache hit; use
 provider-reported cached input, write cost and first-token latency to evaluate
 it, grouping by exact model and provider.
+
+Participation (`decision`) and reply planning (`plan`) both use the Planner
+route, but they do not share a cache baseline: their tool definitions and
+prefixes differ. Participation now checks the route already pinned for the
+turn before preparing a history breakpoint, without another configuration
+read. Each provider attempt still decides whether markers are supported for
+its exact model and endpoint. The SDK fixture verifies stable history prefix
+bytes even as the request's time/state tail changes; it does not measure real
+provider cache hits. Current model-call aggregates group these stages under
+Planner, so use stage-labeled paired tests to evaluate them separately.

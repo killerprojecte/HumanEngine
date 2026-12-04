@@ -18,7 +18,7 @@ func (r *Runtime) participateTurn(t *turn, f *turnFrame, issues *int) error {
 	projection := f.projection
 	imageContext := f.imageContext
 	extensionDependencies := f.extensionDependencies
-	decisionTicket, err := r.prepareTicket(participationKey, recent, projection, []any{authority, manualContext}, window.Enabled && r.services.PromptBreakpoints != nil && r.services.PromptBreakpoints("planner"), false)
+	decisionTicket, err := r.prepareTicket(participationKey, recent, projection, []any{authority, manualContext}, window.Enabled && r.plannerPromptBreakpoints(c), false)
 	if err != nil {
 		return err
 	}

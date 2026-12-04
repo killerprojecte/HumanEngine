@@ -218,8 +218,6 @@ type Services struct {
 	Clock       modelservice.Clock
 	Trace       func(Event)
 	TypingDelay dispatch.TypingDelay
-	// PromptBreakpoints is the real model configuration's capability decision.
-	PromptBreakpoints func(role string) bool
 	// FilterUnrecalled synchronously compacts caller-owned rows in source order.
 	FilterUnrecalled func(Scene, []*Object) ([]*Object, error)
 }

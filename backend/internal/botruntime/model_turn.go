@@ -8,3 +8,13 @@ import "context"
 type TurnModelOwner interface {
 	BeginTurn(context.Context, *TurnContext) error
 }
+
+// TurnPlannerCache reads the capability from the already admitted turn router.
+type TurnPlannerCache interface {
+	PlannerPromptBreakpoints(*TurnContext) bool
+}
+
+func (r *Runtime) plannerPromptBreakpoints(turn *TurnContext) bool {
+	models, ok := r.services.Models.(TurnPlannerCache)
+	return ok && models.PlannerPromptBreakpoints(turn)
+}

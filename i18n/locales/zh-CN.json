@@ -411,6 +411,8 @@
   "scUnnamed": "未命名会话",
   "scSaving": "正在保存此会话…",
   "scVerifyState": "刷新并核对开关状态",
+  "scReadBeforeSaveFailed": "无法读取最新的开关状态，未提交修改。请刷新后重试。",
+  "scSceneUnavailable": "场景列表中已找不到此会话。",
   "scSaveFailed": "未能确认更改，显示的开关已恢复。重试前请刷新，核对服务器状态。",
   "scTemporaryHelp": "这里只显示临时运行状态，并非聊天记录。话题和注意力状态不会在重启后恢复。",
   "scSinceReply": "距机器人上次发言",

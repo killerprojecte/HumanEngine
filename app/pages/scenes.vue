@@ -17,7 +17,6 @@ const scenes = ref<Scene[]>([]),
   error = ref('')
 const pending = ref<Record<string, boolean>>({}),
   rowErrors = ref<Record<string, string>>({})
-const savedScenes = new Map<string, Scene>()
 const query = ref(''),
   kind = ref('all')
 const anyPending = computed(() => Object.values(pending.value).some(Boolean))
@@ -55,8 +54,6 @@ async function load() {
     if (disposed) return
     if (!result.data) throw new Error(result.error?.error ?? t('networkError'))
     scenes.value = result.data
-    savedScenes.clear()
-    for (const scene of result.data) savedScenes.set(scene.id, { ...scene })
     rowErrors.value = {}
     loaded.value = true
   } catch (cause) {
@@ -77,34 +74,39 @@ async function update(scene: Scene, field: SwitchField, enabled: boolean) {
     (field === 'proactiveEnabled' && scene.kind !== 'group')
   )
     return
-  const saved = savedScenes.get(scene.id)
-  if (
-    !saved ||
-    (field === 'memoryReadEnabled' || field === 'personalizationEnabled'
-      ? saved[field] !== false
-      : saved[field]) === enabled ||
-    (field === 'proactiveEnabled' && !saved.participationEnabled)
-  )
-    return
-  const previous = { ...saved },
-    next = { ...saved, [field]: enabled }
   pending.value[scene.id] = true
-  rowErrors.value[scene.id] = ''
-  replaceScene(next)
+  let latest: Scene | undefined
   try {
+    // The existing endpoint replaces a whole row; start from the latest confirmed values.
+    const snapshot = await client.GET('/api/scenes')
+    if (disposed) return
+    if (!snapshot.data) throw new Error(snapshot.error?.error ?? t('networkError'))
+    latest = snapshot.data.find(({ id }) => id === scene.id)
+    if (!latest) throw new Error(t('scSceneUnavailable'))
+
+    if (
+      (latest[field] ?? true) === enabled ||
+      (field === 'proactiveEnabled' && !latest.participationEnabled)
+    ) {
+      replaceScene(latest)
+      return
+    }
+    const next = { ...latest, [field]: enabled }
+    replaceScene(next)
     const result = await client.PUT('/api/scenes/{id}', {
       params: { path: { id: scene.id } },
       body: next,
     })
     if (disposed) return
     if (!result.data) throw new Error(result.error?.error ?? t('networkError'))
-    savedScenes.set(scene.id, { ...result.data })
     replaceScene(result.data)
   } catch (cause) {
     if (!disposed) {
-      replaceScene(previous)
+      if (latest) replaceScene(latest)
       rowErrors.value[scene.id] =
-        t('scSaveFailed') + ' ' + (cause instanceof Error ? cause.message : t('networkError'))
+        t(latest ? 'scSaveFailed' : 'scReadBeforeSaveFailed') +
+        ' ' +
+        (cause instanceof Error ? cause.message : t('networkError'))
     }
   } finally {
     if (!disposed) pending.value[scene.id] = false

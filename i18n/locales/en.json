@@ -411,6 +411,8 @@
   "scUnnamed": "Unnamed conversation",
   "scSaving": "Saving this conversation…",
   "scVerifyState": "Refresh and verify switches",
+  "scReadBeforeSaveFailed": "Could not read the latest switches. Nothing was sent; refresh before retrying.",
+  "scSceneUnavailable": "This conversation is no longer in the scene list.",
   "scSaveFailed": "Could not confirm the change. The displayed switches were restored; refresh to verify server state before retrying.",
   "scTemporaryHelp": "This is a temporary runtime snapshot, not chat history. Topics and attention are not restored after restart.",
   "scSinceReply": "Time since the bot last spoke",

@@ -411,6 +411,8 @@
   "scUnnamed": "未命名對話",
   "scSaving": "正在儲存此對話…",
   "scVerifyState": "重新整理並核對開關狀態",
+  "scReadBeforeSaveFailed": "無法讀取最新的開關狀態，未送出修改。請重新整理後重試。",
+  "scSceneUnavailable": "場景清單中已找不到此對話。",
   "scSaveFailed": "未能確認變更，顯示的開關已還原。重試前請重新整理，核對伺服器狀態。",
   "scTemporaryHelp": "此處僅顯示暫時的執行狀態，並非聊天記錄。話題與注意力狀態不會在重新啟動後還原。",
   "scSinceReply": "距機器人上次發言",

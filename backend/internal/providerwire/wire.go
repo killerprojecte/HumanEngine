@@ -544,7 +544,7 @@ func ExpandContextMessages(messages []Object) ([]Object, error) {
 	return out, nil
 }
 
-var officialModels = regexp.MustCompile(`^(?:gpt-5\.6|gpt-6\.1-sol|gpt-6\.1-terra)(?:-\d{4}-\d{2}-\d{2})?$`)
+var officialModels = regexp.MustCompile(`^(?:gpt-5\.6|gpt-6\.1-sol|gpt-6\.1-terra|gpt-6\.2-astra|gpt-6\.2-sol)(?:-\d{4}-\d{2}-\d{2})?$`)
 
 func SupportsOpenAIPromptBreakpoints(protocol, baseURL, apiModel, mode string) bool {
 	if protocol != "openai-chat" && protocol != "openai-responses" || mode == "off" {

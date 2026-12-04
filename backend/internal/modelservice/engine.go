@@ -157,6 +157,12 @@ type outcome struct {
 // Run executes completion policy over an injected invocation. It does not expand
 // context messages: the caller supplies HasImages from the expanded prompt and
 // ToolNames from the exact tools passed to the response validator.
+// RunSingle uses the normal scheduler, deadlines and observations without retrying
+// or falling back after a provider-hosted operation with a potentially billed effect.
+func (p *Policy) RunSingle(ctx context.Context, candidate Candidate, invoke Invocation) (any, error) {
+	return p.Run(ctx, Request{Role: candidate.Role, single: &candidate}, invoke)
+}
+
 func (p *Policy) Run(ctx context.Context, request Request, invoke Invocation) (any, error) {
 	scopeDone, scopeAccepted := quiescence.ContextChild(ctx)
 	if !scopeAccepted {
@@ -218,6 +224,9 @@ func (p *Policy) run(ctx context.Context, request Request, invoke Invocation) (a
 	if ctx.Err() != nil {
 		return nil, cancelled(context.Cause(ctx))
 	}
+	if request.single != nil {
+		return p.attempts(ctx, *request.single, invoke, true)
+	}
 	rows, err := p.Select(request)
 	if err != nil {
 		return nil, err
@@ -239,7 +248,7 @@ func (p *Policy) run(ctx context.Context, request Request, invoke Invocation) (a
 		if _, err := ProviderPolicy(row.Candidate.Provider); err != nil {
 			return nil, err
 		}
-		value, err := p.attempts(ctx, *row.Candidate, invoke)
+		value, err := p.attempts(ctx, *row.Candidate, invoke, false)
 		if err == nil {
 			return value, nil
 		}
@@ -286,10 +295,13 @@ func (p *Policy) run(ctx context.Context, request Request, invoke Invocation) (a
 	}
 	return nil, result
 }
-func (p *Policy) attempts(ctx context.Context, c Candidate, invoke Invocation) (result any, err error) {
+func (p *Policy) attempts(ctx context.Context, c Candidate, invoke Invocation, single bool) (result any, err error) {
 	policy, err := ProviderPolicy(c.Provider)
 	if err != nil {
 		return nil, err
+	}
+	if single {
+		policy.MaxAttempts = 1
 	}
 	if observers := getModelObservers(ctx); observers.usage != nil && c.Role != "models" {
 		observers.candidateStart = time.Now()

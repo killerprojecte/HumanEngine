@@ -98,6 +98,7 @@ type Request struct {
 	credentialUsed    func(string)
 	diagnostic        func(context.Context, *Completion, []string)
 	diagnosticSecrets []string
+	hostedWebSearch   bool
 	ImageRequestLimit *int
 
 	Provider     Provider
@@ -169,6 +170,7 @@ func (c *Client) Request(ctx context.Context, r Request) (result map[string]any,
 		httpClient = *c.HTTP
 	}
 	httpClient.CheckRedirect = func(*http.Request, []*http.Request) error { return errors.New("redirect_disallowed") }
+	sdk := officialOpenAI(base)
 	body := r.Body
 	streaming := body != nil && body["stream"] == true
 	first := false
@@ -215,6 +217,9 @@ func (c *Client) Request(ctx context.Context, r Request) (result map[string]any,
 		gate, e := c.Budgets.Current(ctx)
 		if e != nil {
 			return nil, budgetFailure(e)
+		}
+		if gate != nil && r.hostedWebSearch {
+			return nil, safe("budget_protocol_unsupported")
 		}
 		if gate != nil && r.Descriptor != nil {
 			attempt, e = gate.Prepare(ctx, *r.Descriptor, body)
@@ -278,20 +283,23 @@ func (c *Client) Request(ctx context.Context, r Request) (result map[string]any,
 		if body != nil {
 			method = http.MethodPost
 		}
-		req, e := http.NewRequestWithContext(ctx, method, strings.TrimSuffix(base, "/")+"/"+r.Path, bytes.NewReader(serialized))
-		if e != nil {
-			return nil, safe("provider_request_failed")
-		}
 		accept := "application/json"
 		if streaming {
 			accept = "text/event-stream, application/json"
 		}
-		req.Header.Set("Accept", accept)
-		if body != nil {
-			req.Header.Set("Content-Type", "application/json")
-		}
-		if credential != "" {
-			req.Header.Set("Authorization", "Bearer "+credential)
+		var compatibleRequest *http.Request
+		if !sdk {
+			compatibleRequest, e = http.NewRequestWithContext(ctx, method, strings.TrimSuffix(base, "/")+"/"+r.Path, bytes.NewReader(serialized))
+			if e != nil {
+				return nil, safe("provider_request_failed")
+			}
+			compatibleRequest.Header.Set("Accept", accept)
+			if body != nil {
+				compatibleRequest.Header.Set("Content-Type", "application/json")
+			}
+			if credential != "" {
+				compatibleRequest.Header.Set("Authorization", "Bearer "+credential)
+			}
 		}
 		if measurement != nil && r.Measurement != nil {
 			func() { defer func() { _ = recover() }(); r.Measurement(*measurement) }()
@@ -321,7 +329,12 @@ func (c *Client) Request(ctx context.Context, r Request) (result map[string]any,
 			}
 		}
 		requestStarted := time.Now()
-		response, e := httpClient.Do(req)
+		var response *http.Response
+		if sdk {
+			response, e = openAIRoundTrip(ctx, &httpClient, method, base, r.Path, accept, credential, serialized)
+		} else {
+			response, e = httpClient.Do(compatibleRequest)
+		}
 		if e != nil {
 			return nil, networkFailure(e)
 		}
@@ -344,13 +357,18 @@ func (c *Client) Request(ctx context.Context, r Request) (result map[string]any,
 		}
 		contentType := response.Header.Get("Content-Type")
 		if streaming && strings.Contains(contentType, "text/event-stream") {
-			result, e = providerwire.ReadStream(response.Body, r.Provider.Protocol, func(kind string) {
+			progress := func(kind string) {
 				modelservice.ObserveFirstContent(ctx, kind, float64(time.Since(requestStarted))/float64(time.Millisecond))
 				first = true
 				if r.FirstContent != nil {
 					r.FirstContent()
 				}
-			})
+			}
+			if sdk {
+				result, e = providerwire.ReadOpenAIStream(response, r.Provider.Protocol, progress)
+			} else {
+				result, e = providerwire.ReadStream(response.Body, r.Provider.Protocol, progress)
+			}
 			if e != nil {
 				return nil, e
 			}

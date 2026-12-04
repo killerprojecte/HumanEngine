@@ -38,7 +38,7 @@ func TestReleaseSuccessCancelledBetweenExecuteAndAttempts(t *testing.T) {
 		t.Fatal(e)
 	}
 	value := &unpublishedProbe{}
-	result, e := p.attempts(ctx, Candidate{Role: "replyer", Model: cfg.Models[0], Provider: cfg.Providers[0]}, func(_ context.Context, _ Attempt, done func(any, error)) { done(value, nil) })
+	result, e := p.attempts(ctx, Candidate{Role: "replyer", Model: cfg.Models[0], Provider: cfg.Providers[0]}, func(_ context.Context, _ Attempt, done func(any, error)) { done(value, nil) }, false)
 	if result != nil || e == nil || e.Error() != "request_cancelled" || value.releases.Load() != 1 {
 		t.Fatalf("result=%v err=%v releases=%d", result, e, value.releases.Load())
 	}

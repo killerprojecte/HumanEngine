@@ -33,6 +33,7 @@ type turnFrame struct {
 	plan                  *Object
 	deliveries            []*Object
 	packedText            string
+	providerWebEvidence   bool
 }
 
 func (r *Runtime) execute(t *turn) {

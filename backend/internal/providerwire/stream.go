@@ -431,29 +431,71 @@ func (r *responsesStream) event(d map[string]any) map[string]any {
 	return nil
 }
 
-// ReadStream consumes SSE and closes the response body. Limits match the source protocol.
-func ReadStream(body io.ReadCloser, protocol string, progress func(string)) (result map[string]any, err error) {
-	defer func() {
-		if body != nil {
-			_ = body.Close()
-		}
-		if p := recover(); p != nil {
-			result = nil
-			if e, ok := p.(*StreamError); ok {
-				err = e
-			} else {
-				err = &StreamError{"provider_stream_error", "provider_stream_transport_error"}
-			}
-		}
-	}()
-	if body == nil {
-		streamFail("incomplete_model_response")
-	}
+const streamByteLimit = 8 * 1024 * 1024
+
+type streamReduction struct {
+	protocol  string
+	chat      chatStream
+	responses responsesStream
+}
+
+func newStreamReduction(protocol string, progress func(string)) streamReduction {
 	if progress == nil {
 		progress = func(string) {}
 	}
-	chat := chatStream{map[string]any{}, map[int]map[string]any{}, map[int]map[int]map[string]any{}, progress}
-	responses := responsesStream{items: map[int]map[string]any{}, lengths: map[string]int{}, progress: progress}
+	reduction := streamReduction{protocol: protocol}
+	if protocol == "openai-chat" {
+		reduction.chat = chatStream{map[string]any{}, map[int]map[string]any{}, map[int]map[int]map[string]any{}, progress}
+	} else {
+		reduction.responses = responsesStream{items: map[int]map[string]any{}, lengths: map[string]int{}, progress: progress}
+	}
+	return reduction
+}
+
+func (s *streamReduction) event(name, payload string) map[string]any {
+	if name == "error" {
+		streamFail("provider_stream_error", "provider_stream_upstream_error")
+	}
+	if payload == "[DONE]" {
+		if s.protocol != "openai-chat" {
+			streamFail("incomplete_model_response")
+		}
+		return s.chat.finish()
+	}
+	raw, err := parseStreamJSON(payload)
+	if err != nil {
+		streamFail("invalid_provider_stream", "provider_stream_invalid_json")
+	}
+	parsed := so(raw)
+	if s.protocol == "openai-chat" {
+		s.chat.event(parsed)
+		return nil
+	}
+	if name != "" && parsed["type"] != name {
+		streamFail("invalid_provider_stream", "provider_stream_event_mismatch")
+	}
+	return s.responses.event(parsed)
+}
+
+func recoverStream(result *map[string]any, err *error) {
+	if p := recover(); p != nil {
+		*result = nil
+		if e, ok := p.(*StreamError); ok {
+			*err = e
+		} else {
+			*err = &StreamError{"provider_stream_error", "provider_stream_transport_error"}
+		}
+	}
+}
+
+// ReadStream consumes SSE and closes the response body. Limits match the source protocol.
+func ReadStream(body io.ReadCloser, protocol string, progress func(string)) (result map[string]any, err error) {
+	defer recoverStream(&result, &err)
+	if body == nil {
+		streamFail("incomplete_model_response")
+	}
+	defer body.Close()
+	reduction := newStreamReduction(protocol, progress)
 	var line strings.Builder
 	data := []string{}
 	eventName := ""
@@ -471,29 +513,7 @@ func ReadStream(body io.ReadCloser, protocol string, progress func(string)) (res
 		data = nil
 		event := eventName
 		eventName = ""
-		if event == "error" {
-			streamFail("provider_stream_error", "provider_stream_upstream_error")
-		}
-		if payload == "[DONE]" {
-			if protocol != "openai-chat" {
-				streamFail("incomplete_model_response")
-			}
-			result = chat.finish()
-			return
-		}
-		raw, e := parseStreamJSON(payload)
-		if e != nil {
-			streamFail("invalid_provider_stream", "provider_stream_invalid_json")
-		}
-		parsed := so(raw)
-		if protocol == "openai-chat" {
-			chat.event(parsed)
-		} else {
-			if event != "" && parsed["type"] != event {
-				streamFail("invalid_provider_stream", "provider_stream_event_mismatch")
-			}
-			result = responses.event(parsed)
-		}
+		result = reduction.event(event, payload)
 	}
 	consume := func() {
 		current := line.String()
@@ -520,7 +540,7 @@ func ReadStream(body io.ReadCloser, protocol string, progress func(string)) (res
 		n, readErr := body.Read(buf)
 		if n > 0 {
 			bytesRead += n
-			if bytesRead > 8*1024*1024 {
+			if bytesRead > streamByteLimit {
 				streamFail("provider_response_too_large")
 			}
 			pending = append(pending, buf[:n]...)

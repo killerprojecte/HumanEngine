@@ -21,36 +21,8 @@ jobs:
       actions: read
       contents: read
       packages: write
-    env:
-      # Ordinary pushes and pull requests only build and rehearse.
-      PROMOTE_GO_LATEST: >-
-        ${{ github.event_name == 'push' && github.ref == 'refs/heads/master' && startsWith(github.event.head_commit.message, 'ci: publish tested image to latest') }}
     steps:
-      - name: Select the verified release revision
-        id: checkout
-        if: env.PROMOTE_GO_LATEST == 'true'
-        env:
-          RELEASE_MESSAGE: ${{ github.event.head_commit.message }}
-          CANDIDATE: ${{ github.event.before }}
-          GH_TOKEN: ${{ github.token }}
-        shell: bash
-        run: |
-          set -euo pipefail
-          mapfile -t lines <<< "$RELEASE_MESSAGE"
-          test "${lines[0]}" = 'ci: publish tested image to latest'
-          [[ "${lines[2]:-}" =~ ^Release-Latest-From:\ (sha256:[0-9a-f]{64})$ ]]
-          previous="${BASH_REMATCH[1]}"
-          for workflow in check.yml container.yml; do
-            result="$(gh api --method GET "repos/$GITHUB_REPOSITORY/actions/workflows/$workflow/runs" \
-              -f head_sha="$CANDIDATE" -f branch=master -f event=push \
-              --jq '.workflow_runs[0].conclusion // ""')"
-            test "$result" = success
-          done
-          echo "ref=$CANDIDATE" >> "$GITHUB_OUTPUT"
-          echo "previous-digest=$previous" >> "$GITHUB_OUTPUT"
       - uses: actions/checkout@v7.0.1
-        with:
-          ref: ${{ steps.checkout.outputs.ref }}
       - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
       - name: Identify candidate
         id: image
@@ -84,15 +56,50 @@ jobs:
           python3 backend/packaging/runtime-preview/bind_compose_drill.py --image-defaults \
             --ts-image "$TS_IMAGE" --go-image "$GO_IMAGE" --go-revision "$REVISION" \
             --evidence "$RUNNER_TEMP/go-bind-evidence.json"
+      - name: Wait for Check on the exact master revision
+        id: release
+        if: github.ref == 'refs/heads/master' && (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.publish))
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REVISION: ${{ steps.image.outputs.revision }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$REVISION" = "$GITHUB_SHA"
+          for attempt in {1..120}; do
+            master="$(git ls-remote --exit-code origin refs/heads/master | cut -f1)"
+            if [ "$master" != "$REVISION" ]; then
+              echo "::notice::Newer master revision exists; skipping publication of $REVISION."
+              exit 0
+            fi
+            check="$(gh api --method GET "repos/$GITHUB_REPOSITORY/actions/workflows/check.yml/runs" \
+              -f head_sha="$REVISION" -f branch=master -f event=push \
+              --jq '.workflow_runs[0] | if .status == "completed" then .conclusion else "pending" end')"
+            case "$check" in
+              success)
+                echo "publish=true" >> "$GITHUB_OUTPUT"
+                exit 0
+                ;;
+              ''|pending)
+                sleep 15
+                ;;
+              *)
+                echo "::error::Check for $REVISION concluded: $check. No image will be published."
+                exit 1
+                ;;
+            esac
+          done
+          echo "::error::Timed out waiting for Check for $REVISION. No image will be published."
+          exit 1
       - name: Log in to GHCR
-        if: env.PROMOTE_GO_LATEST == 'true' || (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/master' && inputs.publish)
+        if: steps.release.outputs.publish == 'true'
         uses: docker/login-action@81c6f93d4bc991e510b342a00b419b3bb4efc5c6 # v4.7.0
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
       - name: Publish tested image and verify registry digest
-        if: env.PROMOTE_GO_LATEST == 'true' || (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/master' && inputs.publish)
+        if: steps.release.outputs.publish == 'true'
         id: publish
         env:
           REVISION: ${{ steps.image.outputs.revision }}
@@ -115,11 +122,10 @@ jobs:
             echo '- No package visibility changes or application deployment.'
           } >> "$GITHUB_STEP_SUMMARY"
       - name: Promote the verified Go image to latest
-        if: env.PROMOTE_GO_LATEST == 'true'
+        if: steps.release.outputs.publish == 'true' && github.event_name == 'push' && github.ref == 'refs/heads/master'
         env:
           IMAGE_TAG: ${{ steps.image.outputs.tag }}
           GO_DIGEST: ${{ steps.publish.outputs.digest }}
-          EXPECTED_LATEST: ${{ steps.checkout.outputs.previous-digest }}
           TS_ROLLBACK: ghcr.io/killerprojecte/humanengine@sha256:f71f5636eb34bff2a8b9bcd5436285def62fdbf4a8b1d72e8aed7806a37e9d84
           TS_TAG: ghcr.io/killerprojecte/humanengine:sha-39d8deb8922684298bab8ecb139be04555e8474a
         shell: bash
@@ -129,11 +135,14 @@ jobs:
           manifest_digest() {
             docker buildx imagetools inspect "$1" | awk '$1 == "Digest:" && !seen++ { print $2 }'
           }
-          test "$(git ls-remote origin refs/heads/master | cut -f1)" = "$GITHUB_SHA"
           test "$(manifest_digest "$TS_TAG")" = "${TS_ROLLBACK#*@}"
-          current="$(manifest_digest "$latest")"
+          current="$(manifest_digest "$latest" || true)"
+          master="$(git ls-remote --exit-code origin refs/heads/master | cut -f1)"
+          if [ "$master" != "$GITHUB_SHA" ]; then
+            echo "::notice::Newer master revision exists; keeping this image on its immutable tag only."
+            exit 0
+          fi
           if [ "$current" != "${GO_DIGEST#*@}" ]; then
-            test "$current" = "$EXPECTED_LATEST"
             docker buildx imagetools create --prefer-index=false --tag "$latest" "$GO_DIGEST"
           fi
           test "$(manifest_digest "$latest")" = "${GO_DIGEST#*@}"

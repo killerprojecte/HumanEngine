@@ -27,12 +27,21 @@ const section = ref<Section>('models'),
   query = ref(''),
   providerFilter = ref('*')
 const protocols = ref<Array<{ id: string; label: string }>>([])
-const usage = ref<components['schemas']['Usage'][]>([]),
-  usageBusy = ref(false)
+const usageAlertUI = {
+  title: 'text-rose-950 dark:text-rose-100',
+  description: 'text-rose-900 dark:text-rose-200',
+}
+type UsageStatus = 'idle' | 'loading' | 'ready' | 'failed'
+const usage = ref<components['schemas']['Usage'][]>([])
+const summaryStatus = ref<UsageStatus>('idle')
+const timelineStatus = ref<UsageStatus>('idle')
+const usageBusy = computed(
+  () => summaryStatus.value === 'loading' || timelineStatus.value === 'loading',
+)
 const usagePreset = ref<UsagePreset>('24h')
 const customStart = ref(''),
   customEnd = ref(''),
-  usageError = ref('')
+  usageRangeError = ref('')
 const usageIncomplete = ref(false),
   timelineIncomplete = ref(false)
 const plannerUsageIncomplete = ref(false),
@@ -439,64 +448,56 @@ let usageRequest: AbortController | undefined
 function cancelUsage() {
   usageRequest?.abort()
   usageRequest = undefined
-  usageBusy.value = false
+  summaryStatus.value = timelineStatus.value = 'idle'
 }
 async function loadUsage() {
+  cancelUsage()
   usageTimezone.value = Intl.DateTimeFormat().resolvedOptions().timeZone
   const range = usageRange(usagePreset.value, new Date(), customStart.value, customEnd.value)
-  if (!range) {
-    cancelUsage()
-    usageError.value = t('usageInvalidRange')
-    return
-  }
-  usageRequest?.abort()
-  const request = (usageRequest = new AbortController())
-  const { signal } = request
-  usageBusy.value = true
-  usageError.value = ''
-  usageIncomplete.value = false
-  timelineIncomplete.value = false
-  plannerUsageIncomplete.value = false
-  plannerTimelineIncomplete.value = false
+  usageRangeError.value = ''
+  usageIncomplete.value = timelineIncomplete.value = false
+  plannerUsageIncomplete.value = plannerTimelineIncomplete.value = false
   usage.value = []
   timeline.value = []
   selectedRange.value = undefined
+  if (!range) {
+    usageRangeError.value = t('usageInvalidRange')
+    return
+  }
+  const request = (usageRequest = new AbortController())
+  const { signal } = request
+  summaryStatus.value = timelineStatus.value = 'loading'
   const bucket = Date.parse(range.end) - Date.parse(range.start) <= 2 * 86400000 ? 'hour' : 'day'
-  try {
-    const [result, points] = await Promise.all([
-      client.GET('/api/usage', { params: { query: range }, signal }),
-      client.GET('/api/usage', {
-        params: { query: { ...range, bucket, timeZone: usageTimezone.value } },
+  const summaryQuery = range
+  const timelineQuery = { ...range, bucket, timeZone: usageTimezone.value } as const
+  async function read(chart: boolean) {
+    const status = chart ? timelineStatus : summaryStatus
+    try {
+      const result = await client.GET('/api/usage', {
+        params: { query: chart ? timelineQuery : summaryQuery },
         signal,
-      }),
-    ])
-    if (request !== usageRequest) return
-    if (!result.data || !points.data) {
-      usageError.value = result.error?.error ?? points.error?.error ?? t('networkError')
-      return
-    }
-    selectedRange.value = range
-    usage.value = result.data
-    timeline.value = points.data
-    usageIncomplete.value = result.response.headers.get('X-Usage-Incomplete') === 'true'
-    timelineIncomplete.value = points.response.headers.get('X-Usage-Incomplete') === 'true'
-    plannerUsageIncomplete.value =
-      (result.response.headers.get('X-Usage-Planner-Incomplete') ??
-        String(usageIncomplete.value)) === 'true'
-    plannerTimelineIncomplete.value =
-      (points.response.headers.get('X-Usage-Planner-Incomplete') ??
-        String(timelineIncomplete.value)) === 'true'
-  } catch {
-    if (request === usageRequest) {
-      request.abort()
-      usageError.value = t('networkError')
-    }
-  } finally {
-    if (request === usageRequest) {
-      usageRequest = undefined
-      usageBusy.value = false
+      })
+      if (request !== usageRequest) return
+      if (!result.data) {
+        status.value = 'failed'
+        return
+      }
+      const rows = chart ? timeline : usage
+      const incomplete = chart ? timelineIncomplete : usageIncomplete
+      const plannerIncomplete = chart ? plannerTimelineIncomplete : plannerUsageIncomplete
+      rows.value = result.data
+      incomplete.value = result.response.headers.get('X-Usage-Incomplete') === 'true'
+      plannerIncomplete.value =
+        (result.response.headers.get('X-Usage-Planner-Incomplete') ?? String(incomplete.value)) ===
+        'true'
+      selectedRange.value = range
+      status.value = 'ready'
+    } catch {
+      if (request === usageRequest) status.value = 'failed'
     }
   }
+  await Promise.all([read(false), read(true)])
+  if (request === usageRequest) usageRequest = undefined
 }
 watch(section, (current) => {
   if (current === 'usage') void loadUsage()
@@ -1115,7 +1116,11 @@ watch(section, () => {
             </div>
             <div class="flex flex-wrap items-end gap-3">
               <UFormField :label="t('usageTimeRange')"
-                ><USelect v-model="usagePreset" :items="rangeOptions" class="min-w-40"
+                ><USelect
+                  v-model="usagePreset"
+                  :items="rangeOptions"
+                  :aria-label="t('usageTimeRange')"
+                  class="min-w-40"
               /></UFormField>
               <template v-if="usagePreset === 'custom'">
                 <UFormField :label="t('usageStart')"
@@ -1141,138 +1146,167 @@ watch(section, () => {
             <p class="mt-2">{{ t('usageTimezone', { timezone: usageTimezone }) }}</p>
             <p class="mt-2">{{ t('usageEstimateHelp') }}</p>
           </details>
-          <p v-if="usageError" role="alert" class="text-error">{{ usageError }}</p>
-          <p v-if="usageIncomplete || timelineIncomplete" role="status" class="text-warning">
-            {{ t('usageIncompleteRange') }}
-          </p>
-
-          <div v-if="!usageBusy && !usageError" class="grid grid-cols-2 xl:grid-cols-4 gap-4">
-            <div class="usage-stat">
-              <div class="usage-stat-label">
-                <UIcon name="i-lucide-wallet" />{{ t('usageKnownCost') }}
-              </div>
-              <strong class="usage-stat-value">{{
-                usageTotals.priced || usageTotals.partial
-                  ? usd(usageTotals.usd)
-                  : t('usageUnknownCost')
-              }}</strong>
-              <p class="usage-stat-note">
-                {{
-                  t('usagePriced', {
-                    priced: compactNumber(usageTotals.priced),
-                    total: compactNumber(usageTotals.calls),
-                  })
-                }}
-              </p>
-            </div>
-            <div class="usage-stat">
-              <div class="usage-stat-label">
-                <UIcon name="i-lucide-layers" />{{ t('usageReportedTokens') }}
-              </div>
-              <strong
-                class="usage-stat-value"
-                :title="
-                  !usageTotals.reported
-                    ? t('usageCounterUnknown')
-                    : counter(
-                        usageTotals.input + usageTotals.output,
-                        usageTotals.reported,
-                        usageTotals.calls,
-                      )
-                "
-                >{{
-                  !usageTotals.reported
-                    ? t('usageCounterUnknown')
-                    : compactNumber(usageTotals.input + usageTotals.output)
-                }}</strong
-              >
-              <p class="usage-stat-note">
-                {{
-                  t('usageReportedCoverage', {
-                    known: usageTotals.reported,
-                    total: usageTotals.calls,
-                  })
-                }}
-              </p>
-              <p
-                class="usage-stat-note"
-                :title="`${t('usageInput')}: ${counter(usageTotals.input, usageTotals.reported, usageTotals.calls)}; ${t('usageOutput')}: ${counter(usageTotals.output, usageTotals.reported, usageTotals.calls)}`"
-              >
-                {{ t('usageInput') }}
-                {{ !usageTotals.reported ? '—' : compactNumber(usageTotals.input) }} ·
-                {{ t('usageOutput') }}
-                {{ !usageTotals.reported ? '—' : compactNumber(usageTotals.output) }}
-              </p>
-            </div>
-            <div class="usage-stat">
-              <div class="usage-stat-label">
-                <UIcon name="i-lucide-zap" />{{ t('usagePlannerCacheRate') }}
-              </div>
-              <strong class="usage-stat-value text-emerald-500">{{
-                plannerCacheRate(plannerTotals, plannerUsageIncomplete)
-              }}</strong>
-              <p class="usage-stat-note">{{ t('usagePlannerWeightedRate') }}</p>
-              <p class="usage-stat-note">{{ plannerCoverage(plannerTotals) }}</p>
-              <p v-if="plannerUsageIncomplete" class="usage-stat-note text-warning">
-                {{ t('usagePlannerIncomplete') }}
-              </p>
-            </div>
-            <div class="usage-stat">
-              <div class="usage-stat-label">
-                <UIcon name="i-lucide-activity" />{{ t('usageCalls') }}
-              </div>
-              <strong class="usage-stat-value" :title="String(usageTotals.calls)">{{
-                compactNumber(usageTotals.calls)
-              }}</strong>
-              <p class="usage-stat-note">{{ t('usageSelectedRange') }}</p>
-            </div>
-          </div>
-          <details class="rounded-xl border border-default overflow-hidden">
-            <summary class="px-4 py-3 text-sm font-medium cursor-pointer">
-              {{ t('usagePlannerDetails') }}
-            </summary>
-            <p class="px-4 pb-3 text-xs text-muted">{{ t('usagePlannerScope') }}</p>
-            <div v-if="plannerGroups.length" class="overflow-x-auto">
-              <table class="model-table w-full text-left text-sm">
-                <thead>
-                  <tr>
-                    <th>{{ t('provider') }} / {{ t('mcModelName') }}</th>
-                    <th>{{ t('usageInput') }}</th>
-                    <th>{{ t('usageCacheRead') }}</th>
-                    <th>{{ t('usagePlannerCacheRate') }}</th>
-                    <th>{{ t('usagePlannerCoverageLabel') }}</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  <tr
-                    v-for="group in plannerGroups"
-                    :key="JSON.stringify([group.providerId, group.modelId, group.apiModelName])"
-                  >
-                    <td>
-                      {{ providerName(group.providerId) }} · {{ modelName(group.modelId) }}
-                      <p class="text-xs text-muted">{{ group.apiModelName }}</p>
-                    </td>
-                    <td :title="counter(group.input, group.reported, group.calls)">
-                      {{ counter(group.input, group.reported, group.calls, true) }}
-                    </td>
-                    <td :title="counter(group.read, group.readKnown, group.calls)">
-                      {{ counter(group.read, group.readKnown, group.calls, true) }}
-                    </td>
-                    <td>{{ plannerCacheRate(group, plannerUsageIncomplete) }}</td>
-                    <td>{{ plannerCoverage(group) }}</td>
-                  </tr>
-                </tbody>
-              </table>
-            </div>
-            <p v-else class="px-4 pb-4 text-sm text-muted">
-              {{ plannerCacheRate(plannerTotals, plannerUsageIncomplete) }}
+          <p v-if="usageRangeError" role="alert" class="text-error">{{ usageRangeError }}</p>
+          <section
+            v-if="summaryStatus !== 'idle'"
+            class="space-y-3"
+            aria-labelledby="usage-summary"
+          >
+            <h3 id="usage-summary" class="font-semibold">{{ t('usageSummary') }}</h3>
+            <UAlert
+              v-if="summaryStatus === 'failed'"
+              color="error"
+              variant="subtle"
+              role="alert"
+              :ui="usageAlertUI"
+              :title="t('usageSummaryFailed')"
+              :description="t('usageRetryHelp')"
+            />
+            <p v-else-if="summaryStatus === 'loading'" role="status" class="text-sm text-muted">
+              {{ t('usageLoading') }}
             </p>
-          </details>
-          <p class="text-xs text-muted">{{ t('usageWholeRange') }}</p>
-          <section class="rounded-xl border border-default bg-default p-4 sm:p-5">
+            <template v-else>
+              <p v-if="usageIncomplete" role="status" class="text-sm text-muted">
+                {{ t('usageSummaryIncomplete') }}
+              </p>
+              <p v-if="!usage.length" class="text-sm text-muted">{{ t('usageEmpty') }}</p>
+              <template v-else>
+                <div class="grid grid-cols-2 xl:grid-cols-4 gap-4">
+                  <div class="usage-stat">
+                    <div class="usage-stat-label">
+                      <UIcon name="i-lucide-wallet" />{{ t('usageKnownCost') }}
+                    </div>
+                    <strong class="usage-stat-value">{{
+                      usageTotals.priced || usageTotals.partial
+                        ? usd(usageTotals.usd)
+                        : t('usageUnknownCost')
+                    }}</strong>
+                    <p class="usage-stat-note">
+                      {{
+                        t('usagePriced', {
+                          priced: compactNumber(usageTotals.priced),
+                          total: compactNumber(usageTotals.calls),
+                        })
+                      }}
+                    </p>
+                  </div>
+                  <div class="usage-stat">
+                    <div class="usage-stat-label">
+                      <UIcon name="i-lucide-layers" />{{ t('usageReportedTokens') }}
+                    </div>
+                    <strong
+                      class="usage-stat-value"
+                      :title="
+                        !usageTotals.reported
+                          ? t('usageCounterUnknown')
+                          : counter(
+                              usageTotals.input + usageTotals.output,
+                              usageTotals.reported,
+                              usageTotals.calls,
+                            )
+                      "
+                      >{{
+                        !usageTotals.reported
+                          ? t('usageCounterUnknown')
+                          : compactNumber(usageTotals.input + usageTotals.output)
+                      }}</strong
+                    >
+                    <p class="usage-stat-note">
+                      {{
+                        t('usageReportedCoverage', {
+                          known: usageTotals.reported,
+                          total: usageTotals.calls,
+                        })
+                      }}
+                    </p>
+                    <p
+                      class="usage-stat-note"
+                      :title="`${t('usageInput')}: ${counter(usageTotals.input, usageTotals.reported, usageTotals.calls)}; ${t('usageOutput')}: ${counter(usageTotals.output, usageTotals.reported, usageTotals.calls)}`"
+                    >
+                      {{ t('usageInput') }}
+                      {{ !usageTotals.reported ? '—' : compactNumber(usageTotals.input) }} ·
+                      {{ t('usageOutput') }}
+                      {{ !usageTotals.reported ? '—' : compactNumber(usageTotals.output) }}
+                    </p>
+                  </div>
+                  <div class="usage-stat">
+                    <div class="usage-stat-label">
+                      <UIcon name="i-lucide-zap" />{{ t('usagePlannerCacheRate') }}
+                    </div>
+                    <strong class="usage-stat-value text-emerald-500">{{
+                      plannerCacheRate(plannerTotals, plannerUsageIncomplete)
+                    }}</strong>
+                    <p class="usage-stat-note">{{ t('usagePlannerWeightedRate') }}</p>
+                    <p class="usage-stat-note">{{ plannerCoverage(plannerTotals) }}</p>
+                    <p v-if="plannerUsageIncomplete" class="usage-stat-note text-warning">
+                      {{ t('usagePlannerIncomplete') }}
+                    </p>
+                  </div>
+                  <div class="usage-stat">
+                    <div class="usage-stat-label">
+                      <UIcon name="i-lucide-activity" />{{ t('usageCalls') }}
+                    </div>
+                    <strong class="usage-stat-value" :title="String(usageTotals.calls)">{{
+                      compactNumber(usageTotals.calls)
+                    }}</strong>
+                    <p class="usage-stat-note">{{ t('usageSelectedRange') }}</p>
+                  </div>
+                </div>
+                <details class="rounded-xl border border-default overflow-hidden">
+                  <summary class="px-4 py-3 text-sm font-medium cursor-pointer">
+                    {{ t('usagePlannerDetails') }}
+                  </summary>
+                  <p class="px-4 pb-3 text-xs text-muted">{{ t('usagePlannerScope') }}</p>
+                  <div v-if="plannerGroups.length" class="overflow-x-auto">
+                    <table class="model-table w-full text-left text-sm">
+                      <thead>
+                        <tr>
+                          <th>{{ t('provider') }} / {{ t('mcModelName') }}</th>
+                          <th>{{ t('usageInput') }}</th>
+                          <th>{{ t('usageCacheRead') }}</th>
+                          <th>{{ t('usagePlannerCacheRate') }}</th>
+                          <th>{{ t('usagePlannerCoverageLabel') }}</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        <tr
+                          v-for="group in plannerGroups"
+                          :key="
+                            JSON.stringify([group.providerId, group.modelId, group.apiModelName])
+                          "
+                        >
+                          <td>
+                            {{ providerName(group.providerId) }} · {{ modelName(group.modelId) }}
+                            <p class="text-xs text-muted">{{ group.apiModelName }}</p>
+                          </td>
+                          <td :title="counter(group.input, group.reported, group.calls)">
+                            {{ counter(group.input, group.reported, group.calls, true) }}
+                          </td>
+                          <td :title="counter(group.read, group.readKnown, group.calls)">
+                            {{ counter(group.read, group.readKnown, group.calls, true) }}
+                          </td>
+                          <td>{{ plannerCacheRate(group, plannerUsageIncomplete) }}</td>
+                          <td>{{ plannerCoverage(group) }}</td>
+                        </tr>
+                      </tbody>
+                    </table>
+                  </div>
+                  <p v-else class="px-4 pb-4 text-sm text-muted">
+                    {{ plannerCacheRate(plannerTotals, plannerUsageIncomplete) }}
+                  </p>
+                </details>
+                <p class="text-xs text-muted">{{ t('usageWholeRange') }}</p>
+              </template>
+            </template>
+          </section>
+          <section
+            v-if="timelineStatus !== 'idle'"
+            class="rounded-xl border border-default bg-default p-4 sm:p-5"
+            aria-labelledby="usage-timeline"
+          >
             <div class="flex flex-wrap justify-between items-center gap-3 mb-6">
               <div>
-                <h3 class="font-semibold">{{ t('usageTimeline') }}</h3>
+                <h3 id="usage-timeline" class="font-semibold">{{ t('usageTimeline') }}</h3>
                 <p class="text-xs text-muted mt-1">
                   {{
                     t(chartMode === 'line' ? 'usageLineHelp' : 'usageStackHelp', {
@@ -1281,7 +1315,7 @@ watch(section, () => {
                   }}
                 </p>
               </div>
-              <div class="flex items-center gap-4 flex-wrap">
+              <div v-if="timelineRows.length" class="flex items-center gap-4 flex-wrap">
                 <div
                   class="inline-flex rounded-lg border border-default p-1 gap-1"
                   role="group"
@@ -1312,7 +1346,22 @@ watch(section, () => {
                 </div>
               </div>
             </div>
-            <div v-if="timelineRows.length" class="relative pl-12">
+            <p v-if="timelineIncomplete" role="status" class="mb-3 text-sm text-muted">
+              {{ t('usageTimelineIncomplete') }}
+            </p>
+            <UAlert
+              v-if="timelineStatus === 'failed'"
+              color="error"
+              variant="subtle"
+              role="alert"
+              :ui="usageAlertUI"
+              :title="t('usageTimelineFailed')"
+              :description="t('usageRetryHelp')"
+            />
+            <p v-else-if="timelineStatus === 'loading'" role="status" class="text-sm text-muted">
+              {{ t('usageLoading') }}
+            </p>
+            <div v-else-if="timelineRows.length" class="relative pl-12">
               <div
                 class="absolute left-0 top-0 bottom-8 w-10 flex flex-col justify-between text-[10px] text-muted tabular-nums text-right pr-2"
                 aria-hidden="true"
@@ -1414,7 +1463,9 @@ watch(section, () => {
               </div>
             </div>
             <p v-else class="py-12 text-center text-sm text-muted">{{ t('usageNoData') }}</p>
-            <p class="text-[11px] text-muted mt-3">{{ t('usageTimelineHelp') }}</p>
+            <p v-if="timelineRows.length" class="text-[11px] text-muted mt-3">
+              {{ t('usageTimelineHelp') }}
+            </p>
           </section>
           <details
             v-if="timelineRows.length"
@@ -1465,7 +1516,7 @@ watch(section, () => {
             </div>
           </details>
         </div>
-        <div class="overflow-x-auto">
+        <div v-if="summaryStatus === 'ready' && usage.length" class="overflow-x-auto">
           <table class="model-table w-full text-left text-sm">
             <thead>
               <tr>
@@ -1627,7 +1678,7 @@ watch(section, () => {
               </tr>
               <tr v-if="!filteredUsage.length">
                 <td colspan="8" class="p-8 text-center text-muted">
-                  {{ t(usageBusy ? 'usageLoading' : usage.length ? 'uxNoMatches' : 'usageEmpty') }}
+                  {{ t('uxNoMatches') }}
                 </td>
               </tr>
             </tbody>

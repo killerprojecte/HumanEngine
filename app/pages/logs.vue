@@ -17,6 +17,11 @@ const errorFrames = (log: Log) => {
     ]),
   ]
 }
+const warningUI = {
+  root: 'bg-amber-50 dark:bg-amber-950/50 ring-amber-200 dark:ring-amber-800',
+  title: 'text-amber-950 dark:text-amber-100',
+  description: 'text-amber-900 dark:text-amber-200',
+}
 const delivery = ref<components['schemas']['LogDelivery']>()
 const deliveryIssues = computed(() => {
   const status = delivery.value
@@ -295,10 +300,18 @@ onBeforeUnmount(() => {
     <UAlert
       v-if="deliveryError"
       color="warning"
+      variant="subtle"
+      :ui="warningUI"
       :title="t('lgDeliveryFetchFailed')"
       :description="deliveryError"
     />
-    <UAlert v-if="deliveryIssues.length" color="warning" :title="t('logDeliveryDegraded')">
+    <UAlert
+      v-if="deliveryIssues.length"
+      color="warning"
+      variant="subtle"
+      :ui="warningUI"
+      :title="t('logDeliveryDegraded')"
+    >
       <template #description>
         <p>{{ t('logDeliveryDegradedHelp') }}</p>
         <ul class="mt-1 list-disc ps-4">
@@ -431,7 +444,7 @@ onBeforeUnmount(() => {
             <span class="log-module min-w-0 break-all text-violet-300">[{{ log.module }}]</span
             ><span class="log-code min-w-0 break-words font-sans text-sm"
               ><span>{{ logMessage(log) }}</span
-              ><span v-if="log.traceId" class="block text-xs text-slate-500 font-mono"
+              ><span v-if="log.traceId" class="block text-xs console-muted font-mono"
                 >{{ t('flowTrace') }} {{ log.traceId.slice(-12)
                 }}<template v-if="log.turnId">
                   · {{ t('flowTurn') }} {{ log.turnId.slice(-8) }}</template
@@ -441,7 +454,7 @@ onBeforeUnmount(() => {
               ></span
             ><span
               v-if="log.durationMs !== undefined"
-              class="log-duration text-right text-slate-500"
+              class="log-duration text-right console-muted"
               >{{ log.durationMs }} ms</span
             >
           </button>
@@ -464,7 +477,7 @@ onBeforeUnmount(() => {
           </section>
           <pre
             v-if="expanded.has(log.id)"
-            class="ml-6 my-2 border-l border-slate-700 pl-3 whitespace-pre-wrap break-all text-slate-400 leading-5"
+            class="ml-6 my-2 border-l console-divider pl-3 whitespace-pre-wrap break-all console-muted leading-5"
             >{{ JSON.stringify(context(log), null, 2) }}</pre>
         </div>
       </div>
@@ -480,6 +493,8 @@ onBeforeUnmount(() => {
       <UAlert
         v-if="diagnosticError"
         color="warning"
+        variant="subtle"
+        :ui="warningUI"
         :title="t('lgDiagnosticsFetchFailed')"
         :description="diagnosticError"
       />

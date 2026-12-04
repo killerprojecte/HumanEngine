@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"github.com/killerprojecte/HumanEngine/backend/internal/promptcache"
 	"github.com/killerprojecte/HumanEngine/backend/internal/replyplan"
+	"github.com/killerprojecte/HumanEngine/backend/internal/replytrace"
 )
 
 // turnFrame contains only the current turn's handoff between native phases.
@@ -39,6 +40,9 @@ type turnFrame struct {
 func (r *Runtime) execute(t *turn) {
 	defer t.drainDone()
 	var err error
+	if t.context.Mode == "real" && r.observer.Load() != nil {
+		t.replyTrace = &replytrace.Trace{SceneID: t.context.Scene.ID, TurnID: t.context.TurnID}
+	}
 	issues := 0
 	defer func() {
 		if cause := recover(); cause != nil {
@@ -77,5 +81,6 @@ func (r *Runtime) pipeline(t *turn, issues *int) error {
 			return err
 		}
 	}
+	t.recordDecisions(f.decision, f.plan)
 	return r.replyTurn(t, f, issues)
 }

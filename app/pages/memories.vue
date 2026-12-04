@@ -1223,7 +1223,7 @@ function date(value: string) {
       :dismissible="!busy"
       :close="!busy"
       :ui="{
-        content: 'max-w-[720px] max-h-[calc(100dvh-3rem)]',
+        content: 'workspace-editor max-w-[720px] max-h-[calc(100dvh-3rem)]',
         header: 'p-4 sm:p-6 shrink-0',
         body: 'p-4 sm:p-6 min-h-0 overflow-y-auto',
         footer: 'p-4 sm:p-6 shrink-0 justify-between flex-wrap',

@@ -234,7 +234,7 @@ func completion(calls []replyplan.ToolCall, text string) Completion {
 	for _, c := range calls {
 		values = append(values, obj("id", c.ID, "name", c.Name, "arguments", c.Arguments))
 	}
-	return Completion{replyplan.Completion{ToolCalls: calls, Assistant: obj("role", "assistant", "content", text, "toolCalls", values)}, text}
+	return Completion{Completion: replyplan.Completion{ToolCalls: calls, Assistant: obj("role", "assistant", "content", text, "toolCalls", values)}, Text: text}
 }
 func toolCall(name string, args any) replyplan.ToolCall {
 	return replyplan.ToolCall{ID: name, Name: name, Arguments: args}
@@ -564,6 +564,9 @@ func runRuntimeOracle(t *testing.T, name string, expected map[string]any, expect
 	}
 	if expectedRequests != nil {
 		expectedRequests = optionalEmojiOracleRequests(t, memeDeltaOracleRequests(expectedRequests))
+		if scene.Kind == "group" {
+			applyGroupMessageSearchOracleDelta(expectedRequests)
+		}
 		normalized := normalizeRequests(modelRequests, topic)
 		text, _ := jsjson.Stringify(normalized)
 		var got []any

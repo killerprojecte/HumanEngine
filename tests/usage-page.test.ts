@@ -149,7 +149,7 @@ test('leaving Usage and unmounting cancel both reads without an error', async ()
     await settle()
     assert.ok(signals.every((signal) => signal.aborted))
     assert.equal(state.usageBusy.value, false)
-    assert.equal(state.usageError.value, '')
+    assert.equal(state.usageRangeError.value, '')
     state.section.value = 'usage'
     await nextTick()
     assert.equal(signals.length, 4)
@@ -159,7 +159,7 @@ test('leaving Usage and unmounting cancel both reads without an error', async ()
   }
   await settle()
   assert.ok(signals.every((signal) => signal.aborted))
-  assert.equal(state.usageError.value, '')
+  assert.equal(state.usageRangeError.value, '')
 })
 
 test('range switching ignores out-of-order results and keeps totals/timeline on the latest response', async () => {
@@ -210,7 +210,7 @@ test('custom ranges validate before fetching and propagate incomplete/unknown ac
     await nextTick()
     await state.loadUsage()
     assert.equal(calls, 0)
-    assert.equal(state.usageError.value, 'usageInvalidRange')
+    assert.equal(state.usageRangeError.value, 'usageInvalidRange')
     state.customStart.value = '2026-11-03T00:00'
     state.customEnd.value = '2026-11-04T00:00'
     await state.loadUsage()
@@ -234,6 +234,33 @@ test('custom ranges validate before fetching and propagate incomplete/unknown ac
   }
 })
 
+test('each usage result settles independently without cancelling its sibling', async () => {
+  let release!: (value: ReturnType<typeof reply>) => void
+  let signal!: AbortSignal
+  const { state, close } = page(async (_path, options) => {
+    signal = options.signal
+    if (!options.params.query.bucket) return new Promise((resolve) => (release = resolve))
+    throw new Error('timeline transport failure')
+  })
+  try {
+    const loading = state.loadUsage()
+    await settle()
+    assert.equal(state.timelineStatus.value, 'failed')
+    assert.equal(state.summaryStatus.value, 'loading')
+    assert.equal(signal.aborted, false)
+    release(reply(7, true))
+    await loading
+    assert.equal(state.usage.value[0].calls, 7)
+    assert.equal(state.summaryStatus.value, 'ready')
+    assert.equal(state.timelineStatus.value, 'failed')
+    assert.equal(state.usageIncomplete.value, true)
+    assert.equal(state.timelineIncomplete.value, false)
+    assert.ok(state.selectedRange.value)
+  } finally {
+    close()
+  }
+})
+
 test('transport failure clears stale rows and loading state', async () => {
   const { state, close } = page(async () => {
     throw new Error('synthetic network failure')
@@ -244,7 +271,9 @@ test('transport failure clears stale rows and loading state', async () => {
     assert.deepEqual(state.usage.value, [])
     assert.deepEqual(state.timeline.value, [])
     assert.equal(state.usageBusy.value, false)
-    assert.equal(state.usageError.value, 'networkError')
+    assert.equal(state.summaryStatus.value, 'failed')
+    assert.equal(state.timelineStatus.value, 'failed')
+    assert.equal(state.selectedRange.value, undefined)
   } finally {
     close()
   }

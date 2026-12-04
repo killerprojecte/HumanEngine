@@ -22,6 +22,7 @@ import (
 	"github.com/killerprojecte/HumanEngine/backend/internal/pluginmanager"
 	"github.com/killerprojecte/HumanEngine/backend/internal/providertransport"
 	"github.com/killerprojecte/HumanEngine/backend/internal/recovery"
+	"github.com/killerprojecte/HumanEngine/backend/internal/replytrace"
 	"github.com/killerprojecte/HumanEngine/backend/internal/storage"
 	"github.com/killerprojecte/HumanEngine/backend/internal/usageview"
 	"net/http"
@@ -56,6 +57,7 @@ type Server struct {
 	plugins                  *pluginmanager.Manager
 	modelCalls               *modelcalls.Store
 	modelCallsPublisher      *recovery.ReadPublisher
+	replyTraces              *replytrace.Store
 	diagnostics              DiagnosticReader
 	diagnosticPublisher      *recovery.ReadPublisher
 	configuration            *configurationOwner
@@ -235,6 +237,10 @@ func (s *Server) serveHTTP(w http.ResponseWriter, r *http.Request, available boo
 	}
 	if subtle.ConstantTimeCompare([]byte(supplied), []byte(s.token)) != 1 {
 		authenticationError(401, "Authentication required")
+		return
+	}
+	if path == replyTracePath && s.replyTraces != nil && (r.Method == http.MethodGet || r.Method == http.MethodHead) {
+		s.serveReplyTrace(w, r, available, id)
 		return
 	}
 	if s.logStatus != nil && logStatusPath(path) {

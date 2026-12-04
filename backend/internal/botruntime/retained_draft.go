@@ -2,7 +2,9 @@ package botruntime
 
 import (
 	"context"
+
 	"github.com/killerprojecte/HumanEngine/backend/internal/dispatch"
+	"github.com/killerprojecte/HumanEngine/backend/internal/replyplan"
 )
 
 // retainedDraft belongs to one live turn only. Its UUID is runtime-owned, not
@@ -62,7 +64,7 @@ func (r *Runtime) retainDraft(t *turn, g *sendGuard, operationID string, segment
 		}
 	}
 	for _, receipt := range g.evidence {
-		if !contains([]string{"messages.get", "messages.around", "messages.byUser"}, str(get(receipt, "toolName"))) {
+		if !replyplan.IsMessageReadTool(str(get(receipt, "toolName"))) {
 			continue
 		}
 		for _, message := range array(get(get(receipt, "value"), "items")) {

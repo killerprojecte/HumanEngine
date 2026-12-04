@@ -14,6 +14,7 @@ import (
 	"github.com/killerprojecte/HumanEngine/backend/internal/promptcache"
 	"github.com/killerprojecte/HumanEngine/backend/internal/quiescence"
 	"github.com/killerprojecte/HumanEngine/backend/internal/replyplan"
+	"github.com/killerprojecte/HumanEngine/backend/internal/replytrace"
 	"github.com/killerprojecte/HumanEngine/backend/internal/topicroute"
 	"github.com/killerprojecte/HumanEngine/backend/internal/turnwait"
 	"math"
@@ -108,7 +109,7 @@ type Authority interface {
 
 type Completion struct {
 	replyplan.Completion
-	Text string
+	Text, ModelID string
 }
 type ModelRequest struct {
 	Role, Stage     string
@@ -226,7 +227,8 @@ type Event struct {
 	// trusted in-process observers only and is never a plugin event/JSON field.
 	FailureCode  string
 	ReceiptState string
-	Cause        error `json:"-"`
+	Cause        error             `json:"-"`
+	ReplyTrace   *replytrace.Trace `json:"-"`
 
 	Level, Module, Code                              string
 	SceneID, TurnID, Stage, Status, Reason, ToolName string
@@ -323,6 +325,8 @@ type receiptOperation struct {
 	receipts       []dispatch.Receipt
 }
 type turn struct {
+	replyTrace        *replytrace.Trace
+	replyTraceClosed  bool // guarded by context.mu
 	drainDone         func()
 	toolIssues        []error
 	records           map[*Object]*messageRecord

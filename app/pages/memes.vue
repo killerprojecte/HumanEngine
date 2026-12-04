@@ -16,6 +16,7 @@ const { t, locale } = useI18n(),
 const assets = ref<Meme[]>([]),
   scenes = ref<Scene[]>([]),
   loaded = ref(false),
+  scenesUnavailable = ref(false),
   busy = ref(false),
   error = ref(''),
   success = ref('')
@@ -137,6 +138,7 @@ async function load(reconcile = false, preserveSuccess = false) {
   error.value = ''
   if (!preserveSuccess) success.value = ''
   assets.value = []
+  loaded.value = false
   observedIds.value = new Set()
   try {
     const [result, places] = await Promise.all([
@@ -154,16 +156,18 @@ async function load(reconcile = false, preserveSuccess = false) {
       }),
       scenes.value.length
         ? Promise.resolve(undefined)
-        : client.GET('/api/scenes', { signal: listController.signal }),
+        : client.GET('/api/scenes', { signal: listController.signal }).catch(() => null),
     ])
     if (disposed || generation !== listGeneration) return
-    if (!result.data || (places && !places.data))
-      throw new Error(result.error?.error ?? places?.error?.error ?? t('networkError'))
+    if (places !== undefined) {
+      scenesUnavailable.value = !places?.data
+      if (places?.data) scenes.value = places.data
+    }
+    if (!result.data) throw new Error(result.error?.error ?? t('networkError'))
     assets.value = result.data.items
     total.value = result.data.total
     page.value = result.data.page
     jumpPage.value = page.value
-    if (places?.data) scenes.value = places.data
     loaded.value = true
     recoveryRequired.value = false
   } catch (cause) {
@@ -539,6 +543,7 @@ const date = (at: string) => new Date(at).toLocaleString(locale.value)
       variant="subtle"
       :title="success"
     />
+    <UAlert v-if="scenesUnavailable" color="warning" :title="t('meScenesUnavailable')" />
     <div v-if="recoveryRequired && !modalOpen" class="space-y-3">
       <UAlert
         color="warning"
@@ -709,7 +714,7 @@ const date = (at: string) => new Date(at).toLocaleString(locale.value)
       :dismissible="!busy"
       :close="!busy"
       :ui="{
-        content: 'max-w-[760px] max-h-[calc(100dvh-3rem)]',
+        content: 'workspace-editor max-w-[760px] max-h-[calc(100dvh-3rem)]',
         header: 'p-4 sm:p-6 shrink-0',
         body: 'p-4 sm:p-6 min-h-0 overflow-y-auto',
         footer: 'p-4 sm:p-6 shrink-0 justify-end',

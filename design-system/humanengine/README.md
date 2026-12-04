@@ -16,3 +16,31 @@ scripts/ui-ux-pro-max.sh "visible keyboard focus touch targets" --domain ux
 ```
 
 The optional `UI_PRO_MAX_SOURCE` points to a clean local checkout of the pinned revision. No design-system files are regenerated as part of normal app boot or builds.
+
+## Administrative interaction review
+
+The pinned tool's Nuxt UI and UX searches inform these interaction changes:
+
+- **Submit Feedback** and **Loading Buttons**: keep the settings result next to the save button and prevent duplicate writes; after a scene write is unconfirmed, offer verification where the failure occurred.
+- **Empty States**: distinguish unavailable data from a successful empty result. A missing overview or sticker metadata endpoint should not hide independent results.
+- **Table Handling**, **Horizontal Scroll**, and **Long Token Wrapping**: keep model-call measurements in a named, keyboard-focusable scroll region; keep editor buttons available on small viewports without forcing page-wide horizontal scrolling.
+
+The Fira Sans and Fira Code Latin WOFF2 files are unchanged OFL-licensed assets from
+`@fontsource/fira-sans@5.3.0` and `@fontsource/fira-code@5.3.0`. Only used weights
+are stored in `app/assets/fonts`. The licenses are in `public/licenses`. This keeps
+fonts independent of the application dependency lock used by the Go parity fixtures.
+
+## Chat reply trace
+
+The pinned tool's **Modal Dialog Focus**, **Touch Friendly**, **Error Recovery**
+and Nuxt UI overlay and skeleton guidance inform the click-to-load trace. Keep a
+labeled dialog with keyboard dismissal and return focus to its message action.
+Increase the action's touch target on narrow screens, show distinctly empty and
+retryable error states, and put long diagnostic references behind a disclosure.
+Do not prefetch a lookup for each message.
+
+For decision content, the pinned **Heading Hierarchy**, **Line Length** and
+**Truncation** guidance surface the actual participation reason and Planner
+strategy before execution timing, wrap long language intact, and put detailed
+claims, references and constraints behind an accessible disclosure. Claims are
+labeled as selected by the Planner rather than independently verified.

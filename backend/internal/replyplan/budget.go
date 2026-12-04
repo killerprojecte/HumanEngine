@@ -11,6 +11,8 @@ func RetrievalCoverage(tool string) *Object {
 		scope = "current_authorized_person_results"
 	case "messages.get":
 		scope = "requested_message_ids"
+	case "messages.search":
+		scope = "retained_keyword_matches"
 	case "messages.around", "messages.byUser":
 		scope = "bounded_message_window"
 	case "memory.history", "memory.commitmentHistory", "memory.commitmentTimeline":

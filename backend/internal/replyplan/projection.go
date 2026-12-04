@@ -199,7 +199,7 @@ func (p *ContextProjection) walk(value any, inbound bool, field string, parent *
 				if err != nil {
 					return nil, err
 				}
-				if includes([]string{"messages.get", "messages.around", "messages.byUser"}, name) {
+				if IsMessageReadTool(name) {
 					k = "m"
 				}
 			}

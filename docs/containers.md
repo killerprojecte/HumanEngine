@@ -145,17 +145,16 @@ on a disposable copy of the original resource layout. It verifies the four
 manifest/WASM pairs in the image, checks they register without a local selection,
 and exercises stored SnowLuma credentials and signed loopback receipt. It then
 rolls back to the pinned TypeScript image with the same data path, authority
-and port without creating a parallel `main.sqlite`. Run the Container workflow
-on a pull request or on the main branch to repeat
-the rehearsal. For a release, dispatch Container from `master` with
-`publish=true`. Only that run pushes the tested `sha-<commit>` tag and verifies
-its registry digest. To promote to `latest`, first require both Check and Container to pass on the
-current `master` candidate. Then push one release commit with the exact subject
-`ci: publish tested image to latest`, a blank line, and
-`Release-Latest-From: sha256:<current latest digest>`. Container checks both
-candidate runs, builds and rehearses the candidate again, then promotes only
-if the current tag still points to the expected digest. Ordinary CI and
-manual version-only releases do not move `latest`.
+and port without creating a parallel `main.sqlite`.
+
+Pull requests build and rehearse the image without publishing it. Every push to
+`master` automatically publishes the tested `sha-<commit>` image and moves
+`latest` to the same digest once the Container rehearsal and the Check workflow
+pass for that exact commit. Failed checks leave `latest` unchanged; older runs
+cannot replace the current verified image after a newer master commit. A manual
+Container dispatch from `master` with `publish=true` is optional and publishes
+only the tested revision tag, not `latest`. The pinned TypeScript rollback
+reference is preserved.
 None of these workflows deploy to a host.
 
 ## Verification and limits

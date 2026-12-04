@@ -17,6 +17,11 @@ const errorFrames = (log: Log) => {
     ]),
   ]
 }
+const warningUI = {
+  root: 'bg-amber-50 dark:bg-amber-950/50 ring-amber-200 dark:ring-amber-800',
+  title: 'text-amber-950 dark:text-amber-100',
+  description: 'text-amber-900 dark:text-amber-200',
+}
 const delivery = ref<components['schemas']['LogDelivery']>()
 const deliveryIssues = computed(() => {
   const status = delivery.value
@@ -49,23 +54,18 @@ const deliveryIssues = computed(() => {
   }
   return issues
 })
-const latest = ref<Log[]>([])
 const lastFetched = ref(''),
-  logError = ref('')
+  logError = ref(''),
+  diagnosticError = ref(''),
+  deliveryError = ref('')
 const roleLabel = (role: string) =>
   ['planner', 'replyer', 'thinker', 'learning', 'vision', 'embedding'].includes(role)
     ? t('mcRole' + role[0]!.toUpperCase() + role.slice(1))
     : role
-const newCount = computed(() => {
-  const shownIds = new Set(logs.value.map((log) => log.id))
-  return latest.value.filter((log) => !shownIds.has(log.id)).length
-})
 const logs = ref<Log[]>([]),
   diagnostics = ref<Diagnostic[]>([])
 const busy = ref(false),
-  live = ref(true),
-  following = ref(true),
-  error = ref('')
+  live = ref(true)
 const search = ref(''),
   level = ref('all'),
   moduleFilter = ref('*'),
@@ -144,73 +144,79 @@ let timer: ReturnType<typeof setTimeout> | undefined
 let controller: AbortController | undefined
 let generation = 0,
   disposed = false
-async function jumpToLatest() {
-  live.value = true
-  following.value = true
-  logs.value = latest.value
+async function scrollToLatest() {
   await nextTick()
-  if (consolePanel.value) consolePanel.value.scrollTop = consolePanel.value.scrollHeight
+  if (live.value && consolePanel.value)
+    consolePanel.value.scrollTop = consolePanel.value.scrollHeight
+}
+function pause() {
+  live.value = false
+  clearTimeout(timer)
+}
+function resume() {
+  live.value = true
+  void refresh()
+  void scrollToLatest()
 }
 function onScroll() {
   const panel = consolePanel.value
-  if (panel && panel.scrollHeight - panel.scrollTop - panel.clientHeight > 100) {
-    following.value = false
-    live.value = false
-  }
+  if (live.value && panel && panel.scrollHeight - panel.scrollTop - panel.clientHeight > 100)
+    pause()
 }
 async function refresh(force = false) {
-  if (busy.value || disposed) return
+  if (busy.value || disposed || (!force && (!live.value || document.hidden))) return
   clearTimeout(timer)
   const current = ++generation
   controller = new AbortController()
   busy.value = true
   const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(10000)])
-  try {
-    const [result, detail, health] = await Promise.all([
-      client.GET('/api/logs', { signal }),
-      client.GET('/api/diagnostics', { signal }),
-      client.GET('/api/logs/status', { signal }),
-    ])
-    if (disposed || current !== generation) return
-    error.value = ''
-    delivery.value = health.data
-    if (!health.data) error.value = health.error?.error ?? t('networkError')
-    if (result.data) {
-      lastFetched.value = new Date().toISOString()
-      logError.value = ''
-      // The API returns newest first. Keep one bounded snapshot, oldest at the top.
-      latest.value = result.data.slice(0, 500).reverse()
-      if (live.value || force) logs.value = latest.value
-      expanded.value = new Set(
-        [...expanded.value].filter((id) => logs.value.some((log) => log.id === id)),
+  const active = () =>
+    !disposed && current === generation && (force || (live.value && !document.hidden))
+  async function read<T>(
+    request: Promise<{ data?: T; error?: { error?: string } }>,
+    apply: (data: T | undefined, failure: string) => void,
+  ) {
+    const result = await request.catch(() => undefined)
+    if (active())
+      apply(
+        result?.data,
+        result?.data === undefined ? (result?.error?.error ?? t('networkError')) : '',
       )
-    } else {
-      logError.value = result.error?.error ?? t('networkError')
-      error.value = logError.value
-    }
-    // Never retain old model I/O when the server clears it or verification fails.
-    diagnostics.value = detail.data?.slice(0, 20) ?? []
-    if (!detail.data) error.value ||= detail.error?.error ?? t('networkError')
-    if (following.value) await jumpToLatest()
-  } catch {
-    if (current === generation && !disposed) {
-      error.value = t('networkError')
-      logError.value = error.value
-      diagnostics.value = []
-    }
+  }
+  try {
+    await Promise.all([
+      read(client.GET('/api/logs', { signal }), (items, failure) => {
+        logError.value = failure
+        if (!items) return
+        lastFetched.value = new Date().toISOString()
+        // The API returns newest first. Keep one bounded snapshot, oldest at the top.
+        logs.value = items.slice(0, 500).reverse()
+        const visible = new Set(logs.value.map((log) => log.id))
+        expanded.value = new Set([...expanded.value].filter((id) => visible.has(id)))
+        if (live.value) void scrollToLatest()
+      }),
+      read(client.GET('/api/diagnostics', { signal }), (items, failure) => {
+        // Never retain old model I/O when the server clears it or verification fails.
+        diagnostics.value = items?.slice(0, 20) ?? []
+        diagnosticError.value = failure
+      }),
+      read(client.GET('/api/logs/status', { signal }), (status, failure) => {
+        delivery.value = status
+        deliveryError.value = failure
+      }),
+    ])
   } finally {
     if (current === generation) {
       busy.value = false
       controller = undefined
-      if (!disposed) timer = setTimeout(() => void refresh(), 2500)
+      if (!disposed && live.value && !document.hidden)
+        timer = setTimeout(() => void refresh(), 2500)
     }
   }
 }
-function toggleLive() {
-  if (live.value) {
-    live.value = false
-    following.value = false
-  } else void jumpToLatest()
+function onVisibilityChange() {
+  if (document.hidden) clearTimeout(timer)
+  else void refresh()
 }
 function toggleContext(id: string) {
   const next = new Set(expanded.value)
@@ -272,11 +278,15 @@ const timestamp = (at: string) =>
     hour12: false,
   })
 watch([search, level, moduleFilter, traceFilter, statusFilter], () => {
-  if (following.value) void jumpToLatest()
+  if (live.value) void scrollToLatest()
 })
-onMounted(() => void refresh())
+onMounted(() => {
+  document.addEventListener('visibilitychange', onVisibilityChange)
+  void refresh()
+})
 onBeforeUnmount(() => {
   disposed = true
+  document.removeEventListener('visibilitychange', onVisibilityChange)
   ++generation
   clearTimeout(timer)
   controller?.abort()
@@ -286,8 +296,22 @@ onBeforeUnmount(() => {
 <template>
   <div class="space-y-4">
     <WorkspacePageHeader :title="t('logs')" :description="t('logsHelp')" />
-    <UAlert v-if="error" color="error" :title="error" />
-    <UAlert v-if="deliveryIssues.length" color="warning" :title="t('logDeliveryDegraded')">
+    <UAlert v-if="logError" color="error" :title="t('lgFetchFailed')" :description="logError" />
+    <UAlert
+      v-if="deliveryError"
+      color="warning"
+      variant="subtle"
+      :ui="warningUI"
+      :title="t('lgDeliveryFetchFailed')"
+      :description="deliveryError"
+    />
+    <UAlert
+      v-if="deliveryIssues.length"
+      color="warning"
+      variant="subtle"
+      :ui="warningUI"
+      :title="t('logDeliveryDegraded')"
+    >
       <template #description>
         <p>{{ t('logDeliveryDegradedHelp') }}</p>
         <ul class="mt-1 list-disc ps-4">
@@ -330,7 +354,7 @@ onBeforeUnmount(() => {
             :icon="live ? 'i-lucide-pause' : 'i-lucide-play'"
             color="neutral"
             variant="outline"
-            @click="toggleLive"
+            @click="live ? pause() : resume()"
             >{{ t(live ? 'uxLogPause' : 'uxLogResume') }}</UButton
           ><UButton
             icon="i-lucide-refresh-cw"
@@ -360,14 +384,14 @@ onBeforeUnmount(() => {
           ><span>{{ t('uxLogBounded') }}</span>
         </div>
         <button
-          v-if="!following"
+          v-if="!live"
+          type="button"
           class="inline-flex items-center gap-1 text-indigo-300 hover:text-indigo-200"
-          @click="jumpToLatest"
+          @click="resume"
         >
-          <UIcon name="i-lucide-arrow-down-to-line" class="size-3.5" />{{ t('uxLogFollow')
-          }}<span v-if="newCount" class="ml-1 rounded bg-indigo-400/15 px-1.5 text-indigo-200">{{
-            t('uxLogNewCount', { count: newCount })
-          }}</span></button
+          <UIcon name="i-lucide-arrow-down-to-line" class="size-3.5" />{{
+            t('uxLogFollow')
+          }}</button
         ><span v-else class="text-slate-400">{{ t('uxLogFollowing') }}</span>
       </div>
       <div
@@ -420,7 +444,7 @@ onBeforeUnmount(() => {
             <span class="log-module min-w-0 break-all text-violet-300">[{{ log.module }}]</span
             ><span class="log-code min-w-0 break-words font-sans text-sm"
               ><span>{{ logMessage(log) }}</span
-              ><span v-if="log.traceId" class="block text-xs text-slate-500 font-mono"
+              ><span v-if="log.traceId" class="block text-xs console-muted font-mono"
                 >{{ t('flowTrace') }} {{ log.traceId.slice(-12)
                 }}<template v-if="log.turnId">
                   · {{ t('flowTurn') }} {{ log.turnId.slice(-8) }}</template
@@ -430,7 +454,7 @@ onBeforeUnmount(() => {
               ></span
             ><span
               v-if="log.durationMs !== undefined"
-              class="log-duration text-right text-slate-500"
+              class="log-duration text-right console-muted"
               >{{ log.durationMs }} ms</span
             >
           </button>
@@ -453,7 +477,7 @@ onBeforeUnmount(() => {
           </section>
           <pre
             v-if="expanded.has(log.id)"
-            class="ml-6 my-2 border-l border-slate-700 pl-3 whitespace-pre-wrap break-all text-slate-400 leading-5"
+            class="ml-6 my-2 border-l console-divider pl-3 whitespace-pre-wrap break-all console-muted leading-5"
             >{{ JSON.stringify(context(log), null, 2) }}</pre>
         </div>
       </div>
@@ -466,7 +490,15 @@ onBeforeUnmount(() => {
         }}</NuxtLink>
       </div>
       <p class="text-muted text-sm mb-4">{{ t('visibleDiagnosticsHelp') }}</p>
-      <p v-if="!diagnostics.length" class="text-sm text-muted">{{ t('lgNoDiagnostics') }}</p>
+      <UAlert
+        v-if="diagnosticError"
+        color="warning"
+        variant="subtle"
+        :ui="warningUI"
+        :title="t('lgDiagnosticsFetchFailed')"
+        :description="diagnosticError"
+      />
+      <p v-else-if="!diagnostics.length" class="text-sm text-muted">{{ t('lgNoDiagnostics') }}</p>
       <details
         v-for="entry in diagnostics"
         :key="entry.id"

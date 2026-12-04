@@ -22,7 +22,9 @@ test('call log renders measured TTFT, content kind and transport without inventi
   assert.match(calls, /mcallsTransport_.*call\.transportMode/)
   assert.doesNotMatch(calls, /t\('mcallsUnavailable'\)/)
   assert.match(calls, /number\(call\.tokensPerSecond, 2\)/)
-  assert.match(calls, /mcallsFailure_.*call\.failureReason/)
+  assert.match(calls, /failureLabel\(call\.failureReason\)/)
+  assert.match(calls, /'mcallsFailure_' \+ value/)
+  assert.match(calls, /te\(key\) \? t\(key\) : value/)
 })
 
 test('both changed Vue templates compile and all new labels exist in every locale', () => {

@@ -7,6 +7,7 @@ import (
 
 	"github.com/killerprojecte/HumanEngine/backend/internal/dispatch"
 	"github.com/killerprojecte/HumanEngine/backend/internal/replyplan"
+	"github.com/killerprojecte/HumanEngine/backend/internal/replytrace"
 )
 
 type GroundingError struct{ Code string }
@@ -421,6 +422,11 @@ func (r *Runtime) send(t *turn, ctx context.Context, input any, retained ...bool
 		}
 		appendReceipt(receipt)
 		if receipt.Status == dispatch.Sent && c.Mode == "real" {
+			if t.replyTrace != nil && receipt.MessageID != nil && *receipt.MessageID != "" {
+				t.replyTrace.Deliveries = append(t.replyTrace.Deliveries, replytrace.Delivery{
+					MessageID: *receipt.MessageID, SentAtMS: int64(r.services.Clock.Now()),
+				})
+			}
 			r.emitPluginEvent(obj("type", "message.sent", "version", float64(1), "scene", sceneEventValue(c.Scene), "turnId", c.TurnID, "segment", segmentsValue([]dispatch.Segment{segment})[0], "result", receiptsValue([]dispatch.Receipt{receipt})[0]))
 		}
 		s := t.state

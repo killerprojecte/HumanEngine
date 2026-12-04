@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import ChatReplyTrace from '~/components/ChatReplyTrace.vue'
 import type { components } from '~/types/api'
 import { humanName, mediaLabelKey } from '~/utils/chatIdentity'
 import { historyReasonKey } from '~/utils/chatMedia'
@@ -47,6 +48,7 @@ const mobileList = ref(true),
   scenesError = ref('')
 const identityMessage = ref<Message>(),
   identityOpen = ref(false)
+const traceModal = ref<InstanceType<typeof ChatReplyTrace> | null>(null)
 const simulationUnread = ref(0)
 const lastMessages = ref<Record<string, Message | undefined>>({})
 const sceneName = (scene: Scene) =>
@@ -298,7 +300,7 @@ async function preview(localFirst = false) {
   const current = () => !disposed && version === historyGeneration
   historyLoading.value = true
   historyError.value = ''
-  let remoteFinished = false
+  let remoteUsable = false
   // Run independently: a slow platform must not hold already-retained messages off screen.
   if (localFirst)
     void (async () => {
@@ -307,7 +309,7 @@ async function preview(localFirst = false) {
           params: { path: { id }, query: { source: 'local' } },
           signal: requestController.signal,
         })
-        if (!current() || remoteFinished || !local.data || local.error) return
+        if (!current() || remoteUsable || !local.data || local.error) return
         void replaceHistory(local.data.items, version)
         lastMessages.value[id] = local.data.items.at(-1)
         coverage.value = local.data.coverage
@@ -327,17 +329,18 @@ async function preview(localFirst = false) {
       historyError.value = t('cwHistoryRefreshFailed')
       return
     }
-    remoteFinished = true
-    void replaceHistory(r.data.items, version)
-    lastMessages.value[id] = history.value.at(-1)
-    if (r.data.coverage === 'unavailable') {
+    if (r.data.coverage === 'unavailable' && !r.data.items.length) {
       historyError.value = t('cwHistoryRefreshFailed')
-      coverage.value = history.value.length ? 'partial' : r.data.coverage
-      historyReason.value = history.value.length ? 'local_history_window' : (r.data.reason ?? '')
-      historyAt.value = new Date().toISOString()
+      if (!historyAt.value) {
+        coverage.value = 'unavailable'
+        historyReason.value = r.data.reason ?? ''
+      }
       return
     }
-    coverage.value = 'partial'
+    remoteUsable = true
+    void replaceHistory(r.data.items, version)
+    lastMessages.value[id] = r.data.items.at(-1)
+    coverage.value = r.data.coverage
     historyReason.value = r.data.reason ?? ''
     historyAt.value = new Date().toISOString()
   } catch {
@@ -597,14 +600,32 @@ onBeforeUnmount(() => {
         </div>
         <div v-else class="shrink-0 px-4 sm:px-6 pt-3 space-y-2">
           <UAlert v-if="historyError" color="error" :title="historyError" />
+          <UAlert
+            v-else-if="coverage === 'unavailable' && historyAt"
+            color="warning"
+            variant="subtle"
+            :title="t('cwHistoryLocalFallback')"
+          />
           <p v-if="historyLoading" role="status" class="text-xs text-muted">
             {{ t('cwHistoryRefreshing') }}
           </p>
           <p v-if="historyAt" class="text-xs text-muted">
-            {{ t(historyError ? 'cfStaleAt' : 'cfFetchedAt', { time: time(historyAt) }) }} ·
-            {{ t(coverage) }}
+            {{
+              t(
+                historyError
+                  ? 'cfStaleAt'
+                  : coverage === 'unavailable'
+                    ? 'cwHistoryLocalFetchedAt'
+                    : 'cfFetchedAt',
+                { time: time(historyAt) },
+              )
+            }}
+            <template v-if="coverage !== 'unavailable'"> · {{ t(coverage) }} </template>
           </p>
-          <p v-if="historyReason" class="text-sm text-muted break-words">
+          <p
+            v-if="historyReason && (!historyAt || coverage !== 'unavailable')"
+            class="text-sm text-muted break-words"
+          >
             {{ t(historyReasonKey(historyReason)) }}
           </p>
         </div>
@@ -670,6 +691,17 @@ onBeforeUnmount(() => {
                   >
                     {{ senderName(message) }}</button
                   ><time :datetime="message.sentAt">{{ time(message.sentAt) }}</time>
+                  <UButton
+                    v-if="mode === 'real'"
+                    type="button"
+                    color="neutral"
+                    variant="ghost"
+                    size="xs"
+                    class="min-h-11 sm:min-h-0"
+                    icon="i-lucide-history"
+                    :label="t('replyTrace.open')"
+                    @click="traceModal?.inspect(message, $event.currentTarget as HTMLElement)"
+                  />
                 </div>
                 <div
                   class="message-bubble text-left rounded-2xl px-4 py-3 text-sm leading-6 border border-default"
@@ -766,6 +798,7 @@ onBeforeUnmount(() => {
         </div>
       </section>
     </div>
+    <ChatReplyTrace ref="traceModal" :active-scene-id="mode === 'real' ? sceneId : ''" />
     <UModal
       v-model:open="identityOpen"
       :title="identityMessage ? senderName(identityMessage) : t('cwUnknownMember')"

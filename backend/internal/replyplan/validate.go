@@ -45,14 +45,23 @@ type ValidationInput struct {
 
 var workspaceStateTools = []string{"memory.workingSet", "memory.episodes", "memory.identities", "memory.knowledge", "memory.summaries", "memory.commitmentTimeline"}
 var stateEvidenceTools = append([]string{"memory.commitments", "memory.history", "memory.commitmentHistory"}, workspaceStateTools...)
-var readNames = append([]string{"messages.get", "messages.around", "messages.byUser", "memory.search", "memory.person", "memory.relations", "memory.commitments", "memory.commitmentHistory", "memory.history", "memory.source", "memes.search", "rules.list"}, workspaceStateTools...)
+var readNames = append([]string{"memory.search", "memory.person", "memory.relations", "memory.commitments", "memory.commitmentHistory", "memory.history", "memory.source", "memes.search", "rules.list"}, workspaceStateTools...)
 var effectNames = []string{"memes.feedback", "habits.feedback", "habits.propose", "learning.propose"}
+
+func IsMessageReadTool(name string) bool {
+	switch name {
+	case "messages.get", "messages.around", "messages.byUser", "messages.search":
+		return true
+	default:
+		return false
+	}
+}
 
 func PlannerReadTools(tools []*Object) []*Object {
 	out := make([]*Object, 0)
 	for _, t := range tools {
 		name := str(get(t, "name"))
-		if name != "messages.send" && !includes(effectNames, name) && get(t, "effect") != "send" && (includes(readNames, name) || get(t, "effect") == "read") {
+		if name != "messages.send" && !includes(effectNames, name) && get(t, "effect") != "send" && (IsMessageReadTool(name) || includes(readNames, name) || get(t, "effect") == "read") {
 			out = append(out, t)
 		}
 	}
@@ -101,7 +110,7 @@ func (p *Policy) ValidateReplyPlan(value any, input ValidationInput) (*Object, e
 	}
 	targets := stringSet(targetIDs)
 	for _, receipt := range input.Evidence {
-		if !oneOf(get(receipt, "toolName"), "messages.get", "messages.around", "messages.byUser") {
+		if !IsMessageReadTool(str(get(receipt, "toolName"))) {
 			continue
 		}
 		for _, item := range array(get(get(receipt, "value"), "items")) {

@@ -71,7 +71,20 @@ func (r *Runtime) finish(t *turn, issues int) {
 	}
 	t.result.Counts = counts
 	t.result.Receipts = receipts
-	r.trace(Event{SceneID: c.Scene.ID, TurnID: c.TurnID, Stage: "turn", Status: t.result.Status, Reason: t.result.Reason, Counts: counts, FailureCode: runtimeFailureCode(t.result.Err), Cause: t.result.Err})
+	failureCode := runtimeFailureCode(t.result.Err)
+	trace := t.replyTrace
+	if trace != nil {
+		c.mu.Lock()
+		t.replyTraceClosed = true
+		c.mu.Unlock()
+		if len(trace.Deliveries) == 0 {
+			trace = nil
+		} else {
+			trace.Status, trace.Reason = t.result.Status, t.result.Reason
+			trace.Counts, trace.FailureCode = counts, failureCode
+		}
+	}
+	r.trace(Event{ReplyTrace: trace, SceneID: c.Scene.ID, TurnID: c.TurnID, Stage: "turn", Status: t.result.Status, Reason: t.result.Reason, Counts: counts, FailureCode: failureCode, Cause: t.result.Err})
 	if err := r.cleanupTurn(t); err != nil {
 		t.result.CleanupErr = err
 		if t.result.Err == nil {

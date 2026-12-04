@@ -166,7 +166,7 @@ func (m *RuntimeModels) Start(ctx context.Context, r botruntime.ModelRequest, se
 		if r.Turn == nil {
 			defer state.ReleaseTurnState()
 		}
-		settle(botruntime.Completion{Completion: replyplan.Completion{ToolCalls: calls, Assistant: assistant}, Text: result.Text}, nil)
+		settle(botruntime.Completion{Completion: replyplan.Completion{ToolCalls: calls, Assistant: assistant}, Text: result.Text, ModelID: result.ModelID}, nil)
 	}()
 }
 

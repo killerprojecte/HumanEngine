@@ -28,6 +28,7 @@ import (
 	"github.com/killerprojecte/HumanEngine/backend/internal/providertransport"
 	"github.com/killerprojecte/HumanEngine/backend/internal/quiescence"
 	"github.com/killerprojecte/HumanEngine/backend/internal/recovery"
+	"github.com/killerprojecte/HumanEngine/backend/internal/replytrace"
 	"github.com/killerprojecte/HumanEngine/backend/internal/scenestore"
 	"github.com/killerprojecte/HumanEngine/backend/internal/scheduler"
 	"github.com/killerprojecte/HumanEngine/backend/internal/settingsstore"
@@ -67,6 +68,7 @@ type Application struct {
 	proactive           *proactiveowner.Owner
 	models              *providertransport.NativeModels
 	readPublisher       *recovery.ReadPublisher
+	replyTraces         *replytrace.Store
 	requests            quiescence.Group
 	releaseInstallation func() error
 	options             Options
@@ -178,6 +180,10 @@ func assemble(ctx context.Context, owners Owners, options Options, collator *top
 	}
 
 	// Managed and native inline sources share the scene-bound runtime owner.
+	app.replyTraces, err = replytrace.Open(ctx, owners.Main)
+	if err != nil {
+		return app, err
+	}
 	app.Engine.Runtime.Observe(app.observeRuntime)
 	app.composeRules(owners)
 	app.composeHabitFeedback(owners)
@@ -315,6 +321,7 @@ func assemble(ctx context.Context, owners Owners, options Options, collator *top
 		},
 		func() error { return app.HTTP.WithDiagnostics(app.Diagnostics, app.readPublisher) },
 		func() error { return app.HTTP.WithModelCalls(calls, app.readPublisher) },
+		func() error { return app.HTTP.WithReplyTraces(app.replyTraces) },
 		func() error { return app.HTTP.WithProviderReads(app.models, app.readPublisher) },
 		func() error {
 			return app.HTTP.WithRuntimeStatus(app.Engine.Runtime, sched, app.readPublisher, owners.VectorVersion, time.Now())
@@ -519,6 +526,11 @@ func (a *Application) observeModel(e modelservice.Event) {
 }
 
 func (a *Application) observeRuntime(e botruntime.Event) {
+	if e.ReplyTrace != nil && a.replyTraces != nil {
+		if err := a.replyTraces.Record(context.Background(), *e.ReplyTrace); err != nil {
+			emit(a.options.Logs, observability.Event{Level: "error", Module: "runtime", Code: "reply_trace.write_failed", Message: "Could not retain reply trace", SceneID: e.SceneID, TurnID: e.TurnID})
+		}
+	}
 	level := e.Level
 	if level == "" {
 		level = "info"

@@ -14,6 +14,7 @@ import (
 type AttemptUsage struct {
 	Known, CacheKnown                                                                           bool
 	InputTokens, OutputTokens, OrdinaryInputTokens, CacheReadInputTokens, CacheWriteInputTokens *float64
+	CacheRateInputTokens, CacheRateReadTokens                                                   *float64    // Independently verified pair when usage accounting is incomplete.
 	CacheWriteTTL                                                                               [4]*float64 // 5m, 1h, 30m, 12h.
 }
 type AttemptObservation struct {
@@ -96,6 +97,7 @@ func copyAttemptUsage(u *AttemptUsage) *AttemptUsage {
 	out.InputTokens, out.OutputTokens = copyNumber(u.InputTokens), copyNumber(u.OutputTokens)
 	out.OrdinaryInputTokens = copyNumber(u.OrdinaryInputTokens)
 	out.CacheReadInputTokens, out.CacheWriteInputTokens = copyNumber(u.CacheReadInputTokens), copyNumber(u.CacheWriteInputTokens)
+	out.CacheRateInputTokens, out.CacheRateReadTokens = copyNumber(u.CacheRateInputTokens), copyNumber(u.CacheRateReadTokens)
 	for i, n := range u.CacheWriteTTL {
 		out.CacheWriteTTL[i] = copyNumber(n)
 	}

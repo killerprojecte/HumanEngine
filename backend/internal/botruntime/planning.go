@@ -81,7 +81,7 @@ func (r *Runtime) planTurn(t *turn, f *turnFrame, issues *int) error {
 	for i, v := range learned {
 		evidence = append(evidence, obj("id", fmt.Sprintf("context:%d", i), "value", v))
 	}
-	plannerTicket, err := r.prepareTicket(plannerKey, replyerRecent, projection, []any{authority, manualContext, objects(reads)}, window.Enabled, true)
+	plannerTicket, err := r.prepareTicket(plannerKey, replyerRecent, projection, []any{authority, manualContext, objects(reads)}, window.Enabled && cfg.CacheEnabled, true)
 	if err != nil {
 		return err
 	}
@@ -112,12 +112,16 @@ func (r *Runtime) planTurn(t *turn, f *turnFrame, issues *int) error {
 	_ = payload.Set("actionTools", objects(actions))
 	_ = payload.Set("deliveryTools", objects(deliveries))
 	_ = payload.Set("planContract", obj("targetMessageIds", stringArray(targets), "contextMessageIds", stringArray(ids(replyerRecent))))
+	setCompactContext(payload, f.plannerCompacted)
 	serialized, err := projection.StringifyTrailing(payload, []string{"decision", "policyContext", "planContract", "now"})
 	if err != nil {
 		return err
 	}
 	user := obj("role", "user", "content", serialized)
 	r.layout(user, "evidence", cfg, plannerTicket)
+	if cfg.PromptContextWindowEnabled && len(evidence) != len(replyerRecent) {
+		_ = user.Set("contextStableRows", float64(len(replyerRecent)))
+	}
 	template := "plan"
 	if cfg.ReplySuggestionsEnabled {
 		template = "planSuggestions"
@@ -373,6 +377,23 @@ func (r *Runtime) planTurn(t *turn, f *turnFrame, issues *int) error {
 		}
 	}
 	composition, quoteReferences := composeQuotedMessages(selectedMessages, botQuotes)
+	var stableRows *int
+	if cfg.PromptContextWindowEnabled {
+		ordinary := messageIDs(replyerRecent)
+		stable, supporting := make([]*Object, 0, len(composition)), make([]*Object, 0)
+		for _, row := range composition {
+			if ordinary[idOf(row)] {
+				stable = append(stable, row)
+			} else {
+				supporting = append(supporting, row)
+			}
+		}
+		if len(supporting) > 0 {
+			n := len(stable)
+			stableRows = &n
+			composition = append(stable, supporting...)
+		}
+	}
 	t.sendMu.Lock()
 	t.guard = &sendGuard{plan: plan, grounding: grounding, recipients: recipients, projection: projection, decision: decision, admitted: admitted, ordinarySources: append([]*Object{}, replyerRecent...), evidence: planned.Evidence, supportingQuotes: supportingQuotes, quoteReferences: quoteReferences, extensionDependencies: append([]string{}, f.extensionDependencies...)}
 	t.sendMu.Unlock()
@@ -391,7 +412,7 @@ func (r *Runtime) planTurn(t *turn, f *turnFrame, issues *int) error {
 	if cfg.PromptContextWindowEnabled {
 		layout = "messages"
 	}
-	packed := r.services.Policy.PackReplyEvidence(replyplan.PackReplyEvidenceInput{Brief: brief, ContextLayout: layout, UpstreamOmissions: upstream, Envelope: obj("now", iso(r.services.Clock.Now()), "timezone", cfg.Timezone, "sceneKind", c.Scene.Kind, "messages", objects(composition)), Serialize: func(v replyplan.ReadonlyJSON) (string, error) {
+	packed := r.services.Policy.PackReplyEvidence(replyplan.PackReplyEvidenceInput{Brief: brief, ContextLayout: layout, ContextStableRows: stableRows, UpstreamOmissions: upstream, Envelope: obj("now", iso(r.services.Clock.Now()), "timezone", cfg.Timezone, "sceneKind", c.Scene.Kind, "messages", objects(composition)), Serialize: func(v replyplan.ReadonlyJSON) (string, error) {
 		return v.ProjectedStringify(projection, []string{"now"})
 	}, Budget: replyplan.SelectionBudget{Mode: "bytes", Limit: cfg.ReplyEvidenceMaxBytes}})
 	status, _ := packed.Get("status").String()
@@ -420,7 +441,7 @@ func (r *Runtime) planTurn(t *turn, f *turnFrame, issues *int) error {
 	f.grounding = grounding
 	f.plan = plan
 	f.deliveries = deliveries
-	f.packedText = packedText
+	f.packedText, f.replyerStableRows = packedText, stableRows
 	f.providerWebEvidence = webSearch != nil && providerWebEvidence(packed.Get("brief"))
 	f.proceed = true
 	return nil

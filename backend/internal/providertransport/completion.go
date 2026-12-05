@@ -5,6 +5,7 @@ import (
 	"errors"
 	"github.com/killerprojecte/HumanEngine/backend/internal/plugins"
 	"github.com/killerprojecte/HumanEngine/backend/internal/quiescence"
+	"maps"
 	"reflect"
 
 	"github.com/killerprojecte/HumanEngine/backend/internal/modelservice"
@@ -152,18 +153,29 @@ func (m *NativeModels) Complete(ctx context.Context, request CompletionRequest) 
 		}
 		cache = cache && hasBreakpoint
 		stream := model.Streaming == nil || *model.Streaming
-		body, err := providerwire.BuildRequest(provider.Protocol, model.APIModelName, expanded, request.Tools, cache, stream, request.Role == "replyer")
+		wireMessages := expanded
+		if provider.Protocol == "openai-responses" && len(expanded) > 0 && expanded[0]["role"] == "system" {
+			wireMessages = append([]map[string]any(nil), expanded...)
+			wireMessages[0] = maps.Clone(expanded[0])
+			wireMessages[0]["role"] = "developer"
+		}
+		body, err := providerwire.BuildRequest(provider.Protocol, model.APIModelName, wireMessages, request.Tools, cache, stream, request.Role == "replyer")
 		if err != nil {
 			complete(nil, safe(err.Error()))
 			return
 		}
 		if provider.Protocol == "openai-responses" {
+			if cache {
+				// Mark only reusable history. The final turn-specific instruction,
+				// clock and retrieved data should not incur cache-write charges.
+				body["prompt_cache_options"] = map[string]any{"mode": "explicit"}
+			}
 			owners := map[uintptr]*Message{}
 			for _, message := range request.Messages {
 				owners[uintptr(reflect.ValueOf(message.Visible).UnsafePointer())] = message
 			}
 			input := []any{}
-			for _, row := range expanded {
+			for _, row := range wireMessages {
 				owner := owners[uintptr(reflect.ValueOf(row).UnsafePointer())]
 				if row["role"] != "tool" && owner != nil && owner.owner == owner && owner.router == m && owner.modelID == model.ID {
 					input = append(input, owner.output...)

@@ -319,6 +319,23 @@ func TestActualRuntimeTurnOracle(t *testing.T) {
 				}
 			}
 		}
+		// The native runtime always includes the same citation rule on context-
+		// window Replyer requests. The legacy TS fixture only adds it per turn.
+		for _, value := range row.Requests {
+			req := value.(map[string]any)
+			if req["stage"] != "replyer" {
+				continue
+			}
+			messages := req["messages"].([]any)
+			if len(messages) < 2 || messages[1].(map[string]any)["contextLayout"] != "messages" {
+				continue
+			}
+			header := messages[0].(map[string]any)
+			const rule = "\nWhen you use a fact from provider.webSearch, put its supplied source URL next to the claim as a plain clickable link. Do not invent URLs or cite sources omitted from the brief."
+			if text, ok := header["content"].(string); ok && !strings.HasSuffix(text, rule) {
+				header["content"] = text + rule
+			}
+		}
 		t.Run(row.Name, func(t *testing.T) { runRuntimeOracle(t, row.Name, row.Expected, row.Requests, testPolicy(t)) })
 	}
 }

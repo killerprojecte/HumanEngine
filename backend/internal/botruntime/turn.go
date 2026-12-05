@@ -10,31 +10,33 @@ import (
 // turnFrame contains only the current turn's handoff between native phases.
 // Stages live through the complete pipeline, including later guarded effects.
 type turnFrame struct {
-	proceed               bool
-	stages                []*stage
-	extensions            []*Extension
-	allTools              []*Object
-	extensionTools        []*Object
-	authority             any
-	admitted              map[string]bool
-	window                promptcache.Options
-	participationKey      string
-	recent                []*Object
-	manualContext         string
-	projection            *replyplan.ContextProjection
-	imageContext          []any
-	quoteCandidates       []*Object
-	learned               []any
-	extensionDependencies []string
-	decision              *Object
-	targets               []string
-	replyerRecent         []*Object
-	plannerKey            string
-	grounding             *Grounding
-	plan                  *Object
-	deliveries            []*Object
-	packedText            string
-	providerWebEvidence   bool
+	proceed                                  bool
+	stages                                   []*stage
+	extensions                               []*Extension
+	allTools                                 []*Object
+	extensionTools                           []*Object
+	authority                                any
+	admitted                                 map[string]bool
+	window                                   promptcache.Options
+	participationKey                         string
+	recent                                   []*Object
+	manualContext                            string
+	projection                               *replyplan.ContextProjection
+	imageContext                             []any
+	quoteCandidates                          []*Object
+	learned                                  []any
+	extensionDependencies                    []string
+	decision                                 *Object
+	targets                                  []string
+	replyerRecent                            []*Object
+	plannerKey                               string
+	grounding                                *Grounding
+	plan                                     *Object
+	deliveries                               []*Object
+	packedText                               string
+	replyerStableRows                        *int
+	participationCompacted, plannerCompacted olderContext
+	providerWebEvidence                      bool
 }
 
 func (r *Runtime) execute(t *turn) {

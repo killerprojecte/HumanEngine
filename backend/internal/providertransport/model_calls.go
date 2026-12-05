@@ -31,7 +31,13 @@ func (m *NativeModels) withCallObserver(ctx context.Context) context.Context {
 		if event.Completed {
 			entry.Event = "model.completed"
 			if u := event.Usage; u != nil {
-				entry.Usage = &modelcalls.Usage{Known: u.Known, Input: u.InputTokens, Output: u.OutputTokens, CacheRead: u.CacheReadInputTokens, CacheWrite: u.CacheWriteInputTokens}
+				if !u.Known && u.CacheRateInputTokens != nil && u.CacheRateReadTokens != nil {
+					// Only the verified cache-read pair is available; do not
+					// publish the invalid write partition as ordinary usage.
+					entry.Usage = &modelcalls.Usage{Known: true, Input: u.CacheRateInputTokens, CacheRead: u.CacheRateReadTokens}
+				} else {
+					entry.Usage = &modelcalls.Usage{Known: u.Known, Input: u.InputTokens, Output: u.OutputTokens, CacheRead: u.CacheReadInputTokens, CacheWrite: u.CacheWriteInputTokens}
+				}
 			}
 		}
 		// Both synchronous sinks finish within the physical Policy drain.
@@ -54,6 +60,7 @@ func observeCallUsage(ctx context.Context, usage map[string]any) {
 		InputTokens: number("inputTokens"), OutputTokens: number("outputTokens"),
 		OrdinaryInputTokens: number("ordinaryInputTokens"), CacheReadInputTokens: number("cacheReadInputTokens"),
 		CacheWriteInputTokens: number("cacheWriteInputTokens"),
+		CacheRateInputTokens:  number("cacheRateInputTokens"), CacheRateReadTokens: number("cacheRateReadTokens"),
 		CacheWriteTTL: [4]*float64{number("cacheWrite5mInputTokens"), number("cacheWrite1hInputTokens"),
 			number("cacheWrite30mInputTokens"), number("cacheWrite12hInputTokens")},
 	})

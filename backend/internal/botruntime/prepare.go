@@ -2,7 +2,6 @@ package botruntime
 
 import (
 	"github.com/killerprojecte/HumanEngine/backend/internal/jsjson"
-	"github.com/killerprojecte/HumanEngine/backend/internal/replyplan"
 	"strings"
 )
 
@@ -86,13 +85,13 @@ func (r *Runtime) prepareTurn(t *turn, f *turnFrame, issues *int) error {
 		}
 	}
 	window := cfg.Window
-	window.Enabled = cfg.PromptContextWindowEnabled && cfg.CacheEnabled
+	window.Enabled = cfg.PromptContextWindowEnabled
 	participationKey, _ := jsjson.Stringify([]any{c.Mode, c.Scene.ID, t.topic.id, "participation"})
-	recent, err := r.selectWindow(participationKey, candidates, window, authority, nil)
+	recent, compacted, err := r.selectWindow(participationKey, candidates, window, authority, nil, cfg.CacheEnabled && window.Enabled)
 	if err != nil {
 		return err
 	}
-	c.setSources(recent)
+	c.setSources(append(append([]*Object(nil), recent...), compacted.rows...))
 	c.AddScopedValidation(func(scope ReadAuthority) (bool, error) {
 		c.mu.Lock()
 		captured := append([]*Object{}, c.sources...)
@@ -121,7 +120,7 @@ func (r *Runtime) prepareTurn(t *turn, f *turnFrame, issues *int) error {
 		}
 	}
 	manualContext := strings.Join(manual, "\n")
-	projection := replyplan.NewContextProjection(c.Scene.ID)
+	projection := r.contextProjection(c.Scene.ID, cfg)
 	if cfg.PromptContextWindowEnabled {
 		for _, m := range recent {
 			if _, err := projection.Project(obj("evidenceId", "message:"+idOf(m), "value", m)); err != nil {
@@ -228,7 +227,7 @@ func (r *Runtime) prepareTurn(t *turn, f *turnFrame, issues *int) error {
 	f.admitted = admitted
 	f.window = window
 	f.participationKey = participationKey
-	f.recent = recent
+	f.recent, f.participationCompacted = recent, compacted
 	f.manualContext = manualContext
 	f.projection = projection
 	f.imageContext = imageContext

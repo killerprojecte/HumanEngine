@@ -18,13 +18,13 @@ func (r *Runtime) participateTurn(t *turn, f *turnFrame, issues *int) error {
 	projection := f.projection
 	imageContext := f.imageContext
 	extensionDependencies := f.extensionDependencies
-	decisionTicket, err := r.prepareTicket(participationKey, recent, projection, []any{authority, manualContext}, window.Enabled && r.plannerPromptBreakpoints(c), false)
+	decisionTicket, err := r.prepareTicket(participationKey, recent, projection, []any{authority, manualContext}, window.Enabled && cfg.CacheEnabled && r.plannerPromptBreakpoints(c), false)
 	if err != nil {
 		return err
 	}
 	decisionStage := r.newStage(t, "planner")
 	f.stages = append(f.stages, decisionStage)
-	decisionMessages, err := r.decisionMessages(t, projection, recent, manualContext, imageContext, decisionTicket)
+	decisionMessages, err := r.decisionMessages(t, projection, recent, manualContext, imageContext, decisionTicket, f.participationCompacted)
 	if err != nil {
 		return err
 	}
@@ -131,7 +131,7 @@ func (r *Runtime) participateTurn(t *turn, f *turnFrame, issues *int) error {
 	if err != nil {
 		return err
 	}
-	replyerRecent, err = r.selectWindow(plannerKey, replyerRecent, window, authority, targets)
+	replyerRecent, compacted, err := r.selectWindow(plannerKey, replyerRecent, window, authority, targets, cfg.CacheEnabled && window.Enabled)
 	if err != nil {
 		return err
 	}
@@ -141,9 +141,9 @@ func (r *Runtime) participateTurn(t *turn, f *turnFrame, issues *int) error {
 		}
 	}
 	c.setDependencies(extensionDependencies, replyerRecent)
-	c.setSources(replyerRecent)
+	c.setSources(append(append([]*Object(nil), replyerRecent...), compacted.rows...))
 	if cfg.PromptContextWindowEnabled {
-		projection = replyplan.NewContextProjection(c.Scene.ID)
+		projection = r.contextProjection(c.Scene.ID, cfg)
 		for _, m := range replyerRecent {
 			if _, err := projection.Project(obj("evidenceId", "message:"+idOf(m), "value", m)); err != nil {
 				return err
@@ -152,13 +152,13 @@ func (r *Runtime) participateTurn(t *turn, f *turnFrame, issues *int) error {
 	}
 	f.decision = decision
 	f.targets = targets
-	f.replyerRecent = replyerRecent
+	f.replyerRecent, f.plannerCompacted = replyerRecent, compacted
 	f.plannerKey = plannerKey
 	f.projection = projection
 	f.proceed = true
 	return nil
 }
-func (r *Runtime) decisionMessages(t *turn, p *replyplan.ContextProjection, recent []*Object, manual string, images []any, ticket *promptcache.Ticket) ([]*Object, error) {
+func (r *Runtime) decisionMessages(t *turn, p *replyplan.ContextProjection, recent []*Object, manual string, images []any, ticket *promptcache.Ticket, compacted ...olderContext) ([]*Object, error) {
 	cfg := t.settings
 	s := t.state
 	now := r.services.Clock.Now()
@@ -207,6 +207,9 @@ func (r *Runtime) decisionMessages(t *turn, p *replyplan.ContextProjection, rece
 	s.mu.Unlock()
 	localState := obj("activeTasks", float64(v.active), "topicRouting", obj("enabled", r.config().TopicAdmissionEnabled, "deferred", float64(v.deferred), "overflowed", overflowed, "provisional", float64(provisional), "maxTopics", float64(4), "maxDeferred", float64(60)), "secondsSinceBotSpoke", localSince, "topics", localTopics)
 	payload := obj("sceneKind", t.context.Scene.Kind, "botUserId", "bot", "now", iso(now), "timezone", cfg.Timezone, "proactive", t.proactive, "participationInclination", inclination, "topics", topics, "localState", localState, "globalState", obj("secondsSinceBotSpoke", since), "messages", objects(recent), "imageContext", images)
+	if len(compacted) != 0 {
+		setCompactContext(payload, compacted[0])
+	}
 	text, err := p.StringifyTrailing(payload, []string{"topics", "localState", "globalState", "now"})
 	if err != nil {
 		return nil, err

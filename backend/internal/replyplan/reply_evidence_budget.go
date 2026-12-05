@@ -8,6 +8,7 @@ type PackReplyEvidenceInput struct {
 	Brief, Envelope      *Object
 	Serialize            func(ReadonlyJSON) (string, error)
 	ContextLayout        string // empty or the source opt-in "messages"
+	ContextStableRows    *int
 	Budget               SelectionBudget
 	MandatoryEvidenceIDs []string
 	UpstreamOmissions    []*Object
@@ -264,7 +265,11 @@ func (p *Policy) packReplyEvidence(input PackReplyEvidenceInput) (result *Object
 		if input.ContextLayout == "" {
 			return logical, nil
 		}
-		expanded, err := ExpandContextMessages([]*Object{obj(member("role", "user"), member("content", logical), member("contextLayout", input.ContextLayout))})
+		envelope := obj(member("role", "user"), member("content", logical), member("contextLayout", input.ContextLayout))
+		if input.ContextStableRows != nil {
+			set(envelope, "contextStableRows", float64(*input.ContextStableRows))
+		}
+		expanded, err := ExpandContextMessages([]*Object{envelope})
 		if err != nil {
 			return "", err
 		}

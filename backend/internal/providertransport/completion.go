@@ -152,7 +152,7 @@ func (m *NativeModels) Complete(ctx context.Context, request CompletionRequest) 
 		}
 		cache = cache && hasBreakpoint
 		stream := model.Streaming == nil || *model.Streaming
-		body, err := providerwire.BuildRequest(provider.Protocol, model.APIModelName, expanded, request.Tools, cache, stream)
+		body, err := providerwire.BuildRequest(provider.Protocol, model.APIModelName, expanded, request.Tools, cache, stream, request.Role == "replyer")
 		if err != nil {
 			complete(nil, safe(err.Error()))
 			return

@@ -67,7 +67,7 @@ func (r *Runtime) replyTurn(t *turn, f *turnFrame, issues *int) error {
 				args, toolErr = projection.RestoreArguments(call.Arguments)
 				if toolErr == nil {
 					if call.Name == "messages.send" {
-						normalizeReplyerTextParts(args)
+						normalizeReplyerSendArguments(args)
 						receipts, e := r.send(t, dialogueStage, args, true)
 						toolErr = e
 						output = receiptsValue(receipts)
@@ -167,11 +167,17 @@ func (r *Runtime) replyTurn(t *turn, f *turnFrame, issues *int) error {
 	return err
 }
 
-// normalizeReplyerTextParts operates on the fresh copy returned by
-// RestoreArguments. Complete only an unambiguous shorthand; the send schema
+// normalizeReplyerSendArguments operates on the fresh copy returned by
+// RestoreArguments. Null is the strict wire representation for no quote. Keep
+// the unambiguous shorthand fallback for non-strict providers. The send schema
 // and all target, grounding, eligibility and delivery checks still run.
-func normalizeReplyerTextParts(args any) {
+func normalizeReplyerSendArguments(args any) {
 	for _, segment := range array(get(args, "segments")) {
+		if object, ok := segment.(*Object); ok && object != nil {
+			if reference, present := object.Get("replyToId"); present && reference == nil {
+				object.Delete("replyToId")
+			}
+		}
 		for _, value := range array(get(segment, "parts")) {
 			part, ok := value.(*Object)
 			if !ok || part == nil || len(part.Members()) != 1 {

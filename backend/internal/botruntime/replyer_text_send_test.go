@@ -10,12 +10,14 @@ import (
 
 func TestReplyerTextPartWithoutType(t *testing.T) {
 	for _, tc := range []struct {
-		name, target string
-		part         *Object
-		status       dispatch.Status
-		wantSends    int
+		name      string
+		target    any
+		part      *Object
+		status    dispatch.Status
+		wantSends int
 	}{
 		{"text shorthand", "source", obj("text", "synthetic game reply"), dispatch.Sent, 1},
+		{"strict unquoted text", nil, obj("type", "text", "text", "synthetic game reply"), dispatch.Sent, 1},
 		{"unknown delivery is not retried", "source", obj("text", "synthetic game reply"), dispatch.Unknown, 1},
 		{"no invented references", "wrong-reference", obj("text", "synthetic game reply"), dispatch.Sent, 0},
 		{"explicit invalid type is not repaired", "source", obj("type", "mention", "text", "synthetic game reply"), dispatch.Sent, 0},
@@ -60,7 +62,7 @@ func TestReplyerTextPartWithoutType(t *testing.T) {
 				}
 				sends++
 				parts := fromRawParts(s.Parts)
-				if len(parts) != 1 || get(parts[0], "type") != "text" || get(parts[0], "text") != "synthetic game reply" || s.ReplyToID == nil || *s.ReplyToID != "source" {
+				if len(parts) != 1 || get(parts[0], "type") != "text" || get(parts[0], "text") != "synthetic game reply" || (tc.target == nil && s.ReplyToID != nil) || (tc.target != nil && (s.ReplyToID == nil || *s.ReplyToID != "source")) {
 					t.Errorf("unexpected outgoing segment: %+v", s)
 				}
 				return dispatch.Resolved(dispatch.Receipt{Status: tc.status, MessageID: ptr("platform-ack")})

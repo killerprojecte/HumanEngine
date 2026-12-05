@@ -186,9 +186,11 @@ retained in the window, so recall, revision, expiry or retention loss removes
 the notes. No summary generation call or padding is made.
 
 Participation and planning have separate generations. Stable history goes first;
-the current clock, targets, learned evidence and recovered quotes go in the
-volatile section. Replyer still receives only the planner-selected history and
-authorized support; selecting a different subset can legitimately lose a hit.
+the current clock, targets, learned evidence, recovered quotes and optional
+older extracts go in the volatile section. If an append leaves too little room
+for those extracts, omitting them will not change the shared history prefix.
+Replyer still receives only the planner-selected history and authorized
+support; selecting a different subset can legitimately lose a hit.
 Ordinary opaque references do not change when a turn's other references change.
 
 Responses sends the initial instruction as the first `developer` item and keeps

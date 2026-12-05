@@ -53,7 +53,7 @@ func ExpandContextMessages(messages []*Object) ([]*Object, error) {
 		expanded = true
 		base, tail := obj(), obj()
 		for _, entry := range o.Members() {
-			if includes([]string{"timezone", "sceneKind", "botUserId", "olderContext"}, entry.Key) {
+			if includes([]string{"timezone", "sceneKind", "botUserId"}, entry.Key) {
 				set(base, entry.Key, entry.Value)
 			} else if entry.Key != field {
 				set(tail, entry.Key, entry.Value)

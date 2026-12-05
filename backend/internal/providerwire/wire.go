@@ -512,7 +512,7 @@ func ExpandContextMessages(messages []Object) ([]Object, error) {
 		base, tail := new(jsjson.Object), new(jsjson.Object)
 		for _, member := range payload.Members() {
 			k, v := member.Key, member.Value
-			if k == "timezone" || k == "sceneKind" || k == "botUserId" || k == "olderContext" {
+			if k == "timezone" || k == "sceneKind" || k == "botUserId" {
 				_ = base.Set(k, v)
 			} else if k != field {
 				_ = tail.Set(k, v)

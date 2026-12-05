@@ -29,7 +29,7 @@ func TestReplyerSkipsFallbackRecallWithoutRejection(t *testing.T) {
 			done(fixturePlan(req, "reply", nil), nil)
 		case "replyer":
 			probe.replyerStarted.Store(true)
-			done(completion(nil, "Terminal text is not a send."), nil)
+			done(completion(nil, ""), nil)
 		}
 	}))
 	probe = &replyerRecallProbe{testAuthority: a}
@@ -40,7 +40,7 @@ func TestReplyerSkipsFallbackRecallWithoutRejection(t *testing.T) {
 		t.Fatal(err)
 	}
 	result := awaitTurn(t, handle)
-	if result.Reason != "terminal_text_not_delivered" || result.Counts["sentSegments"] != 0 || probe.lateReads.Load() != 0 {
+	if result.Reason != "no_tool_calls" || result.Counts["sentSegments"] != 0 || probe.lateReads.Load() != 0 {
 		t.Fatalf("unexpected result %+v, fallback reads %d", result, probe.lateReads.Load())
 	}
 }

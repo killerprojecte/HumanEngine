@@ -12,7 +12,7 @@ import (
 	"github.com/killerprojecte/HumanEngine/backend/internal/providerwire"
 )
 
-func TestReplyerSendsOneStrictResponsesRequest(t *testing.T) {
+func TestReplyerAcceptsParallelStrictResponsesInOneRequest(t *testing.T) {
 	raw, err := os.ReadFile("../botruntime/testdata/contracts.json")
 	if err != nil {
 		t.Fatal(err)
@@ -32,8 +32,8 @@ func TestReplyerSendsOneStrictResponsesRequest(t *testing.T) {
 				Strict     bool
 				Parameters providerwire.Object
 			}
-			ToolChoice struct{ Type, Name string } `json:"tool_choice"`
-			Parallel   *bool                       `json:"parallel_tool_calls"`
+			ToolChoice string `json:"tool_choice"`
+			Parallel   *bool  `json:"parallel_tool_calls"`
 		}
 		name := providerwire.WireName("messages.send")
 		if err := json.NewDecoder(r.Body).Decode(&req); err != nil || len(req.Tools) != 1 {
@@ -42,8 +42,8 @@ func TestReplyerSendsOneStrictResponsesRequest(t *testing.T) {
 			return
 		}
 		tool := req.Tools[0]
-		if !tool.Strict || tool.Name != name || req.ToolChoice.Type != "function" || req.ToolChoice.Name != name || req.Parallel == nil || *req.Parallel {
-			t.Errorf("missing exactly-one strict tool requirement: %+v", req)
+		if !tool.Strict || tool.Name != name || req.ToolChoice != "auto" || req.Parallel == nil || !*req.Parallel {
+			t.Errorf("missing strict optional parallel send: %+v", req)
 		}
 		var checkSchema func(providerwire.Object)
 		checkSchema = func(node providerwire.Object) {
@@ -86,12 +86,12 @@ func TestReplyerSendsOneStrictResponsesRequest(t *testing.T) {
 		}
 		w.Header().Set("Content-Type", "application/json")
 		args := `{"operationId":"fixture","segments":[{"replyToId":null,"parts":[{"type":"text","text":"synthetic"}]}]}`
-		fmt.Fprintf(w, `{"status":"completed","output":[{"type":"function_call","name":%q,"call_id":"synthetic-call","arguments":%q}]}`, name, args)
+		fmt.Fprintf(w, `{"status":"completed","output":[{"type":"function_call","name":%q,"call_id":"synthetic-call","arguments":%q},{"type":"function_call","name":%q,"call_id":"synthetic-call-2","arguments":%q}]}`, name, args, name, args)
 	})
 	p.ID, p.Protocol = "p", "openai-responses"
 	m := &NativeModels{Policy: reviewPolicy(t, p.Protocol), Client: c, Providers: map[string]Provider{"p": p}}
 	result, err := m.Complete(t.Context(), CompletionRequest{Role: "replyer", Messages: []*Message{{Visible: map[string]any{"role": "user", "content": "synthetic"}}}, Tools: []map[string]any{contracts.Tools["messages.send"]}})
-	if err != nil || result == nil || len(result.ToolCalls) != 1 || calls.Load() != 1 {
+	if err != nil || result == nil || len(result.ToolCalls) != 2 || calls.Load() != 1 {
 		t.Fatalf("calls=%d result=%+v error=%v", calls.Load(), result, err)
 	}
 }

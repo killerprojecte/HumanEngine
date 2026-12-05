@@ -1,12 +1,14 @@
 package providertransport
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"net/http"
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/killerprojecte/HumanEngine/backend/internal/modelservice"
 )
@@ -88,7 +90,10 @@ func TestPlannerWebSearchUsesOfficialSDKWithoutFallback(t *testing.T) {
 			}
 			models := &NativeModels{Client: client, Policy: policy, Providers: map[string]Provider{provider.ID: provider}}
 			t.Cleanup(func() {
-				if err := models.CloseAndWait(t.Context()); err != nil {
+				// Cleanup runs after testing cancels t.Context().
+				ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+				defer cancel()
+				if err := models.CloseAndWait(ctx); err != nil {
 					t.Error(err)
 				}
 			})

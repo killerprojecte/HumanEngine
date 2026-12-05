@@ -101,7 +101,8 @@ func inspectBuiltinPolicy(ctx context.Context, i *item, policy BuiltinPolicy, op
 	result.Redacted, _ = jsjson.Marshal(safe)
 	return result, nil
 }
-func (m *Manager) startBuiltin(ctx context.Context, id string, i *item, revision uint64, config json.RawMessage) error {
+func (m *Manager) startBuiltin(ctx context.Context, id string, i *item, revision uint64, config json.RawMessage, advance func(string)) error {
+	advance("validate_config")
 	value, err := jsjson.Parse(string(config))
 	if err != nil {
 		return err
@@ -123,10 +124,12 @@ func (m *Manager) startBuiltin(ctx context.Context, id string, i *item, revision
 	} else if err = pluginconfig.ValidateBuiltin(value, schema(i)); err != nil {
 		return &ConfigurationError{Issues: []Issue{}}
 	}
+	advance("read_artifact")
 	artifact, err := i.artifact()
 	if err != nil {
 		return err
 	}
+	advance("load_wasm")
 	if err = m.wasm.Enable(ctx, id, artifact); err != nil {
 		return err
 	}
@@ -137,5 +140,6 @@ func (m *Manager) startBuiltin(ctx context.Context, id string, i *item, revision
 	m.mu.Lock()
 	life := i.ctx
 	m.mu.Unlock()
+	advance("activate_plugin")
 	return m.startBoundBuiltin(ctx, id, i, revision, config, life, callGuest)
 }

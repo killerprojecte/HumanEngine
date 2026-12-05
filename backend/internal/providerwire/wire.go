@@ -398,7 +398,7 @@ func NativeToolSchema(schema Object) Object {
 	r["type"] = "object"
 	return r
 }
-func BuildRequest(protocol, apiModel string, messages []Object, tools []Object, cache, stream bool) (Object, error) {
+func BuildRequest(protocol, apiModel string, messages []Object, tools []Object, cache, stream bool, replyerSend ...bool) (Object, error) {
 	r := Object{"model": apiModel, "stream": stream}
 	responses := protocol == "openai-responses"
 	if responses {
@@ -440,6 +440,15 @@ func BuildRequest(protocol, apiModel string, messages []Object, tools []Object, 
 				return nil, e
 			}
 			f := Object{"name": WireName(n), "description": t["description"], "parameters": NativeToolSchema(schema), "strict": false}
+			if responses && len(replyerSend) > 0 && replyerSend[0] && len(tools) == 1 && n == "messages.send" {
+				f["parameters"], e = strictSendSchema(schema)
+				if e != nil {
+					return nil, e
+				}
+				f["strict"] = true
+				r["tool_choice"] = Object{"type": "function", "name": WireName(n)}
+				r["parallel_tool_calls"] = false
+			}
 			if responses {
 				f["type"] = "function"
 				a = append(a, f)

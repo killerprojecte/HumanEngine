@@ -2,6 +2,7 @@ package botruntime
 
 import (
 	"context"
+
 	"github.com/killerprojecte/HumanEngine/backend/internal/replyplan"
 )
 
@@ -66,6 +67,7 @@ func (r *Runtime) replyTurn(t *turn, f *turnFrame, issues *int) error {
 				args, toolErr = projection.RestoreArguments(call.Arguments)
 				if toolErr == nil {
 					if call.Name == "messages.send" {
+						normalizeReplyerTextParts(args)
 						receipts, e := r.send(t, dialogueStage, args, true)
 						toolErr = e
 						output = receiptsValue(receipts)
@@ -88,6 +90,8 @@ func (r *Runtime) replyTurn(t *turn, f *turnFrame, issues *int) error {
 				if _, ok := toolErr.(*GroundingError); ok {
 					rejections++
 					output = obj("error", "grounding_rejected", "code", toolErr.Error(), "delivered", false)
+				} else if call.Name == "messages.send" && toolErr.Error() == "runtime_invalid_tool_input" {
+					output = obj("error", "runtime_invalid_tool_input", "hint", "Use the send schema: text parts require type=text and text.", "delivered", false)
 				} else if contains([]string{"context_reference_unknown", "context_reference_cross_scene"}, toolErr.Error()) {
 					output = obj("error", toolErr.Error(), "delivered", false)
 				} else {
@@ -161,4 +165,21 @@ func (r *Runtime) replyTurn(t *turn, f *turnFrame, issues *int) error {
 	}
 	_, err = r.send(t, dialogueStage, obj("operationId", "grounding-safe-fallback", "segments", []any{segment}))
 	return err
+}
+
+// normalizeReplyerTextParts operates on the fresh copy returned by
+// RestoreArguments. Complete only an unambiguous shorthand; the send schema
+// and all target, grounding, eligibility and delivery checks still run.
+func normalizeReplyerTextParts(args any) {
+	for _, segment := range array(get(args, "segments")) {
+		for _, value := range array(get(segment, "parts")) {
+			part, ok := value.(*Object)
+			if !ok || part == nil || len(part.Members()) != 1 {
+				continue
+			}
+			if _, plainText := get(part, "text").(string); plainText {
+				_ = part.Set("type", "text")
+			}
+		}
+	}
 }

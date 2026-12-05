@@ -319,6 +319,7 @@ func TestActualRuntimeTurnOracle(t *testing.T) {
 				}
 			}
 		}
+		applyReplyerDeliveryOracleDelta(row.Name, row.Expected)
 		t.Run(row.Name, func(t *testing.T) { runRuntimeOracle(t, row.Name, row.Expected, row.Requests, testPolicy(t)) })
 	}
 }
@@ -566,6 +567,14 @@ func runRuntimeOracle(t *testing.T, name string, expected map[string]any, expect
 		expectedRequests = optionalEmojiOracleRequests(t, memeDeltaOracleRequests(expectedRequests))
 		if scene.Kind == "group" {
 			applyGroupMessageSearchOracleDelta(expectedRequests)
+		}
+		for _, value := range expectedRequests {
+			request := value.(map[string]any)
+			if request["stage"] != "replyer" {
+				continue
+			}
+			system := request["messages"].([]any)[0].(map[string]any)
+			system["content"] = strings.Replace(system["content"].(string), legacyReplyerDeliveryInstruction, replyerDeliveryInstruction, 1)
 		}
 		normalized := normalizeRequests(modelRequests, topic)
 		text, _ := jsjson.Stringify(normalized)

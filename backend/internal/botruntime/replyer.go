@@ -2,6 +2,7 @@ package botruntime
 
 import (
 	"context"
+	"strings"
 
 	"github.com/killerprojecte/HumanEngine/backend/internal/replyplan"
 )
@@ -21,12 +22,16 @@ func (r *Runtime) replyTurn(t *turn, f *turnFrame, issues *int) error {
 	user := obj("role", "user", "content", packedText)
 	r.layout(user, "messages", cfg, nil)
 	instructions := prompt("replyer")
+	if get(plan, "deliveryTool") == "messages.send" {
+		instructions = strings.Replace(instructions, legacyReplyerDeliveryInstruction, replyerDeliveryInstruction, 1)
+	}
 	if f.providerWebEvidence {
 		instructions += "\nWhen you use a fact from provider.webSearch, put its supplied source URL next to the claim as a plain clickable link. Do not invent URLs or cite sources omitted from the brief."
 	}
 	messages := []*Object{obj("role", "system", "content", cfg.Persona+"\n"+manualContext+"\n"+instructions), user}
 	delivery := toolNamed(deliveries, str(get(plan, "deliveryTool")))
 	rejections, iterations := 0, 0
+	usedTool := false
 	for step := 0; step < replyplan.DialogueMaxRounds; step++ {
 		if valid, err := r.eligible(c); err != nil {
 			return err
@@ -47,9 +52,16 @@ func (r *Runtime) replyTurn(t *turn, f *turnFrame, issues *int) error {
 		if len(result.ToolCalls) == 0 {
 			t.result.Reason = "no_tool_calls"
 			if result.Text != "" {
+				if !usedTool && get(plan, "deliveryTool") == "messages.send" {
+					return r.sendReplyerText(t, dialogueStage, result.Text, issues)
+				}
 				t.result.Reason = "terminal_text_not_delivered"
 			}
 			break
+		}
+		usedTool = true
+		if len(result.ToolCalls) > 1 && get(plan, "deliveryTool") == "messages.send" {
+			return r.sendReplyerBatch(t, dialogueStage, projection, result.ToolCalls, issues)
 		}
 		for _, call := range result.ToolCalls {
 			if valid, err := r.eligible(c); err != nil {

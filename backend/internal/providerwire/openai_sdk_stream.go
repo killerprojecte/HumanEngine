@@ -46,8 +46,8 @@ func ReadOpenAIStream(response *http.Response, protocol string, progress func(st
 		streamFail("provider_response_too_large")
 	}
 	if stream.Err() != nil {
-		streamFail("provider_stream_error", "provider_stream_transport_error")
+		reduction.terminalFailure("provider_stream_error", "provider_stream_transport_error")
 	}
-	streamFail("incomplete_model_response")
+	reduction.terminalFailure("incomplete_model_response", "incomplete_model_response")
 	return nil, nil
 }

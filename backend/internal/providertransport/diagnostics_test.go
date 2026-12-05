@@ -229,7 +229,8 @@ func TestActualStreamFailurePreservesOnlySafeCauseInPolicyDiagnostic(t *testing.
 					failures = append(failures, e)
 				}
 			})
-			_, err := m.Complete(t.Context(), diagnosticRequest())
+			ctx := modelservice.WithDiagnosticScope(t.Context(), modelservice.DiagnosticScope{Stage: "replyer", TurnID: "test-turn", SceneID: "test-scene"})
+			_, err := m.Complete(ctx, diagnosticRequest())
 			if closeErr := m.CloseAndWait(t.Context()); closeErr != nil {
 				t.Fatal(closeErr)
 			}
@@ -244,6 +245,14 @@ func TestActualStreamFailurePreservesOnlySafeCauseInPolicyDiagnostic(t *testing.
 			}
 			if calls.Load() != 1 || len(failures) != 1 || failures[0].Code != tc.outer || failures[0].StreamCauseCode != causeCode {
 				t.Fatalf("observable failure changed: calls=%d events=%+v", calls.Load(), failures)
+			}
+			wantFrame := 1
+			if tc.prefix != "" {
+				wantFrame = 2
+			}
+			got := failures[0]
+			if got.StreamLocation.Frame != wantFrame || got.TurnID != "test-turn" || got.SceneID != "test-scene" || got.Stage != "replyer" || got.Protocol != "openai-chat" || got.ProviderID == "" {
+				t.Fatalf("missing safe scoped stream diagnostics: %+v", got)
 			}
 		})
 	}

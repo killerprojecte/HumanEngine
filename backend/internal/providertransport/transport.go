@@ -205,7 +205,7 @@ func (c *Client) Request(ctx context.Context, r Request) (result map[string]any,
 				code = "provider_stream_interrupted"
 			}
 			if stream != nil {
-				err = modelservice.BuiltinStreamFailure(code, stream.Code)
+				err = modelservice.BuiltinStreamFailure(code, stream.Code, modelservice.StreamLocation{Event: stream.Event, Field: stream.Field, Frame: stream.Frame, OutputIndex: stream.OutputIndex, PartIndex: stream.PartIndex})
 			} else {
 				err = safe(code)
 			}

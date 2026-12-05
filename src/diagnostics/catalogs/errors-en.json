@@ -1,4 +1,52 @@
 {
+  "provider_stream_invalid": {
+    "summary": "Stream validation failed before content",
+    "advice": "Check the SSE frame, output position and field for the same turn."
+  },
+  "provider_stream_interrupted": {
+    "summary": "Stream read failed after content",
+    "advice": "Check the SSE frame, output position and field for the same turn."
+  },
+  "invalid_provider_stream": {
+    "summary": "Invalid stream event structure",
+    "advice": "Check the SSE frame, output position and field for the same turn."
+  },
+  "provider_stream_event_mismatch": {
+    "summary": "SSE name and payload type disagree",
+    "advice": "Check the SSE frame, output position and field for the same turn."
+  },
+  "provider_stream_invalid_json": {
+    "summary": "Stream event is not valid JSON",
+    "advice": "Check the SSE frame, output position and field for the same turn."
+  },
+  "provider_stream_identity_mismatch": {
+    "summary": "References disagree across stream events",
+    "advice": "Check the SSE frame, output position and field for the same turn."
+  },
+  "provider_stream_snapshot_conflict": {
+    "summary": "Stream content differs from the final response",
+    "advice": "Check the SSE frame, output position and field for the same turn."
+  },
+  "provider_stream_missing_item": {
+    "summary": "Delta has no corresponding output item",
+    "advice": "Check the SSE frame, output position and field for the same turn."
+  },
+  "provider_stream_missing_part": {
+    "summary": "Delta has no corresponding content part",
+    "advice": "Check the SSE frame, output position and field for the same turn."
+  },
+  "provider_stream_transport_error": {
+    "summary": "Connection failed while reading stream",
+    "advice": "Check the SSE frame, output position and field for the same turn."
+  },
+  "provider_stream_protocol_mismatch": {
+    "summary": "Stream event does not match the protocol",
+    "advice": "Check the SSE frame, output position and field for the same turn."
+  },
+  "provider_stream_upstream_error": {
+    "summary": "Upstream returned a streaming error",
+    "advice": "Check the SSE frame, output position and field for the same turn."
+  },
   "provider_http_401": {
     "summary": "Provider rejected authentication",
     "advice": "Check the saved API key, credential scope and provider endpoint; do not retry unchanged credentials."

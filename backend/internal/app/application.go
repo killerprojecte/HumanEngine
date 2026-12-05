@@ -3,6 +3,7 @@ package app
 import (
 	"context"
 	"errors"
+	"fmt"
 	"github.com/killerprojecte/HumanEngine/backend/internal/contextuallearning"
 	"github.com/killerprojecte/HumanEngine/backend/internal/mediatasks"
 	"net/http"
@@ -519,10 +520,48 @@ func (a *Application) observeModel(e modelservice.Event) {
 	if e.Kind == "retry" {
 		fields["delayMs"] = e.DelayMS
 	}
+	if e.Kind == "failed" {
+		if e.ProviderID != "" {
+			fields["providerId"] = e.ProviderID
+		}
+		if e.Role != "" {
+			fields["role"] = e.Role
+		}
+		if e.HTTPStatus != nil {
+			fields["httpStatus"] = *e.HTTPStatus
+		}
+	}
 	if e.StreamCauseCode != "" {
 		fields["causeCode"] = e.StreamCauseCode
+		fields["errorCode"] = e.StreamCauseCode
+		where := e.StreamLocation
+		detail := e.StreamCauseCode
+		if e.Protocol != "" {
+			detail = e.Protocol + ": " + detail
+		}
+		if where.Frame != 0 {
+			detail += fmt.Sprintf("; SSE frame #%d", where.Frame)
+		}
+		if where.Event != "" {
+			detail += "; event=" + where.Event
+		}
+		if where.OutputIndex != nil {
+			detail += fmt.Sprintf("; output_index=%d", *where.OutputIndex)
+		}
+		if where.PartIndex != nil {
+			detail += fmt.Sprintf("; part_index=%d", *where.PartIndex)
+		}
+		if where.Field != "" {
+			detail += "; field=" + where.Field
+		}
+		fields["errorMessage"] = detail
+		context := map[string]any{"operation": "read_sse"}
+		if e.Retryable != nil {
+			context["retryable"] = *e.Retryable
+		}
+		fields["errorContext"] = context
 	}
-	emit(a.options.Logs, observability.Event{Level: level, Module: "model", Code: "model." + e.Kind, Message: e.Kind, Fields: fields})
+	emit(a.options.Logs, observability.Event{Level: level, Module: "model", Code: "model." + e.Kind, Message: e.Kind, Fields: fields, SceneID: e.SceneID, TurnID: e.TurnID, Stage: e.Stage})
 }
 
 func (a *Application) observeRuntime(e botruntime.Event) {
@@ -531,7 +570,15 @@ func (a *Application) observeRuntime(e botruntime.Event) {
 			emit(a.options.Logs, observability.Event{Level: "error", Module: "runtime", Code: "reply_trace.write_failed", Message: "Could not retain reply trace", SceneID: e.SceneID, TurnID: e.TurnID})
 		}
 	}
+	streamFailed := e.Status == "failed" && (e.FailureCode == "provider_stream_invalid" || e.FailureCode == "provider_stream_interrupted")
+	if streamFailed && e.Stage != "turn" {
+		// The model event has the provider root cause and the same turn ID.
+		return
+	}
 	level := e.Level
+	if streamFailed {
+		level = "warn"
+	}
 	if level == "" {
 		level = "info"
 		if e.Status == "failed" {
@@ -553,5 +600,11 @@ func (a *Application) observeRuntime(e botruntime.Event) {
 	if e.ReceiptState != "" {
 		fields["receiptState"] = e.ReceiptState
 	}
-	emit(a.options.Logs, observability.Event{Level: level, Module: module, Code: code, Message: e.Reason, SceneID: e.SceneID, TurnID: e.TurnID, Stage: e.Stage, Fields: fields})
+	message := e.Reason
+	if streamFailed {
+		delete(fields, "failureCode")
+		fields["modelFailureCode"] = e.FailureCode
+		message = "Turn stopped; see the model failure with the same turn ID."
+	}
+	emit(a.options.Logs, observability.Event{Level: level, Module: module, Code: code, Message: message, SceneID: e.SceneID, TurnID: e.TurnID, Stage: e.Stage, Fields: fields})
 }

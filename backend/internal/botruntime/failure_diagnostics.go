@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"github.com/killerprojecte/HumanEngine/backend/internal/jsjson"
+	"github.com/killerprojecte/HumanEngine/backend/internal/modelservice"
 )
 
 // Do not return arbitrary Error() text, SQL, model output, panic payloads or
@@ -23,6 +24,10 @@ func runtimeFailureCode(err error) string {
 	}
 	if errors.Is(err, jsjson.ErrStringEncoding) {
 		return "json_string_encoding_invalid"
+	}
+	var modelErr *modelservice.ModelError
+	if errors.As(err, &modelErr) && (modelErr.Code == "provider_stream_invalid" || modelErr.Code == "provider_stream_interrupted") {
+		return modelErr.Code
 	}
 	for current := err; current != nil; current = errors.Unwrap(current) {
 		switch current.Error() {

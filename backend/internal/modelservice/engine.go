@@ -29,15 +29,19 @@ type Attempt struct {
 	FirstContent func()
 }
 type Event struct {
-	Kind            string  `json:"kind"`
-	ModelID         string  `json:"modelId,omitempty"`
-	Index           int     `json:"index,omitempty"`
-	Attempt         int     `json:"attempt,omitempty"`
-	MaxAttempts     int     `json:"maxAttempts,omitempty"`
-	TimeoutMS       float64 `json:"timeoutMs,omitempty"`
-	DelayMS         float64 `json:"delayMs,omitempty"`
-	Code            string  `json:"code,omitempty"`
-	StreamCauseCode string  `json:"-"`
+	Kind                                               string         `json:"kind"`
+	ModelID                                            string         `json:"modelId,omitempty"`
+	Index                                              int            `json:"index,omitempty"`
+	Attempt                                            int            `json:"attempt,omitempty"`
+	MaxAttempts                                        int            `json:"maxAttempts,omitempty"`
+	TimeoutMS                                          float64        `json:"timeoutMs,omitempty"`
+	DelayMS                                            float64        `json:"delayMs,omitempty"`
+	Code                                               string         `json:"code,omitempty"`
+	StreamCauseCode                                    string         `json:"-"`
+	StreamLocation                                     StreamLocation `json:"-"`
+	Role, Stage, ProviderID, Protocol, TurnID, SceneID string         `json:"-"`
+	HTTPStatus                                         *int           `json:"-"`
+	Retryable                                          *bool          `json:"-"`
 }
 type Options struct {
 	Clock     Clock
@@ -259,14 +263,20 @@ func (p *Policy) run(ctx context.Context, request Request, invoke Invocation) (a
 			failures = failures[1:]
 		}
 		failures = append(failures, err)
-		event := Event{Kind: "failed", ModelID: row.ModelID, Index: row.Index, Code: "provider_request_failed"}
+		scope, _ := ctx.Value(diagnosticScopeKey{}).(DiagnosticScope)
+		event := Event{Kind: "failed", ModelID: row.ModelID, Index: row.Index, Code: "provider_request_failed",
+			Role: request.Role, Stage: scope.Stage, ProviderID: row.Candidate.Provider.ID,
+			Protocol: row.Candidate.Provider.Protocol, TurnID: scope.TurnID, SceneID: scope.SceneID}
 		lastStatus = nil
 		if e, ok := err.(*ModelError); ok {
 			retryable = retryable && e.Retryable
 			lastStatus = e.Status
 			event.Code = e.Code
+			event.HTTPStatus = e.Status
+			event.Retryable = &e.Retryable
 			if cause, ok := e.cause.(streamCause); ok {
 				event.StreamCauseCode = string(cause)
+				event.StreamLocation = e.streamLocation
 			}
 		} else {
 			retryable = false
@@ -469,4 +479,12 @@ func releaseUnpublished(value any) {
 	if owned, ok := value.(interface{ Release() error }); ok {
 		_ = owned.Release()
 	}
+}
+
+type diagnosticScopeKey struct{}
+
+type DiagnosticScope struct{ Stage, SceneID, TurnID string }
+
+func WithDiagnosticScope(ctx context.Context, scope DiagnosticScope) context.Context {
+	return context.WithValue(ctx, diagnosticScopeKey{}, scope)
 }

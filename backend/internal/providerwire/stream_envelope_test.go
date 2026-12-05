@@ -42,7 +42,23 @@ func TestResponsesMessageEnvelopeAndSafeCauses(t *testing.T) {
 				if !errors.As(err, &failure) || failure.Code != tc.cause || strings.Contains(err.Error(), "synthetic fragment") || out != nil {
 					t.Fatalf("sdk=%v: cause=%+v err=%v want=%s result=%+v", sdk, failure, err, tc.cause, out)
 				}
+				if tc.cause == "incomplete_model_response" && (failure.Frame != 1 || failure.Event != "response.output_item.added") {
+					t.Fatalf("sdk=%v: lost the last complete SSE frame at EOF: %+v", sdk, failure)
+				}
 			}
 		})
+	}
+}
+
+func TestResponsesDoesNotCompareEvolvingMetadata(t *testing.T) {
+	const prefix = "data: " + `{"type":"response.output_item.added","output_index":0,"item":{"id":"same","type":"message","role":"assistant","metadata":{"phase":1},"content":[{"type":"output_text","text":"hello","annotation":{"start_index":1}}]}}` + "\n\n"
+	const terminal = "data: " + `{"type":"response.completed","response":{"id":"r","status":"completed","output":[{"id":"same","type":"message","role":"assistant","metadata":{"phase":2},"content":[{"type":"output_text","text":"hello world"}]}]}}` + "\n\n"
+	if out, err := ReadStream(io.NopCloser(strings.NewReader(prefix+terminal)), "openai-responses", nil); err != nil || out["status"] != "completed" {
+		t.Fatalf("irrelevant metadata must not reject valid output: result=%+v err=%v", out, err)
+	}
+	_, err := ReadStream(io.NopCloser(strings.NewReader(prefix+strings.Replace(terminal, "hello world", "different", 1))), "openai-responses", nil)
+	var failure *StreamError
+	if !errors.As(err, &failure) || failure.Field != "text" || failure.Frame != 2 || failure.Event != "response.completed" || failure.OutputIndex == nil || *failure.OutputIndex != 0 {
+		t.Fatalf("visible text must still be checked with safe location: %+v", failure)
 	}
 }

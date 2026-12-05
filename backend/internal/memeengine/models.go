@@ -6,6 +6,7 @@ import (
 	"github.com/killerprojecte/HumanEngine/backend/internal/botruntime"
 	"github.com/killerprojecte/HumanEngine/backend/internal/jsjson"
 	"github.com/killerprojecte/HumanEngine/backend/internal/modelread"
+	"github.com/killerprojecte/HumanEngine/backend/internal/modelservice"
 	"github.com/killerprojecte/HumanEngine/backend/internal/providertransport"
 	"github.com/killerprojecte/HumanEngine/backend/internal/providerwire"
 	"github.com/killerprojecte/HumanEngine/backend/internal/replyplan"
@@ -133,7 +134,11 @@ func (m *RuntimeModels) Start(ctx context.Context, r botruntime.ModelRequest, se
 		tools[i] = plain(t).(map[string]any)
 	}
 	go func() {
-		result, e := native.Complete(ctx, providertransport.CompletionRequest{Role: r.Role, Messages: messages, Tools: tools, FirstContent: r.FirstContent})
+		scope := modelservice.DiagnosticScope{Stage: r.Stage}
+		if r.Turn != nil {
+			scope.SceneID, scope.TurnID = r.Turn.Scene.ID, r.Turn.TurnID
+		}
+		result, e := native.Complete(modelservice.WithDiagnosticScope(ctx, scope), providertransport.CompletionRequest{Role: r.Role, Messages: messages, Tools: tools, FirstContent: r.FirstContent})
 		if e != nil {
 			settle(botruntime.Completion{}, e)
 			return

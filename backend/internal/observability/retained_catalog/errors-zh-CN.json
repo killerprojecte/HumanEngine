@@ -1,4 +1,52 @@
 {
+  "provider_stream_invalid": {
+    "summary": "返回内容前，流事件校验失败",
+    "advice": "对照同一回合的 SSE 事件号、输出位置和字段。"
+  },
+  "provider_stream_interrupted": {
+    "summary": "返回内容后，流式读取失败",
+    "advice": "对照同一回合的 SSE 事件号、输出位置和字段。"
+  },
+  "invalid_provider_stream": {
+    "summary": "流事件结构无效",
+    "advice": "对照同一回合的 SSE 事件号、输出位置和字段。"
+  },
+  "provider_stream_event_mismatch": {
+    "summary": "SSE 事件名和内容类型不一致",
+    "advice": "对照同一回合的 SSE 事件号、输出位置和字段。"
+  },
+  "provider_stream_invalid_json": {
+    "summary": "流事件不是有效 JSON",
+    "advice": "对照同一回合的 SSE 事件号、输出位置和字段。"
+  },
+  "provider_stream_identity_mismatch": {
+    "summary": "流事件引用了不同的响应或条目",
+    "advice": "对照同一回合的 SSE 事件号、输出位置和字段。"
+  },
+  "provider_stream_snapshot_conflict": {
+    "summary": "流式内容和最终结果不一致",
+    "advice": "对照同一回合的 SSE 事件号、输出位置和字段。"
+  },
+  "provider_stream_missing_item": {
+    "summary": "增量事件没有对应的输出条目",
+    "advice": "对照同一回合的 SSE 事件号、输出位置和字段。"
+  },
+  "provider_stream_missing_part": {
+    "summary": "增量事件没有对应的内容片段",
+    "advice": "对照同一回合的 SSE 事件号、输出位置和字段。"
+  },
+  "provider_stream_transport_error": {
+    "summary": "读取流时连接异常",
+    "advice": "对照同一回合的 SSE 事件号、输出位置和字段。"
+  },
+  "provider_stream_protocol_mismatch": {
+    "summary": "流事件与配置的模型协议不匹配",
+    "advice": "对照同一回合的 SSE 事件号、输出位置和字段。"
+  },
+  "provider_stream_upstream_error": {
+    "summary": "上游返回了流式错误",
+    "advice": "对照同一回合的 SSE 事件号、输出位置和字段。"
+  },
   "provider_http_401": {
     "summary": "提供商拒绝认证",
     "advice": "检查已保存的 API 密钥、凭据权限和提供商端点；不要用未修改的凭据重复请求。"

@@ -1,4 +1,52 @@
 {
+  "provider_stream_invalid": {
+    "summary": "回傳內容前，串流事件驗證失敗",
+    "advice": "對照同一回合的 SSE 事件號、輸出位置和欄位。"
+  },
+  "provider_stream_interrupted": {
+    "summary": "回傳內容後，串流讀取失敗",
+    "advice": "對照同一回合的 SSE 事件號、輸出位置和欄位。"
+  },
+  "invalid_provider_stream": {
+    "summary": "串流事件結構無效",
+    "advice": "對照同一回合的 SSE 事件號、輸出位置和欄位。"
+  },
+  "provider_stream_event_mismatch": {
+    "summary": "SSE 事件名稱和內容類型不一致",
+    "advice": "對照同一回合的 SSE 事件號、輸出位置和欄位。"
+  },
+  "provider_stream_invalid_json": {
+    "summary": "串流事件不是有效 JSON",
+    "advice": "對照同一回合的 SSE 事件號、輸出位置和欄位。"
+  },
+  "provider_stream_identity_mismatch": {
+    "summary": "串流事件引用了不同的回應或項目",
+    "advice": "對照同一回合的 SSE 事件號、輸出位置和欄位。"
+  },
+  "provider_stream_snapshot_conflict": {
+    "summary": "串流內容和最終結果不一致",
+    "advice": "對照同一回合的 SSE 事件號、輸出位置和欄位。"
+  },
+  "provider_stream_missing_item": {
+    "summary": "增量事件沒有對應的輸出項目",
+    "advice": "對照同一回合的 SSE 事件號、輸出位置和欄位。"
+  },
+  "provider_stream_missing_part": {
+    "summary": "增量事件沒有對應的內容片段",
+    "advice": "對照同一回合的 SSE 事件號、輸出位置和欄位。"
+  },
+  "provider_stream_transport_error": {
+    "summary": "讀取串流時連線異常",
+    "advice": "對照同一回合的 SSE 事件號、輸出位置和欄位。"
+  },
+  "provider_stream_protocol_mismatch": {
+    "summary": "串流事件和設定的模型協定不符",
+    "advice": "對照同一回合的 SSE 事件號、輸出位置和欄位。"
+  },
+  "provider_stream_upstream_error": {
+    "summary": "上游回傳了串流錯誤",
+    "advice": "對照同一回合的 SSE 事件號、輸出位置和欄位。"
+  },
   "provider_http_401": {
     "summary": "提供商拒絕認證",
     "advice": "檢查已保存的 API 密鑰、憑據權限和提供商端點；不要用未修改的憑據重複請求。"

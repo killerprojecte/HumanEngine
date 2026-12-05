@@ -92,6 +92,15 @@ func TestActualSourceContextualQueueOracle(t *testing.T) {
 			}
 			mu.Lock()
 			defer mu.Unlock()
+			// The source oracle compares the public queue event. Native logging
+			// metadata is internal and must not change that contract.
+			for i := range events {
+				e := &events[i]
+				if e.SceneID != "s" || (e.Status == "failed" && (e.Reason == "" || e.Cause == nil)) {
+					t.Fatalf("missing queue logging context: %+v", e)
+				}
+				e.SceneID, e.Reason, e.Cause = "", "", nil
+			}
 			if !reflect.DeepEqual(events, tc.Events) {
 				t.Fatal(events, tc.Events)
 			}

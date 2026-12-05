@@ -150,7 +150,7 @@ func (s *Server) serveExperience(w http.ResponseWriter, r *http.Request, availab
 	response := newPublicationResponse(w.Header(), r.Method == "HEAD")
 	report := func(e error) {
 		if s.logs != nil {
-			_ = s.logs.Emit(observability.Event{Level: "error", Module: "http", Code: "experience.failed", Message: e.Error(), RequestID: requestID})
+			_ = s.logs.Emit(observability.Event{Level: "error", Module: "http", Code: "experience.failed", Diagnostic: observability.Failed("Experience request failed", "experience.request", "experience.failed", e), RequestID: requestID})
 		}
 	}
 	failure := func(e error) {

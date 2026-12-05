@@ -1078,6 +1078,12 @@
           "message": {
             "type": "string"
           },
+          "summary": {
+            "type": "string"
+          },
+          "outcomeSummary": {
+            "type": "boolean"
+          },
           "traceId": {
             "type": "string"
           },
@@ -1106,6 +1112,7 @@
           "status": {
             "type": "string",
             "enum": [
+              "queued",
               "started",
               "completed",
               "failed",

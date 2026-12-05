@@ -1,12 +1,36 @@
 <script setup lang="ts">
 import type { components } from '~/types/api'
+import { localizedError, presentationCatalog } from '../../src/diagnostics/flow-catalog'
 import { readableLog, diagnosticLines, type ReadableLog } from '../../src/diagnostics/format'
 type Log = components['schemas']['Log']
 type Diagnostic = components['schemas']['Diagnostic']
 const { t, locale } = useI18n(),
   { client } = useApi()
-const logMessage = (log: Log) => readableLog(log as ReadableLog, locale.value)
-const errorLines = (log: Log) => diagnosticLines(log as ReadableLog, locale.value)
+const logMessage = (log: Log) => {
+  if (!log.summary) return readableLog(log as ReadableLog, locale.value)
+  if (log.outcomeSummary && log.turnId) return t('lgTurnOutcome')
+  if (log.code === 'model.failed')
+    return t(log.operation === 'read_sse' ? 'lgModelStreamFailed' : 'lgModelRequestFailed')
+  if (log.module.startsWith('plugin:') && log.rootCause) return t('lgPluginOperationFailed')
+  if (log.code === 'publication.failed') return t('lgHttpPublicationFailed')
+  if (log.code === 'contextual_learning_failed') return t('lgContextualLearningFailed')
+  return log.summary
+}
+const errorLines = (log: Log) => {
+  if (log.outcomeSummary) return []
+  const lines = diagnosticLines(log as ReadableLog, locale.value)
+  const code = log.rootCause?.errorCode
+  if (!log.summary || !code) return lines
+  const known = localizedError(code, locale.value)
+  const unknown = localizedError(undefined, locale.value)
+  if (known.summary !== unknown.summary) return lines
+  // A structured but untranslated failure is not an unclassified error.
+  const { words } = presentationCatalog(locale.value)
+  return [
+    `${words.root}: ${code}`,
+    ...lines.slice(1).filter((line) => !line.startsWith(`${words.advice}:`)),
+  ]
+}
 const errorFrames = (log: Log) => {
   const diagnostic = log as ReadableLog
   return [
@@ -71,20 +95,41 @@ const search = ref(''),
   moduleFilter = ref('*'),
   traceFilter = ref('*'),
   statusFilter = ref('*')
+const correlationIds = (log: Log) =>
+  [
+    log.turnId,
+    log.traceId,
+    log.parentTraceId,
+    log.batchId,
+    log.requestId,
+    ...(log.linkedTraceIds ?? []),
+  ].filter((id): id is string => Boolean(id))
 const traceOptions = computed(() => [
-  { label: t('flowAllTraces'), value: '*' },
-  ...[
-    ...new Set(logs.value.map((log) => log.traceId).filter((id): id is string => Boolean(id))),
-  ].map((value) => ({ label: value, value })),
+  { label: t('lgAllCorrelations'), value: '*' },
+  ...[...new Set(logs.value.flatMap(correlationIds))].map((value) => ({ label: value, value })),
 ])
+function focusCorrelation(id: string) {
+  traceFilter.value = id
+  search.value = ''
+  level.value = 'all'
+  moduleFilter.value = '*'
+  statusFilter.value = '*'
+}
 const statusOptions = computed(() => [
   { label: t('flowAllStatuses'), value: '*' },
-  ...['started', 'completed', 'skipped', 'failed', 'cancelled', 'cancel_requested', 'partial'].map(
-    (value) => ({
-      label: t('flowStatus.' + value),
-      value,
-    }),
-  ),
+  ...[
+    'queued',
+    'started',
+    'completed',
+    'skipped',
+    'failed',
+    'cancelled',
+    'cancel_requested',
+    'partial',
+  ].map((value) => ({
+    label: t('flowStatus.' + value),
+    value,
+  })),
 ])
 const consolePanel = ref<HTMLElement>(),
   expanded = ref(new Set<string>())
@@ -104,10 +149,7 @@ const filtered = computed(() => {
     (log) =>
       (level.value === 'all' || log.level === level.value) &&
       (moduleFilter.value === '*' || log.module === moduleFilter.value) &&
-      (traceFilter.value === '*' ||
-        log.traceId === traceFilter.value ||
-        log.parentTraceId === traceFilter.value ||
-        log.linkedTraceIds?.includes(traceFilter.value)) &&
+      (traceFilter.value === '*' || correlationIds(log).includes(traceFilter.value)) &&
       (statusFilter.value === '*' || log.status === statusFilter.value) &&
       (!query ||
         [
@@ -116,6 +158,7 @@ const filtered = computed(() => {
           log.module,
           log.code,
           logMessage(log),
+          log.summary,
           log.traceId,
           log.batchId,
           log.reason,
@@ -133,6 +176,10 @@ const filtered = computed(() => {
           log.turnId,
           log.modelId,
           log.providerId,
+          log.rootCause?.errorCode,
+          log.rootCause?.systemCode,
+          log.rootCause?.httpStatus,
+          log.rootCause?.errorMessage,
         ]
           .filter(Boolean)
           .join(' ')
@@ -190,7 +237,7 @@ async function refresh(force = false) {
         if (!items) return
         lastFetched.value = new Date().toISOString()
         // The API returns newest first. Keep one bounded snapshot, oldest at the top.
-        logs.value = items.slice(0, 500).reverse()
+        logs.value = [...items].reverse()
         const visible = new Set(logs.value.map((log) => log.id))
         expanded.value = new Set([...expanded.value].filter((id) => visible.has(id)))
         if (live.value) void scrollToLatest()
@@ -229,6 +276,8 @@ function context(log: Log) {
     Object.entries({
       id: log.id,
       code: log.code,
+      summary: log.summary,
+      outcomeSummary: log.outcomeSummary,
       traceId: log.traceId,
       spanId: log.spanId,
       parentSpanId: log.parentSpanId,
@@ -245,6 +294,7 @@ function context(log: Log) {
       apiModel: log.apiModel,
       toolName: log.toolName,
       outputKind: log.outputKind,
+      receiptState: log.receiptState,
       operation: log.operation,
       phase: log.phase,
       errorType: log.errorType,
@@ -339,7 +389,7 @@ onBeforeUnmount(() => {
         <USelect
           v-model="traceFilter"
           :items="traceOptions"
-          :aria-label="t('flowAllTraces')"
+          :aria-label="t('lgAllCorrelations')"
           class="w-full sm:w-64"
         />
         <USelect
@@ -443,21 +493,43 @@ onBeforeUnmount(() => {
             >
             <span class="log-module min-w-0 break-all text-violet-300">[{{ log.module }}]</span
             ><span class="log-code min-w-0 break-words font-sans text-sm"
-              ><span>{{ logMessage(log) }}</span
-              ><span v-if="log.traceId" class="block text-xs console-muted font-mono"
-                >{{ t('flowTrace') }} {{ log.traceId.slice(-12)
-                }}<template v-if="log.turnId">
-                  · {{ t('flowTurn') }} {{ log.turnId.slice(-8) }}</template
-                ><template v-if="log.batchId">
-                  · {{ t('flowBatch') }} {{ log.batchId.slice(-8) }}</template
-                ></span
-              ></span
-            ><span
-              v-if="log.durationMs !== undefined"
-              class="log-duration text-right console-muted"
+              ><span>{{ logMessage(log) }}</span>
+              <span
+                v-if="log.rootCause?.errorCode && log.summary"
+                class="block text-xs text-rose-300 font-mono"
+              >
+                {{ log.rootCause.errorCode }}
+              </span>
+              <span
+                v-if="correlationIds(log)[0]"
+                class="block text-xs console-muted font-mono break-all"
+              >
+                {{
+                  log.turnId
+                    ? t('flowTurn')
+                    : log.traceId
+                      ? t('flowTrace')
+                      : log.batchId
+                        ? t('flowBatch')
+                        : t('lgRequestId')
+                }}
+                {{ correlationIds(log)[0] }}
+              </span></span
+            ><span v-if="log.durationMs !== undefined" class="log-duration text-right console-muted"
               >{{ log.durationMs }} ms</span
             >
           </button>
+          <div v-if="expanded.has(log.id) && correlationIds(log)[0]" class="ml-6 my-2">
+            <UButton
+              type="button"
+              variant="soft"
+              color="neutral"
+              size="sm"
+              icon="i-lucide-list-filter"
+              @click="focusCorrelation(correlationIds(log)[0]!)"
+              >{{ t('lgFilterRelated') }}</UButton
+            >
+          </div>
           <section
             v-if="expanded.has(log.id) && errorLines(log).length"
             class="ml-6 my-3 rounded border border-rose-900/50 bg-slate-900 p-3 font-sans"

@@ -84,13 +84,14 @@ func (r *Runtime) finish(t *turn, issues int) {
 			trace.Counts, trace.FailureCode = counts, failureCode
 		}
 	}
-	r.trace(Event{ReplyTrace: trace, SceneID: c.Scene.ID, TurnID: c.TurnID, Stage: "turn", Status: t.result.Status, Reason: t.result.Reason, Counts: counts, FailureCode: failureCode, Cause: t.result.Err})
+	var staged *reportedStageFailure
+	r.trace(Event{ReplyTrace: trace, OutcomeSummary: errors.As(t.result.Err, &staged), SceneID: c.Scene.ID, TurnID: c.TurnID, Stage: "turn", Status: t.result.Status, Reason: t.result.Reason, Counts: counts, FailureCode: failureCode, Cause: t.result.Err})
 	if err := r.cleanupTurn(t); err != nil {
 		t.result.CleanupErr = err
 		if t.result.Err == nil {
 			t.result.Err = err
 		}
-		r.trace(Event{SceneID: c.Scene.ID, TurnID: c.TurnID, Stage: "turn_cleanup", Status: "failed", Reason: "turn_cleanup_failed"})
+		r.trace(Event{SceneID: c.Scene.ID, TurnID: c.TurnID, Stage: "turn_cleanup", Status: "failed", Reason: "turn_cleanup_failed", FailureCode: runtimeFailureCode(err), Cause: err})
 	} else {
 		r.trace(Event{SceneID: c.Scene.ID, TurnID: c.TurnID, Stage: "turn_cleanup", Status: "completed", Reason: "turn_cleanup_finished"})
 	}

@@ -48,7 +48,7 @@ func (s *Server) serveMemoryDelete(w http.ResponseWriter, r *http.Request, avail
 	response := newPublicationResponse(w.Header(), r.Method == "HEAD")
 	report := func(e error) {
 		if s.logs != nil {
-			_ = s.logs.Emit(observability.Event{Level: "error", Module: "http", Code: "memory.delete.failed", Message: e.Error(), RequestID: requestID})
+			_ = s.logs.Emit(observability.Event{Level: "error", Module: "http", Code: "memory.delete.failed", Diagnostic: observability.Failed("Memory deletion failed", "memory.delete", "memory.delete.failed", e), RequestID: requestID})
 		}
 	}
 	failure := func(e error) {

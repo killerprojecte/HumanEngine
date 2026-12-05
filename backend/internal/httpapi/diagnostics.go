@@ -32,7 +32,7 @@ func (s *Server) serveDiagnostics(w http.ResponseWriter, r *http.Request, availa
 	response := newPublicationResponse(w.Header(), r.Method == "HEAD")
 	fail := func(err error) {
 		if s.logs != nil {
-			_ = s.logs.Emit(observability.Event{Level: "error", Module: "http", Code: "diagnostics.failed", Message: "Diagnostic read failed", RequestID: id})
+			_ = s.logs.Emit(observability.Event{Level: "error", Module: "http", Code: "diagnostics.failed", Diagnostic: observability.Failed("Diagnostic read failed", "diagnostics.read", "diagnostics.failed", err), RequestID: id})
 		}
 		if !response.accepted && r.Context().Err() == nil {
 			if r.Method == "HEAD" {

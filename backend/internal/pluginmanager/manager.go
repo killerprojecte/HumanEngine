@@ -521,6 +521,7 @@ func (m *Manager) failure(i *item, err error, requestID, operation, phase string
 		config.RequestID = requestID
 	} else if !errors.As(err, &failure) {
 		code := "plugin_setup_failed"
+		original := err
 		switch {
 		case errors.Is(err, botruntime.ErrAdapterIDInUse):
 			code = "adapter_id_in_use"
@@ -528,6 +529,8 @@ func (m *Manager) failure(i *item, err error, requestID, operation, phase string
 			code = profileUnsupportedCode
 		}
 		failure = NewStartupError(code, nil)
+		root := observability.Classify(code, original)
+		failure.SystemCode = root.SystemCode
 		failure.RequestID = requestID
 		err = failure
 	} else {
@@ -538,7 +541,20 @@ func (m *Manager) failure(i *item, err error, requestID, operation, phase string
 	i.requestID = requestID
 	i.desired = false
 	m.mu.Unlock()
-	m.log("error", text(i.manifest, "id"), err.Error(), requestID, operation, phase)
+	if m.logs != nil {
+		id := text(i.manifest, "id")
+		d := observability.Failed("Plugin operation failed", operation, err.Error(), nil)
+		if failure != nil {
+			d.Failure.SystemCode, d.Failure.HTTPStatus = failure.SystemCode, failure.HTTPStatus
+		}
+		if m.logs.Emit(observability.Event{Level: "error", Module: "plugin:" + id, Code: err.Error(), RequestID: requestID, Diagnostic: d, Fields: map[string]any{"phase": phase, "pluginId": id}}) == nil {
+			if config != nil {
+				config.reported = true
+			} else if failure != nil {
+				failure.reported = true
+			}
+		}
+	}
 	return err
 }
 func (m *Manager) cleanup(id string, i *item) error {
@@ -731,6 +747,6 @@ func (m *Manager) Close(ctx context.Context) error {
 
 func (m *Manager) log(level, id, code, requestID, operation, phase string) {
 	if m.logs != nil {
-		_ = m.logs.Emit(observability.Event{Level: level, Module: "plugin:" + id, Code: code, RequestID: requestID, Fields: map[string]any{"operation": operation, "phase": phase}})
+		_ = m.logs.Emit(observability.Event{Level: level, Module: "plugin:" + id, Code: code, RequestID: requestID, Diagnostic: &observability.Diagnostic{Summary: code, Operation: operation}, Fields: map[string]any{"phase": phase, "pluginId": id}})
 	}
 }

@@ -35,7 +35,7 @@ func (s *Server) serveSceneConfiguration(w http.ResponseWriter, r *http.Request,
 	response := newPublicationResponse(w.Header(), r.Method == "HEAD")
 	failure := func(err error) {
 		if s.logs != nil {
-			_ = s.logs.Emit(observability.Event{Level: "error", Module: "http", Code: "scene_configuration.failed", Message: err.Error(), RequestID: requestID})
+			_ = s.logs.Emit(observability.Event{Level: "error", Module: "http", Code: "scene_configuration.failed", Diagnostic: observability.Failed("Scene configuration failed", "scene.configuration", "scene_configuration.failed", err), RequestID: requestID})
 		}
 		if !response.accepted && r.Context().Err() == nil {
 			if available {

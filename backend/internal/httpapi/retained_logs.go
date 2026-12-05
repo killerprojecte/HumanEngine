@@ -28,8 +28,8 @@ func (s *Server) WithRetainedLogs(publisher *recovery.ReadPublisher) error {
 
 func (s *Server) serveRetainedLogs(w http.ResponseWriter, r *http.Request, available bool, id string) {
 	response := newPublicationResponse(w.Header(), r.Method == "HEAD")
-	fail := func() {
-		_ = s.logs.Emit(observability.Event{Level: "error", Module: "http", Code: "logs.failed", Message: "Retained log read failed", RequestID: id})
+	fail := func(err error) {
+		_ = s.logs.Emit(observability.Event{Level: "error", Module: "http", Code: "logs.failed", Diagnostic: observability.Failed("Retained log read failed", "logs.read", "logs.failed", err), RequestID: id})
 		if !response.accepted && r.Context().Err() == nil {
 			if r.Method == "HEAD" {
 				w.WriteHeader(503)
@@ -39,7 +39,7 @@ func (s *Server) serveRetainedLogs(w http.ResponseWriter, r *http.Request, avail
 		}
 	}
 	if !available {
-		fail()
+		fail(nil)
 		return
 	}
 	err := s.retainedPublisher.Publish(r.Context(), func(*sql.Conn) ([]byte, error) {
@@ -58,6 +58,6 @@ func (s *Server) serveRetainedLogs(w http.ResponseWriter, r *http.Request, avail
 		err = errors.Join(err, response.drain(r.Context(), w))
 	}
 	if err != nil {
-		fail()
+		fail(err)
 	}
 }

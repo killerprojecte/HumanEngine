@@ -37,7 +37,7 @@ func (s *Server) serveBudgetWrite(w http.ResponseWriter, r *http.Request, availa
 	head := r.Method == http.MethodHead
 	fail := func(err error, admitted bool) {
 		if s.logs != nil {
-			_ = s.logs.Emit(observability.Event{Level: "error", Module: "http", Code: "budget_admin.failed", Message: err.Error(), RequestID: requestID})
+			_ = s.logs.Emit(observability.Event{Level: "error", Module: "http", Code: "budget_admin.failed", Diagnostic: observability.Failed("Budget acknowledgement failed", "budget.ack", "budget_admin.failed", err), RequestID: requestID})
 		}
 		if ctx.Err() != nil {
 			return

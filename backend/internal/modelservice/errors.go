@@ -1,6 +1,7 @@
 package modelservice
 
 import (
+	"errors"
 	"strconv"
 	"strings"
 	"sync/atomic"
@@ -18,6 +19,8 @@ type ModelError struct {
 	failures       []error
 	streamLocation StreamLocation
 	handled        atomic.Bool
+	reported       atomic.Bool
+	systemCode     string
 }
 
 func NewError(code string, status *int, retryable bool) *ModelError {
@@ -79,7 +82,13 @@ func BuiltinNetworkFailure(code, ownCauseCode string, cause error) *ModelError {
 		}
 		return false
 	}
-	return withCause(NewError("provider_request_failed", nil, transient(code) || transient(ownCauseCode)), cause)
+	e := withCause(NewError("provider_request_failed", nil, transient(code) || transient(ownCauseCode)), cause)
+	if transient(code) {
+		e.systemCode = code
+	} else if transient(ownCauseCode) {
+		e.systemCode = ownCauseCode
+	}
+	return e
 }
 
 type streamCause string
@@ -126,4 +135,15 @@ func StopsFallback(err error) bool {
 }
 func cancelled(cause error) *ModelError {
 	return withCause(NewError("request_cancelled", nil, false), cause)
+}
+
+// ReportedFailure is for log correlation only, not retry or admission policy.
+func ReportedFailure(err error) bool {
+	for err != nil {
+		if e, ok := err.(*ModelError); ok && e.reported.Load() {
+			return true
+		}
+		err = errors.Unwrap(err)
+	}
+	return false
 }

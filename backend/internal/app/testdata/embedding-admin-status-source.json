@@ -7,7 +7,7 @@
     "src/embedding-index.ts": "78f460b094f84bef9b484df9e14307b33652e02ac2551ae0acd770bfc4eb2deb",
     "src/memory.ts": "c3add464f834af563a606172b0897dfffc65f9be073d9ccaca0d5c1ac66dff71",
     "src/config-read-values.ts": "87adb541bbbc9fbaa9e0eab2d2c22802dd890713300bc6d63911a271ec772188",
-    "src/schema.ts": "eaf6cbcaa380595c241990a1b3e069412db876fc95c0fedf831f9d538377261a",
+    "src/schema.ts": "adbb3398a8269ca43a084f61b2ad749e4b7ac5de4ec0220a7f1a9ddc038d04ed",
     "src/memory/lifecycle/proof-invalidation.ts": "89b08b2002228436e34e64f03bedaa8a1e3ffc6d583e8fd8ebc585a3cbd6ca35"
   },
   "scene": {

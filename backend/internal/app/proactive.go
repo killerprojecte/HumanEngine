@@ -19,8 +19,8 @@ func (a *Application) startProactive() error {
 			}
 			return handle.Done, err
 		},
-		OnError: func(error) {
-			emit(a.options.Logs, observability.Event{Level: "error", Module: "runtime", Code: "proactive.failed", Message: "Scheduled proactive opportunity failed"})
+		OnError: func(err error) {
+			emit(a.options.Logs, observability.Event{Level: "error", Module: "runtime", Code: "proactive.failed", Diagnostic: observability.Failed("Scheduled proactive opportunity failed", "proactive.run", "proactive_failed", err)})
 		},
 		Clock: a.options.proactiveClock,
 	})

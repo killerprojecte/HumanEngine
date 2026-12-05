@@ -167,10 +167,16 @@ func (o *Owner) CurrentSource(ctx context.Context, m *Object) (bool, error) {
 }
 func (o *Owner) ForegroundBusy() bool { return o.d.Foreground.ActiveTasks() > 0 }
 func (o *Owner) log(level, event string) {
-	_ = o.d.Logs.Emit(observability.Event{Level: level, Module: "learning", Code: event, Message: event})
+	_ = o.d.Logs.Emit(observability.Event{Level: level, Module: "learning", Code: event, Diagnostic: &observability.Diagnostic{Summary: event, Operation: "learning.background"}})
 }
 func (o *Owner) Event(e learningruntime.Event) {
-	_ = o.d.Logs.Emit(observability.Event{Level: "info", Module: "learning", Code: e.Stage, Message: e.Stage, SceneID: e.SceneID, TraceID: e.TraceID, Stage: e.Stage, Fields: map[string]any{"status": e.Status, "reason": e.Reason, "nextStep": e.NextStep, "traceId": e.TraceID, "batchId": e.BatchID, "parentTraceId": e.ParentTraceID, "linkedTraceIds": e.LinkedTraceIDs, "attempt": e.Attempt, "inputCount": e.InputCount, "queueDepth": e.QueueDepth, "retryDelayMs": e.RetryDelayMS, "unconfirmedCandidateCount": e.UnconfirmedCandidateCount, "candidateCount": e.Totals.CandidateCount, "savedCount": e.Totals.SavedCount, "rejectedCount": e.Totals.RejectedCount, "ignoredCount": e.Totals.IgnoredCount}})
+	level := "info"
+	d := &observability.Diagnostic{Summary: e.Stage + ": " + e.Status, Operation: "learning.background", Status: e.Status}
+	if e.Status == "failed" {
+		level = "error"
+		d = observability.Failed(d.Summary, d.Operation, "learning."+e.Stage+"."+e.Reason, nil)
+	}
+	_ = o.d.Logs.Emit(observability.Event{Level: level, Module: "learning", Code: e.Stage, Diagnostic: d, SceneID: e.SceneID, TraceID: e.TraceID, Stage: e.Stage, Fields: map[string]any{"status": e.Status, "reason": e.Reason, "nextStep": e.NextStep, "traceId": e.TraceID, "batchId": e.BatchID, "parentTraceId": e.ParentTraceID, "linkedTraceIds": e.LinkedTraceIDs, "attempt": e.Attempt, "inputCount": e.InputCount, "queueDepth": e.QueueDepth, "retryDelayMs": e.RetryDelayMS, "unconfirmedCandidateCount": e.UnconfirmedCandidateCount, "candidateCount": e.Totals.CandidateCount, "savedCount": e.Totals.SavedCount, "rejectedCount": e.Totals.RejectedCount, "ignoredCount": e.Totals.IgnoredCount}})
 }
 func (o *Owner) Targets(ctx context.Context, scene string, candidates, semantic []*Object, evidence []any) (learningbatch.TargetScope, error) {
 	v, e := o.d.Memory.ReconciliationTargets(ctx, obj("sceneId", scene, "simulation", false, "botUserId", "bot", "sourceEvidence", evidence), candidates, semantic)
@@ -203,5 +209,13 @@ func (o *Owner) flow(e learningbatch.FlowEvent) {
 	} else if e.Status == "partial" || e.Status == "cancelled" || e.Status == "cancel_requested" {
 		level = "warn"
 	}
-	_ = o.d.Logs.Emit(observability.Event{Level: level, Module: "flow", Code: "flow." + e.Stage + "." + e.Status, Message: e.Stage, TraceID: e.TraceID, SceneID: e.SceneID, Stage: e.Stage, DurationMS: e.DurationMS, Fields: map[string]any{"status": e.Status, "reason": e.Reason, "nextStep": e.NextStep, "role": e.Role, "batchId": e.BatchID, "parentTraceId": e.ParentTraceID, "spanId": e.SpanID, "parentSpanId": e.ParentSpanID, "linkedTraceIds": e.LinkedTraceIDs, "counts": e.Counts}})
+	_ = o.d.Logs.Emit(observability.Event{Level: level, Module: "flow", Code: "flow." + e.Stage + "." + e.Status, Diagnostic: learningFlowDiagnostic(e.Stage, e.Status, e.Reason), TraceID: e.TraceID, SceneID: e.SceneID, Stage: e.Stage, DurationMS: e.DurationMS, Fields: map[string]any{"status": e.Status, "reason": e.Reason, "nextStep": e.NextStep, "role": e.Role, "batchId": e.BatchID, "parentTraceId": e.ParentTraceID, "spanId": e.SpanID, "parentSpanId": e.ParentSpanID, "linkedTraceIds": e.LinkedTraceIDs, "counts": e.Counts}})
+}
+
+func learningFlowDiagnostic(stage, status, reason string) *observability.Diagnostic {
+	d := &observability.Diagnostic{Summary: stage + ": " + status, Operation: "learning.batch", Status: status}
+	if status == "failed" {
+		d.Failure = observability.Classify("learning."+stage+"."+reason, nil)
+	}
+	return d
 }

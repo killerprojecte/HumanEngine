@@ -225,10 +225,11 @@ type Services struct {
 type Event struct {
 	// FailureCode is a closed, non-sensitive diagnostic category. Cause is for
 	// trusted in-process observers only and is never a plugin event/JSON field.
-	FailureCode  string
-	ReceiptState string
-	Cause        error             `json:"-"`
-	ReplyTrace   *replytrace.Trace `json:"-"`
+	FailureCode    string
+	OutcomeSummary bool `json:"-"`
+	ReceiptState   string
+	Cause          error             `json:"-"`
+	ReplyTrace     *replytrace.Trace `json:"-"`
 
 	Level, Module, Code                              string
 	SceneID, TurnID, Stage, Status, Reason, ToolName string

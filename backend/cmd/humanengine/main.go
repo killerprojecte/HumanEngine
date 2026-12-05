@@ -73,7 +73,7 @@ func run() (result error) {
 	server := &http.Server{Handler: app, BaseContext: func(net.Listener) context.Context { return ctx }}
 	done := make(chan error, 1)
 	go func() { done <- server.Serve(listener) }()
-	_ = logs.Emit(observability.Event{Level: "info", Module: "server", Code: "server.listening", Message: "Go read-only preview ready", Fields: map[string]any{"address": listener.Addr().String()}})
+	_ = logs.Emit(observability.Event{Level: "info", Module: "server", Code: "server.listening", Diagnostic: &observability.Diagnostic{Summary: "Read-only preview listening", Operation: "server.listen", Status: "completed"}, Fields: map[string]any{"address": listener.Addr().String()}})
 	select {
 	case <-ctx.Done():
 		return server.Shutdown(context.Background())

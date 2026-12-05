@@ -133,6 +133,10 @@ func TestStreamFailureHasOneErrorAndLinkedSummaries(t *testing.T) {
 		Status  string `json:"status"`
 		TurnID  string `json:"turnId"`
 		Message string `json:"message"`
+		Root    struct {
+			Code   string `json:"errorCode"`
+			Detail string `json:"errorMessage"`
+		} `json:"rootCause"`
 	}
 	if err := json.Unmarshal(logs.RetainedJSON(), &retained); err != nil {
 		t.Fatal(err)
@@ -144,7 +148,7 @@ func TestStreamFailureHasOneErrorAndLinkedSummaries(t *testing.T) {
 			continue
 		}
 		matches++
-		if row.Code != "model.failed" || row.Level != "error" || row.TurnID != "turn-1" || !strings.Contains(row.Message, "SSE frame #7") {
+		if row.Code != "model.failed" || row.Level != "error" || row.TurnID != "turn-1" || row.Root.Code != "provider_stream_missing_part" || !strings.Contains(row.Root.Detail, "SSE frame #7") || strings.Contains(row.Message, "SSE frame") {
 			t.Errorf("unexpected failed log: %+v", row)
 		}
 	}

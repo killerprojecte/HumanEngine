@@ -81,7 +81,7 @@ func (s *Server) serveMemoryScopedRead(w http.ResponseWriter, r *http.Request, a
 		}
 	}
 	if s.logs != nil {
-		_ = s.logs.Emit(observability.Event{Level: "error", Module: "http", Code: code, Message: "Scoped memory administration read failed", RequestID: requestID})
+		_ = s.logs.Emit(observability.Event{Level: "error", Module: "http", Code: code, Diagnostic: observability.Failed("Scoped memory read failed", "memory.people.read", code, err), RequestID: requestID})
 	}
 	if !response.accepted && ctx.Err() == nil {
 		if started {

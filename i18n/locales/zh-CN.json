@@ -1,4 +1,13 @@
 {
+  "lgTurnOutcome": "回合终止，根因见同一回合的错误记录。",
+  "lgModelStreamFailed": "模型流式响应失败",
+  "lgModelRequestFailed": "模型供应商请求失败",
+  "lgPluginOperationFailed": "插件操作失败",
+  "lgHttpPublicationFailed": "HTTP 响应发布失败",
+  "lgContextualLearningFailed": "上下文学习失败",
+  "lgAllCorrelations": "全部关联记录",
+  "lgRequestId": "请求 ID",
+  "lgFilterRelated": "查看同一请求或回合",
   "overview": "概览",
   "models": "模型",
   "scenes": "场景",
@@ -907,6 +916,7 @@
   "flowBatch": "学习批次",
   "flowHelp": "每行说明实际执行的步骤、结果和下一步。选择流程可追踪当前对话及关联的后台学习；模型完成不代表消息已发送。这里只显示有限数量的最近日志。",
   "flowStatus": {
+    "queued": "排队中",
     "started": "开始",
     "completed": "完成",
     "skipped": "跳过",

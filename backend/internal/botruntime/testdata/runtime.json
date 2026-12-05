@@ -9,7 +9,7 @@
     "src/runtime/reply-evidence-budget.ts": "0206e41cff68f157122c7642f5a2e7ae292bb0e720d84c21278624332d9747b0",
     "tests/helpers/reply-plan.ts": "6a84585d126d888b3270f3ada5c39cb3aada43ac9aa3283d135c4be6b4420dc4",
     "src/config-read-values.ts": "87adb541bbbc9fbaa9e0eab2d2c22802dd890713300bc6d63911a271ec772188",
-    "src/schema.ts": "eaf6cbcaa380595c241990a1b3e069412db876fc95c0fedf831f9d538377261a"
+    "src/schema.ts": "adbb3398a8269ca43a084f61b2ad749e4b7ac5de4ec0220a7f1a9ddc038d04ed"
   },
   "cases": [
     {

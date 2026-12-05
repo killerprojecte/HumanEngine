@@ -62,13 +62,13 @@ func (s *Server) serveLogStatus(w http.ResponseWriter, r *http.Request, availabl
 			float64(handlerFinished.Sub(handlerStarted))/float64(time.Millisecond),
 			float64(finished.Sub(started))/float64(time.Millisecond)))
 	}
-	report := func() {
+	report := func(err error) {
 		// Runs after Publish has released its database snapshots/authority lock.
 		// The exact request ID is shared by the response and sanitized diagnostic.
-		_ = s.logs.Emit(observability.Event{Level: "error", Module: "api", Code: "api_unhandled_error", RequestID: id, Fields: map[string]any{"operation": r.Method + " /api/logs/status", "phase": "request"}})
+		_ = s.logs.Emit(observability.Event{Level: "error", Module: "api", Code: "api_unhandled_error", Diagnostic: observability.Failed("Log delivery status read failed", r.Method+" /api/logs/status", "log_delivery_status_read_failed", err), RequestID: id, Fields: map[string]any{"operation": r.Method + " /api/logs/status", "phase": "request"}})
 	}
-	failure := func() {
-		report()
+	failure := func(err error) {
+		report(err)
 		if response.accepted || r.Context().Err() != nil {
 			return
 		}
@@ -85,7 +85,7 @@ func (s *Server) serveLogStatus(w http.ResponseWriter, r *http.Request, availabl
 		}
 	}
 	if !available {
-		failure()
+		failure(nil)
 		return
 	}
 	owner := s.logStatus
@@ -112,6 +112,6 @@ func (s *Server) serveLogStatus(w http.ResponseWriter, r *http.Request, availabl
 		err = errors.Join(err, response.drain(r.Context(), w))
 	}
 	if err != nil {
-		failure()
+		failure(err)
 	}
 }

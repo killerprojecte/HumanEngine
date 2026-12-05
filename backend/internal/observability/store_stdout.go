@@ -29,5 +29,5 @@ func sourceStdout(row *jsjson.Object, encoded []byte) (string, error) {
 		prefix += "[" + strings.Join(correlation, " ") + "] "
 	}
 	// Source recomputes readableLog, which is pure over this owned snapshot.
-	return prefix + retainedReadable(row) + " | " + string(encoded), nil
+	return prefix + retainedText(retainedGet(row, "message")) + " | " + string(encoded), nil
 }

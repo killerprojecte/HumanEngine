@@ -22,6 +22,9 @@ type Job struct {
 	Committed    func(any) bool
 }
 type Event struct {
+	SceneID   string `json:"-"`
+	Cause     error  `json:"-"`
+	Reason    string `json:"-"`
 	JobID     string `json:"jobId"`
 	Status    string `json:"status"`
 	Committed bool   `json:"committed,omitempty"`
@@ -207,7 +210,7 @@ func (q *Queue) Enqueue(j Job) EnqueueResult {
 	q.identities[identity] = v.id
 	q.pending = append(q.pending, v)
 	q.totals.Accepted++
-	q.events = append(q.events, Event{JobID: v.id, Status: "queued"})
+	q.events = append(q.events, Event{JobID: v.id, SceneID: v.job.SceneID, Status: "queued"})
 	start := !q.started
 	if start {
 		q.started = true
@@ -307,7 +310,7 @@ func (q *Queue) cancelWhere(match func(*entry) bool, dispose bool) {
 		if match(v) {
 			v.cancelled = true
 			v.cancel()
-			q.terminalLocked(v, "cancelled", false)
+			q.terminalLocked(v, "cancelled", false, "", nil)
 		}
 	}
 	for _, v := range q.pending {
@@ -329,7 +332,7 @@ func (q *Queue) cancelWhere(match func(*entry) bool, dispose bool) {
 	q.emit()
 	q.Resume()
 }
-func (q *Queue) terminalLocked(v *entry, status string, committed bool) {
+func (q *Queue) terminalLocked(v *entry, status string, committed bool, reason string, cause error) {
 	delete(q.identities, v.identity)
 	if old := q.remembered[v.identity]; old != nil {
 		old.Value = rememberedEntry{v.identity, v.id}
@@ -351,7 +354,7 @@ func (q *Queue) terminalLocked(v *entry, status string, committed bool) {
 	case "cancelled":
 		q.totals.Cancelled++
 	}
-	q.events = append(q.events, Event{JobID: v.id, Status: status, Committed: committed})
+	q.events = append(q.events, Event{JobID: v.id, SceneID: v.job.SceneID, Status: status, Committed: committed, Reason: reason, Cause: cause})
 }
 func (q *Queue) emit() {
 	q.mu.Lock()
@@ -435,9 +438,12 @@ func (q *Queue) loop() {
 func (q *Queue) execute(v *entry) {
 	status := "failed"
 	committed := false
+	var cause error
+	reason := ""
 	func() {
 		defer func() {
 			if recover() != nil {
+				reason = "contextual_job_panicked"
 				status = "failed"
 			}
 		}()
@@ -446,7 +452,7 @@ func (q *Queue) execute(v *entry) {
 			return
 		}
 		q.mu.Lock()
-		q.events = append(q.events, Event{JobID: v.id, Status: "running"})
+		q.events = append(q.events, Event{JobID: v.id, SceneID: v.job.SceneID, Status: "running"})
 		q.mu.Unlock()
 		q.emit()
 		if v.ctx.Err() != nil {
@@ -455,6 +461,7 @@ func (q *Queue) execute(v *entry) {
 		}
 		result, err := v.job.Run(v.ctx)
 		if err != nil {
+			reason, cause = "contextual_job_failed", err
 			return
 		}
 		if v.job.Committed != nil {
@@ -470,7 +477,7 @@ func (q *Queue) execute(v *entry) {
 	if v.cancelled {
 		status = "cancelled"
 	}
-	q.terminalLocked(v, status, committed)
+	q.terminalLocked(v, status, committed, reason, cause)
 	q.mu.Unlock()
 	q.emit()
 	v.cancel()

@@ -44,3 +44,12 @@ For decision content, the pinned **Heading Hierarchy**, **Line Length** and
 strategy before execution timing, wrap long language intact, and put detailed
 claims, references and constraints behind an accessible disclosure. Claims are
 labeled as selected by the Planner rather than independently verified.
+
+## Runtime console diagnostics
+
+The pinned UI UX Pro Max **Error Recovery**, **Error Messages** and **Horizontal
+Scroll** guidance keeps each console row short, makes the failure code visible
+without opening a panel, and moves technical details into the expanded row. The
+related-events action resets filters that would hide the other steps. Turn,
+request, batch and trace IDs wrap on narrow screens. A WARN outcome summary
+links to its root without showing another error panel.

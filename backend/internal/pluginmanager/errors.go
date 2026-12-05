@@ -19,6 +19,7 @@ type Issue struct {
 	Reason string `json:"reason"`
 }
 type ConfigurationError struct {
+	reported  bool
 	RequestID string  `json:"requestId,omitempty"`
 	Issues    []Issue `json:"issues"`
 }
@@ -30,6 +31,7 @@ type NetworkDetails struct {
 	HTTPStatus int    `json:"httpStatus,omitempty"`
 }
 type StartupError struct {
+	reported  bool
 	Code      string `json:"error"`
 	RequestID string `json:"requestId,omitempty"`
 	NetworkDetails
@@ -141,4 +143,10 @@ func PublicIssues(issues []Issue) []any {
 		}
 	}
 	return result
+}
+
+func FailureReported(err error) bool {
+	var config *ConfigurationError
+	var start *StartupError
+	return (errors.As(err, &config) && config.reported) || (errors.As(err, &start) && start.reported)
 }

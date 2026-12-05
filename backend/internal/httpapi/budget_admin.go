@@ -42,9 +42,9 @@ func budgetAdminPath(method, path string) bool {
 func (s *Server) serveBudgetAdmin(w http.ResponseWriter, r *http.Request, available bool, path, requestID string) {
 	ctx := r.Context()
 	head := r.Method == http.MethodHead
-	fail := func() {
+	fail := func(err error) {
 		if s.logs != nil {
-			_ = s.logs.Emit(observability.Event{Level: "error", Module: "http", Code: "budget_admin.failed", Message: "Budget administration read failed", RequestID: requestID})
+			_ = s.logs.Emit(observability.Event{Level: "error", Module: "http", Code: "budget_admin.failed", Diagnostic: observability.Failed("Budget administration read failed", "budget.read", "budget_admin.failed", err), RequestID: requestID})
 		}
 		if ctx.Err() == nil {
 			if head {
@@ -55,7 +55,7 @@ func (s *Server) serveBudgetAdmin(w http.ResponseWriter, r *http.Request, availa
 		}
 	}
 	if !available {
-		fail()
+		fail(nil)
 		return
 	}
 	owner := s.budgetAdmin
@@ -88,7 +88,7 @@ func (s *Server) serveBudgetAdmin(w http.ResponseWriter, r *http.Request, availa
 			w.Header().Set("Cache-Control", "no-store")
 			w.Header().Set("X-Content-Type-Options", "nosniff")
 		}
-		fail()
+		fail(err)
 	}
 }
 

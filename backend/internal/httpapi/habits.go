@@ -84,7 +84,7 @@ func (s *Server) serveHabits(w http.ResponseWriter, r *http.Request, available b
 	failure := errors.New("habit_request_unavailable")
 	report := func(e error) {
 		if s.logs != nil {
-			_ = s.logs.Emit(observability.Event{Level: "error", Module: "http", Code: "habits.failed", Message: e.Error(), RequestID: requestID, Fields: map[string]any{"path": r.URL.Path, "method": r.Method}})
+			_ = s.logs.Emit(observability.Event{Level: "error", Module: "http", Code: "habits.failed", Diagnostic: observability.Failed("Habit request failed", "habits.request", "habits.failed", e), RequestID: requestID, Fields: map[string]any{"method": r.Method}})
 		}
 	}
 	fail := func() { report(failure); habitError(w, 503, "Request failed; inspect server diagnostics", requestID) }

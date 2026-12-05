@@ -11,6 +11,7 @@ import (
 	"os"
 	"reflect"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 )
@@ -179,5 +180,68 @@ func TestRetainedLogsCanceledAndFailedTransport(t *testing.T) {
 	s.ServeHTTP(w, retainedRequest("GET", "/api/logs"))
 	if w.status != 200 || w.statusCalls != 1 || w.writeCalls != 1 {
 		t.Fatal("partial output retried", w)
+	}
+}
+
+func TestRetainedLogsKeepsStructuredRootCausesAcrossModules(t *testing.T) {
+	s, _ := retainedFixture(t)
+	logs := observability.NewStoreLogger(observability.StoreLoggerOptions{Database: ":memory:"})
+	t.Cleanup(func() { _ = logs.Close(t.Context()) })
+	s.logs = logs
+	rateLimit := observability.Failed("Model provider request failed", "model.request", "provider_http_429", nil)
+	rateLimit.Failure.HTTPStatus = 429
+	rateLimit.Failure.Retryable = new(true)
+	events := []observability.Event{
+		{Level: "error", Module: "model", Code: "model.failed", TurnID: "turn-7", Diagnostic: &observability.Diagnostic{
+			Summary: "Model response stream failed", Operation: "read_sse", Status: "failed",
+			Failure: &observability.Failure{Code: "provider_stream_missing_part", Detail: "SSE frame #7"},
+		}},
+		{Level: "warn", Module: "runtime", Code: "runtime.turn.failed", TurnID: "turn-7", Diagnostic: &observability.Diagnostic{
+			Summary: "Turn stopped; see the root error for this turn.", Reference: true,
+		}},
+		{Level: "error", Module: "http", Code: "publication.failed", RequestID: "request-10", Diagnostic: observability.Failed(
+			"HTTP response publication failed", "http.publish", "publication_failed", fmt.Errorf("PRIVATE_CANARY: %w", context.DeadlineExceeded),
+		)},
+		{Level: "error", Module: "model", Code: "model.failed", TurnID: "turn-rate-limit", Diagnostic: rateLimit},
+		{Level: "error", Module: "plugin:snowluma", Code: "plugin_failed", RequestID: "request-11", Diagnostic: observability.Failed(
+			"Plugin operation failed", "plugin.enable", "plugin_setup_failed", fmt.Errorf("PRIVATE_CANARY: %w", syscall.ECONNREFUSED),
+		)},
+	}
+	for _, event := range events {
+		if err := logs.Emit(event); err != nil {
+			t.Fatal(err)
+		}
+	}
+	w := httptest.NewRecorder()
+	s.ServeHTTP(w, retainedRequest("GET", "/api/logs"))
+	if w.Code != 200 || strings.Contains(w.Body.String(), "PRIVATE_CANARY") {
+		t.Fatalf("unexpected response: %d %s", w.Code, w.Body.String())
+	}
+	var rows []struct {
+		Module, Operation, Summary, Status, TurnID, RequestID string
+		OutcomeSummary                                        bool
+		RootCause                                             *observability.Failure
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &rows); err != nil {
+		t.Fatal(err)
+	}
+	if len(rows) != len(events) {
+		t.Fatalf("got %d logs", len(rows))
+	}
+	plugin, limit, httpLog, summary, model := rows[0], rows[1], rows[2], rows[3], rows[4]
+	if limit.RootCause == nil || limit.RootCause.HTTPStatus != 429 || limit.TurnID != "turn-rate-limit" ||
+		!strings.Contains(w.Body.String(), `"retryable":true`) {
+		t.Fatalf("rate limit: %+v", limit)
+	}
+	if plugin.RootCause == nil || plugin.RootCause.SystemCode != "ECONNREFUSED" || plugin.Operation != "plugin.enable" || plugin.RequestID != "request-11" {
+		t.Fatalf("plugin: %+v", plugin)
+	}
+	if httpLog.RootCause == nil || httpLog.RootCause.Code != "deadline_exceeded" || httpLog.Status != "failed" || httpLog.RequestID != "request-10" {
+		t.Fatalf("HTTP: %+v", httpLog)
+	}
+	if !summary.OutcomeSummary || summary.RootCause != nil || summary.TurnID != model.TurnID ||
+		model.RootCause == nil || model.RootCause.Code != "provider_stream_missing_part" || model.RootCause.Detail != "SSE frame #7" ||
+		strings.Contains(model.Summary, "SSE frame") {
+		t.Fatalf("summary %+v; model %+v", summary, model)
 	}
 }

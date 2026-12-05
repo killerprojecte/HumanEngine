@@ -6242,6 +6242,8 @@ export interface components {
             module: string;
             code: string;
             message?: string;
+            summary?: string;
+            outcomeSummary?: boolean;
             traceId?: string;
             spanId?: string;
             parentSpanId?: string;
@@ -6250,7 +6252,7 @@ export interface components {
             batchId?: string;
             stage?: string;
             /** @enum {string} */
-            status?: "started" | "completed" | "failed" | "skipped" | "cancelled" | "cancel_requested" | "partial";
+            status?: "queued" | "started" | "completed" | "failed" | "skipped" | "cancelled" | "cancel_requested" | "partial";
             reason?: string;
             nextStep?: string;
             counts?: {

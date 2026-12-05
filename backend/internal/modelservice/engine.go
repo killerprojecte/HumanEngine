@@ -40,6 +40,8 @@ type Event struct {
 	StreamCauseCode                                    string         `json:"-"`
 	StreamLocation                                     StreamLocation `json:"-"`
 	Role, Stage, ProviderID, Protocol, TurnID, SceneID string         `json:"-"`
+	APIModel, SystemCode                               string         `json:"-"`
+	DurationMS                                         float64        `json:"-"`
 	HTTPStatus                                         *int           `json:"-"`
 	Retryable                                          *bool          `json:"-"`
 }
@@ -252,6 +254,7 @@ func (p *Policy) run(ctx context.Context, request Request, invoke Invocation) (a
 		if _, err := ProviderPolicy(row.Candidate.Provider); err != nil {
 			return nil, err
 		}
+		started := time.Now()
 		value, err := p.attempts(ctx, *row.Candidate, invoke, false)
 		if err == nil {
 			return value, nil
@@ -264,14 +267,18 @@ func (p *Policy) run(ctx context.Context, request Request, invoke Invocation) (a
 		}
 		failures = append(failures, err)
 		scope, _ := ctx.Value(diagnosticScopeKey{}).(DiagnosticScope)
-		event := Event{Kind: "failed", ModelID: row.ModelID, Index: row.Index, Code: "provider_request_failed",
-			Role: request.Role, Stage: scope.Stage, ProviderID: row.Candidate.Provider.ID,
-			Protocol: row.Candidate.Provider.Protocol, TurnID: scope.TurnID, SceneID: scope.SceneID}
+		event := scopedModelEvent(scope, *row.Candidate)
+		event.Kind, event.Code = "failed", "provider_request_failed"
+		event.DurationMS = float64(time.Since(started)) / float64(time.Millisecond)
 		lastStatus = nil
 		if e, ok := err.(*ModelError); ok {
 			retryable = retryable && e.Retryable
 			lastStatus = e.Status
 			event.Code = e.Code
+			event.SystemCode = e.systemCode
+			if p.observe != nil {
+				e.reported.Store(true)
+			}
 			event.HTTPStatus = e.Status
 			event.Retryable = &e.Retryable
 			if cause, ok := e.cause.(streamCause); ok {
@@ -305,6 +312,11 @@ func (p *Policy) run(ctx context.Context, request Request, invoke Invocation) (a
 	}
 	return nil, result
 }
+func scopedModelEvent(scope DiagnosticScope, c Candidate) Event {
+	return Event{ModelID: c.Model.ID, Index: c.Index, Role: c.Role, ProviderID: c.Provider.ID,
+		APIModel: c.Model.APIModelName, Protocol: c.Provider.Protocol, Stage: scope.Stage, TurnID: scope.TurnID, SceneID: scope.SceneID}
+}
+
 func (p *Policy) attempts(ctx context.Context, c Candidate, invoke Invocation, single bool) (result any, err error) {
 	policy, err := ProviderPolicy(c.Provider)
 	if err != nil {
@@ -328,11 +340,16 @@ func (p *Policy) attempts(ctx context.Context, c Candidate, invoke Invocation, s
 		}()
 	}
 
+	scope, _ := ctx.Value(diagnosticScopeKey{}).(DiagnosticScope)
+	baseEvent := scopedModelEvent(scope, c)
+	baseEvent.MaxAttempts, baseEvent.TimeoutMS = policy.MaxAttempts, policy.TimeoutMS
 	for attempt := 1; attempt <= policy.MaxAttempts; attempt++ {
 		if ctx.Err() != nil {
 			return nil, cancelled(context.Cause(ctx))
 		}
-		p.emit(Event{Kind: "attempt", ModelID: c.Model.ID, Index: c.Index, Attempt: attempt, MaxAttempts: policy.MaxAttempts, TimeoutMS: policy.TimeoutMS})
+		event := baseEvent
+		event.Kind, event.Attempt = "attempt", attempt
+		p.emit(event)
 		if ctx.Err() != nil {
 			return nil, cancelled(context.Cause(ctx))
 		}
@@ -352,7 +369,8 @@ func (p *Policy) attempts(ctx context.Context, c Candidate, invoke Invocation, s
 			return nil, markHandled(err)
 		}
 		delay := RetryDelay(float64(attempt), e.RetryAfterMS)
-		p.emit(Event{Kind: "retry", ModelID: c.Model.ID, Index: c.Index, Attempt: attempt, MaxAttempts: policy.MaxAttempts, TimeoutMS: policy.TimeoutMS, DelayMS: delay})
+		event.Kind, event.DelayMS = "retry", delay
+		p.emit(event)
 		if ctx.Err() != nil {
 			return nil, cancelled(context.Cause(ctx))
 		}

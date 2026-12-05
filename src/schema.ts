@@ -272,6 +272,8 @@ export const LogSchema = z
     module: z.string(),
     code: z.string(),
     message: z.string().optional(),
+    summary: z.string().optional(),
+    outcomeSummary: z.boolean().optional(),
     traceId: z.string().optional(),
     spanId: z.string().optional(),
     parentSpanId: z.string().optional(),
@@ -281,6 +283,7 @@ export const LogSchema = z
     stage: z.string().optional(),
     status: z
       .enum([
+        'queued',
         'started',
         'completed',
         'failed',

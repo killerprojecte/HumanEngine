@@ -127,4 +127,28 @@ func TestStreamFailureHasOneErrorAndLinkedSummaries(t *testing.T) {
 	if strings.Count(got, `"level":"error"`) != 1 || strings.Count(got, `"turnId":"turn-1"`) != 2 || strings.Contains(got, "raw synthetic provider payload") {
 		t.Fatalf("diagnostic failed: %s", got)
 	}
+	var retained []struct {
+		Code    string `json:"code"`
+		Level   string `json:"level"`
+		Status  string `json:"status"`
+		TurnID  string `json:"turnId"`
+		Message string `json:"message"`
+	}
+	if err := json.Unmarshal(logs.RetainedJSON(), &retained); err != nil {
+		t.Fatal(err)
+	}
+	// The Logs page matches status exactly when the Failed filter is selected.
+	var matches int
+	for _, row := range retained {
+		if row.Status != "failed" {
+			continue
+		}
+		matches++
+		if row.Code != "model.failed" || row.Level != "error" || row.TurnID != "turn-1" || !strings.Contains(row.Message, "SSE frame #7") {
+			t.Errorf("unexpected failed log: %+v", row)
+		}
+	}
+	if matches != 1 {
+		t.Fatalf("Failed filter should find just the root cause: %+v", retained)
+	}
 }

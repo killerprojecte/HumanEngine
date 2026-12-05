@@ -521,6 +521,7 @@ func (a *Application) observeModel(e modelservice.Event) {
 		fields["delayMs"] = e.DelayMS
 	}
 	if e.Kind == "failed" {
+		fields["status"] = "failed"
 		if e.ProviderID != "" {
 			fields["providerId"] = e.ProviderID
 		}

@@ -90,7 +90,8 @@ func (e streamCause) Error() string { return string(e) }
 func BuiltinStreamFailure(code, causeCode string) *ModelError {
 	e := NewError(code, nil, false)
 	switch causeCode {
-	case "invalid_provider_stream", "incomplete_model_response", "provider_response_too_large", "provider_stream_error", "provider_stream_invalid_json", "provider_stream_protocol_mismatch", "provider_stream_event_mismatch", "provider_stream_upstream_error", "provider_stream_transport_error", "provider_stream_invalid_utf8":
+	case "invalid_provider_stream", "incomplete_model_response", "provider_response_too_large", "provider_stream_error", "provider_stream_invalid_json", "provider_stream_protocol_mismatch", "provider_stream_event_mismatch", "provider_stream_upstream_error", "provider_stream_transport_error", "provider_stream_invalid_utf8",
+		"provider_stream_identity_mismatch", "provider_stream_snapshot_conflict", "provider_stream_missing_item", "provider_stream_missing_part":
 		e.cause = streamCause(causeCode)
 	}
 	return e

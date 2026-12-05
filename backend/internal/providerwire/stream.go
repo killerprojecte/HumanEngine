@@ -323,7 +323,7 @@ func (r *responsesStream) event(d map[string]any) map[string]any {
 	if t == "response.created" || t == "response.in_progress" || t == "response.completed" {
 		res := so(d["response"])
 		if r.hasID && !reflect.DeepEqual(r.id, res["id"]) {
-			invalid()
+			streamFail("invalid_provider_stream", "provider_stream_identity_mismatch")
 		}
 		r.id = res["id"]
 		_, r.hasID = res["id"]
@@ -336,7 +336,7 @@ func (r *responsesStream) event(d map[string]any) map[string]any {
 		output := sl(res["output"])
 		for i, partial := range r.items {
 			if i >= len(output) || !containsStream(output[i], partial) {
-				invalid()
+				streamFail("invalid_provider_stream", "provider_stream_snapshot_conflict")
 			}
 		}
 		for i, raw := range output {
@@ -355,7 +355,7 @@ func (r *responsesStream) event(d map[string]any) map[string]any {
 		i := si(d["output_index"])
 		item := so(d["item"])
 		if prev := r.items[i]; prev != nil && (strings.HasSuffix(t, ".added") || !containsStream(item, prev)) {
-			invalid()
+			streamFail("invalid_provider_stream", "provider_stream_snapshot_conflict")
 		}
 		r.items[i] = item
 		r.observe(i, item)
@@ -376,10 +376,10 @@ func (r *responsesStream) event(d map[string]any) map[string]any {
 	i := si(d["output_index"])
 	item := r.items[i]
 	if item == nil {
-		invalid()
+		streamFail("invalid_provider_stream", "provider_stream_missing_item")
 	}
 	if id, ok := d["item_id"]; ok && !reflect.DeepEqual(item["id"], id) {
-		invalid()
+		streamFail("invalid_provider_stream", "provider_stream_identity_mismatch")
 	}
 	if added || partDone {
 		k, indexKey := "content", "content_index"
@@ -393,12 +393,12 @@ func (r *responsesStream) event(d map[string]any) map[string]any {
 		idx := si(d[indexKey])
 		if partDone {
 			if idx >= len(parts) || !containsStream(d["part"], parts[idx]) {
-				invalid()
+				streamFail("invalid_provider_stream", "provider_stream_snapshot_conflict")
 			}
 			parts[idx] = so(d["part"])
 		} else {
 			if idx != len(parts) {
-				invalid()
+				streamFail("invalid_provider_stream", "provider_stream_missing_part")
 			}
 			parts = append(parts, so(d["part"]))
 		}
@@ -409,7 +409,7 @@ func (r *responsesStream) event(d map[string]any) map[string]any {
 			parts := sl(item[field[0]])
 			idx := si(d[field[2]])
 			if idx >= len(parts) {
-				invalid()
+				streamFail("invalid_provider_stream", "provider_stream_missing_part")
 			}
 			target = so(parts[idx])
 		}
@@ -420,7 +420,7 @@ func (r *responsesStream) event(d map[string]any) map[string]any {
 				partial = streamUndefined{}
 			}
 			if !containsStream(v, partial) {
-				invalid()
+				streamFail("invalid_provider_stream", "provider_stream_snapshot_conflict")
 			}
 			target[field[1]] = ss(v)
 		} else {
@@ -471,7 +471,12 @@ func (s *streamReduction) event(name, payload string) map[string]any {
 		s.chat.event(parsed)
 		return nil
 	}
-	if name != "" && parsed["type"] != name {
+	// Some gateways explicitly use the default SSE "message" envelope.
+	// The payload still must identify the Responses event; explicit named
+	// events cannot claim a different payload type.
+	payloadType, _ := parsed["type"].(string)
+	defaultEnvelope := name == "message" && (strings.HasPrefix(payloadType, "response.") || payloadType == "error")
+	if name != "" && !defaultEnvelope && payloadType != name {
 		streamFail("invalid_provider_stream", "provider_stream_event_mismatch")
 	}
 	return s.responses.event(parsed)

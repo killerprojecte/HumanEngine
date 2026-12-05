@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/killerprojecte/HumanEngine/backend/internal/botruntime"
 	"github.com/killerprojecte/HumanEngine/backend/internal/credentials"
@@ -450,7 +451,14 @@ func (m *Manager) Enable(ctx context.Context, id, requestID string) error {
 	m.mu.Unlock()
 	i.admissionGate.Unlock()
 	defer finish()
-	<-prior
+	select {
+	case <-prior:
+	default:
+		m.logEnablePhase(id, requestID, "wait_previous", "started", 0)
+		queuedAt := time.Now()
+		<-prior
+		m.logEnablePhase(id, requestID, "wait_previous", "completed", time.Since(queuedAt))
+	}
 	m.mu.Lock()
 	current := i.desired && i.revision == revision
 	enabled := i.enabled
@@ -481,13 +489,13 @@ func (m *Manager) Disable(ctx context.Context, id, requestID string) error {
 	defer done()
 	ctx, ownerStop := lifetime(ctx, m.life)
 	defer ownerStop()
-	err = m.disable(ctx, id, true)
+	err = m.disable(ctx, id, true, requestID)
 	if err == nil {
 		m.log("info", id, "plugin_disabled", requestID, "plugin.disable", "cleanup")
 	}
 	return err
 }
-func (m *Manager) disable(ctx context.Context, id string, persist bool) error {
+func (m *Manager) disable(ctx context.Context, id string, persist bool, requestID string) error {
 	m.mu.Lock()
 	i, err := m.require(id)
 	if err != nil {
@@ -509,7 +517,9 @@ func (m *Manager) disable(ctx context.Context, id string, persist bool) error {
 	i.admissionGate.Unlock()
 	defer finish()
 	if persist {
+		m.log("info", id, "plugin_disabling", requestID, "plugin.disable", "persist_disabled")
 		err = m.writeEnabled(ctx, id, false)
+		m.log("info", id, "plugin_draining", requestID, "plugin.disable", "retire_previous")
 	}
 	<-prior
 	return errors.Join(err, m.cleanup(id, i))
@@ -547,7 +557,7 @@ func (m *Manager) failure(i *item, err error, requestID, operation, phase string
 		if failure != nil {
 			d.Failure.SystemCode, d.Failure.HTTPStatus = failure.SystemCode, failure.HTTPStatus
 		}
-		if m.logs.Emit(observability.Event{Level: "error", Module: "plugin:" + id, Code: err.Error(), RequestID: requestID, Diagnostic: d, Fields: map[string]any{"phase": phase, "pluginId": id}}) == nil {
+		if m.logs.Emit(observability.Event{Level: "error", Module: "plugin:" + id, Code: err.Error(), RequestID: requestID, Stage: phase, Diagnostic: d, Fields: map[string]any{"phase": phase, "pluginId": id}}) == nil {
 			if config != nil {
 				config.reported = true
 			} else if failure != nil {
@@ -591,7 +601,18 @@ func (m *Manager) start(ctx context.Context, id string, i *item, revision uint64
 	return m.startWithSession(ctx, id, i, revision, requestID, nil, nil)
 }
 func (m *Manager) startWithSession(ctx context.Context, id string, i *item, revision uint64, requestID string, operation *configurationSession, admitted func()) (err error) {
-	m.log("info", id, "plugin_starting", requestID, "plugin.enable", "setup")
+	startedAt := time.Now()
+	phase := "read_config"
+	m.log("info", id, "plugin_starting", requestID, "plugin.enable", phase)
+	at := startedAt
+	advance := func(next string) {
+		now := time.Now()
+		if elapsed := now.Sub(at); elapsed >= 100*time.Millisecond {
+			m.logEnablePhase(id, requestID, phase, "completed", elapsed)
+		}
+		phase, at = next, now
+		m.logEnablePhase(id, requestID, phase, "started", 0)
+	}
 	m.mu.Lock()
 	life, cancel := context.WithCancel(context.Background())
 	i.ctx = life
@@ -609,7 +630,7 @@ func (m *Manager) startWithSession(ctx context.Context, id string, i *item, revi
 				if !errors.Is(err, errPluginProfileUnsupported) {
 					_ = m.writeEnabled(context.Background(), id, false)
 				}
-				err = m.failure(i, err, requestID, "plugin.enable", "setup")
+				err = m.failure(i, err, requestID, "plugin.enable", phase)
 			} else {
 				failure := NewStartupError("plugin_disabled", nil)
 				failure.RequestID = requestID
@@ -636,8 +657,9 @@ func (m *Manager) startWithSession(ctx context.Context, id string, i *item, revi
 		if admitted != nil {
 			admitted()
 		}
-		err = m.startBuiltin(load, id, i, revision, raw)
+		err = m.startBuiltin(load, id, i, revision, raw, advance)
 	} else {
+		advance("worker_setup")
 		install := func(registrations json.RawMessage) error { return m.install(id, i, revision, registrations) }
 		preserve := func() bool { return ctx.Err() == nil && !current(m, i, revision) }
 		var err error
@@ -657,6 +679,7 @@ func (m *Manager) startWithSession(ctx context.Context, id string, i *item, revi
 	if err != nil {
 		return err
 	}
+	advance("persist_enabled")
 	m.mu.Lock()
 	if !i.desired || i.revision != revision || life.Err() != nil {
 		m.mu.Unlock()
@@ -670,7 +693,8 @@ func (m *Manager) startWithSession(ctx context.Context, id string, i *item, revi
 	}
 	m.mu.Unlock()
 	if err == nil {
-		m.log("info", id, "plugin_started", requestID, "plugin.enable", "ready")
+		m.logEnablePhase(id, requestID, "persist_enabled", "completed", time.Since(at))
+		m.logEnablePhase(id, requestID, "ready", "completed", time.Since(startedAt))
 	}
 
 	return err
@@ -728,7 +752,7 @@ func (m *Manager) Close(ctx context.Context) error {
 		m.mu.Unlock()
 		go func() {
 			for _, id := range ids {
-				m.closeErr = errors.Join(m.closeErr, m.disable(context.Background(), id, false))
+				m.closeErr = errors.Join(m.closeErr, m.disable(context.Background(), id, false, ""))
 			}
 			m.closeErr = errors.Join(m.closeErr, m.work.Wait(context.Background()))
 			m.removeHostObserver()
@@ -749,4 +773,22 @@ func (m *Manager) log(level, id, code, requestID, operation, phase string) {
 	if m.logs != nil {
 		_ = m.logs.Emit(observability.Event{Level: level, Module: "plugin:" + id, Code: code, RequestID: requestID, Diagnostic: &observability.Diagnostic{Summary: code, Operation: operation}, Fields: map[string]any{"phase": phase, "pluginId": id}})
 	}
+}
+
+// Report only operation labels, timing and correlation; configuration, URLs
+// and credential values are not part of lifecycle diagnostics.
+func (m *Manager) logEnablePhase(id, requestID, phase, status string, duration time.Duration) {
+	if m.logs == nil {
+		return
+	}
+	code := "plugin_enable_phase"
+	if phase == "ready" {
+		code = "plugin_started"
+	}
+	_ = m.logs.Emit(observability.Event{
+		Level: "info", Module: "plugin:" + id, Code: code, RequestID: requestID, Stage: phase,
+		DurationMS: float64(duration) / float64(time.Millisecond),
+		Diagnostic: &observability.Diagnostic{Summary: "Plugin enable: " + phase + " (" + status + ")", Operation: "plugin.enable", Status: status},
+		Fields:     map[string]any{"phase": phase, "pluginId": id},
+	})
 }

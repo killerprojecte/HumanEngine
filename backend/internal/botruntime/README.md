@@ -173,3 +173,31 @@ repeated/other-topic ingress, exact whole payloads, quoted and nonquoted recalls
 required evidence, shutdown/read failures, repair deadlines, unknown transmission,
 and ingress after physical transmission begins. This does not claim all Go
 production-cutover or optional plugin/platform behavior is implemented.
+
+### Stable context windows
+
+The context-window setting selects history independently of model-side cache
+hints. The recent raw-message retention setting keeps its old privacy behavior;
+no separate transcript is kept. Windows preserve the ordered, authorized prefix
+and rotate in chunks at the existing message/byte limits. On a rotation, up to
+four displaced sources can contribute short extractive notes if they still pass
+current authority and fit under the existing byte limit. Only source digests are
+retained in the window, so recall, revision, expiry or retention loss removes
+the notes. No summary generation call or padding is made.
+
+Participation and planning have separate generations. Stable history goes first;
+the current clock, targets, learned evidence, recovered quotes and optional
+older extracts go in the volatile section. If an append leaves too little room
+for those extracts, omitting them will not change the shared history prefix.
+Replyer still receives only the planner-selected history and authorized
+support; selecting a different subset can legitimately lose a hit.
+Ordinary opaque references do not change when a turn's other references change.
+
+Responses sends the initial instruction as the first `developer` item and keeps
+original assistant continuation objects. Chat and custom adapters retain their
+protocol roles. Provider hints are only emitted on known-supported routes;
+compatible routes still get the same history layout without optional hints.
+A measured prefix or an explicitly reported provider read is not an estimate of
+a missing billed counter. Use each provider's observed tool-inclusive cost to
+measure savings. Window limits here are byte/message limits, not a promise of an
+exact tokenizer for every provider.

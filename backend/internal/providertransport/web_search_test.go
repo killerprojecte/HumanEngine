@@ -1,12 +1,14 @@
 package providertransport
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"net/http"
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/killerprojecte/HumanEngine/backend/internal/modelservice"
 )
@@ -48,7 +50,8 @@ func TestPlannerWebSearchUsesOfficialSDKWithoutFallback(t *testing.T) {
 				calls.Add(1)
 				var body struct {
 					Model        string
-					Input        string
+					Input        []struct{ Role, Content string }
+					Instructions *string
 					Store        *bool
 					ToolChoice   string `json:"tool_choice"`
 					MaxToolCalls int    `json:"max_tool_calls"`
@@ -57,7 +60,7 @@ func TestPlannerWebSearchUsesOfficialSDKWithoutFallback(t *testing.T) {
 				err := json.NewDecoder(r.Body).Decode(&body)
 				if err != nil || r.URL.Path != "/v1/responses" || r.Method != http.MethodPost ||
 					!strings.HasPrefix(r.UserAgent(), "OpenAI/Go ") || r.Header.Get("Authorization") != "Bearer configured-fixture" ||
-					body.Model != tc.model || body.Input != "fixture public question" || body.Store == nil || *body.Store ||
+					body.Model != tc.model || body.Instructions != nil || len(body.Input) != 2 || body.Input[0].Role != "developer" || body.Input[1].Role != "user" || body.Input[1].Content != "fixture public question" || body.Store == nil || *body.Store ||
 					body.ToolChoice != "required" || body.MaxToolCalls != 1 || len(body.Tools) != 1 || body.Tools[0].Type != "web_search" {
 					t.Errorf("unexpected provider request %+v, %v", body, err)
 				}
@@ -87,7 +90,10 @@ func TestPlannerWebSearchUsesOfficialSDKWithoutFallback(t *testing.T) {
 			}
 			models := &NativeModels{Client: client, Policy: policy, Providers: map[string]Provider{provider.ID: provider}}
 			t.Cleanup(func() {
-				if err := models.CloseAndWait(t.Context()); err != nil {
+				// Cleanup runs after testing cancels t.Context().
+				ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+				defer cancel()
+				if err := models.CloseAndWait(ctx); err != nil {
 					t.Error(err)
 				}
 			})

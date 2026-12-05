@@ -1,6 +1,7 @@
 package replyplan
 
 import (
+	"crypto/sha256"
 	"encoding/base64"
 	"regexp"
 	"strings"
@@ -22,11 +23,18 @@ type ContextProjection struct {
 	SceneID          string
 	forward, reverse map[string]string
 	counts           map[string]int
+	stable           bool
 }
 
 func NewContextProjection(sceneID string) *ContextProjection {
 	return &ContextProjection{SceneID: sceneID, forward: map[string]string{}, reverse: map[string]string{}, counts: map[string]int{}}
 }
+func NewStableContextProjection(sceneID string) *ContextProjection {
+	p := NewContextProjection(sceneID)
+	p.stable = true
+	return p
+}
+
 func decodeReference(value string) any {
 	// Buffer.from(base64url) accepts ordinary/base64url alphabets, ignores garbage,
 	// stops at padding and tolerates missing padding or an incomplete final sextet.
@@ -70,6 +78,20 @@ func (p *ContextProjection) register(kind, canonical string) (string, error) {
 	key := kind + ":" + canonical
 	if existing, ok := p.forward[key]; ok {
 		return existing, nil
+	}
+	if p.stable && (kind == "m" || kind == "u") {
+		if kind == "m" && strings.HasPrefix(canonical, "ob:s:") && !strings.HasPrefix(canonical, p.SceneID+":m:") {
+			return "", errCode("context_reference_cross_scene")
+		}
+		ref := canonical
+		if !shortReference.MatchString(canonical) {
+			// The separator cannot collide with raw short IDs. Reverse authority
+			// stays local to this turn; no aliases are accepted unless projected.
+			sum := sha256.Sum256([]byte(p.SceneID + "\x00" + key))
+			ref = kind + "~" + base64.RawURLEncoding.EncodeToString(sum[:12])
+		}
+		p.forward[key], p.reverse[kind+":"+ref] = ref, canonical
+		return ref, nil
 	}
 	var candidate any = canonical
 	if kind == "m" && strings.HasPrefix(canonical, "ob:s:") {

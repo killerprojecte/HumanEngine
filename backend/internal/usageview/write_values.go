@@ -143,12 +143,16 @@ func usageArguments(day string, e modelservice.AttemptObservation, prices map[st
 	if e.Completed {
 		cost = priceUsage(c, prices)
 	}
-	var reportedInput, reportedOutput, rateInput float64
+	var reportedInput, reportedOutput, rateInput, rateRead float64
+	rateKnown := c.readKnown
 	if c.reported {
 		reportedInput, reportedOutput = c.input, c.output
 	}
 	if c.readKnown {
-		rateInput = c.input
+		rateInput, rateRead = c.input, c.read
+	} else if u := e.Usage; u != nil && validCount(u.CacheRateInputTokens) &&
+		validCount(u.CacheRateReadTokens) && *u.CacheRateReadTokens <= *u.CacheRateInputTokens {
+		rateInput, rateRead, rateKnown = *u.CacheRateInputTokens, *u.CacheRateReadTokens, true
 	}
 	var ttl [4]float64
 	if c.partition {
@@ -157,9 +161,9 @@ func usageArguments(day string, e modelservice.AttemptObservation, prices map[st
 	return []any{
 		day, e.ModelID, e.ProviderID, e.APIModelName, e.Role,
 		1, c.input, c.output, float64(e.Duration) / 1e6, counter(cost.full), cost.sum,
-		reportedInput, reportedOutput, counter(c.reported), rateInput, c.read, counter(c.readKnown),
-		c.ordinary, c.read, c.write, ttl[0], ttl[1], ttl[2], ttl[3],
-		counter(c.partition), counter(c.readKnown), counter(c.writeKnown), counter(cost.partial),
+		reportedInput, reportedOutput, counter(c.reported), rateInput, rateRead, counter(rateKnown),
+		c.ordinary, rateRead, c.write, ttl[0], ttl[1], ttl[2], ttl[3],
+		counter(c.partition), counter(rateKnown), counter(c.writeKnown), counter(cost.partial),
 		0, counter(c.unknown), cost.input, cost.output, cost.read, cost.write, 0,
 	}
 }

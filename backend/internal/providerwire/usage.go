@@ -39,30 +39,46 @@ func at(v any, path string) (any, bool) {
 	return v, true
 }
 func val(m Object, k string) float64 { n, _ := number(m[k]); return n }
+
+// usageCounter reports whether every supplied alias is valid and agrees.
+// nil with consistent=true means the provider did not report this counter.
+func usageCounter(u Object, paths ...string) (found *float64, consistent bool) {
+	consistent = true
+	for _, p := range paths {
+		v, ok := at(u, p)
+		if !ok {
+			continue
+		}
+		n, ok := count(v)
+		if !ok {
+			consistent = false
+			continue
+		}
+		if found != nil {
+			consistent = consistent && *found == n
+		} else {
+			found = &n
+		}
+	}
+	return
+}
+
 func NormalizeProviderUsage(value any, convention string, embedding bool) Object {
 	u, _ := obj(value)
 	invalid := false
 	read := func(paths ...string) *float64 {
-		var found *float64
-		for _, p := range paths {
-			v, ok := at(u, p)
-			if !ok {
-				continue
-			}
-			n, ok := count(v)
-			if !ok {
-				invalid = true
-				continue
-			}
-			if found != nil && *found != n {
-				invalid = true
-			}
-			if found == nil {
-				x := n
-				found = &x
-			}
+		n, consistent := usageCounter(u, paths...)
+		invalid = invalid || !consistent
+		return n
+	}
+	// Do not pick an arbitrary first alias for an observed cache counter.
+	readExact := func(paths ...string) (*float64, bool) {
+		n, consistent := usageCounter(u, paths...)
+		invalid = invalid || !consistent
+		if !consistent {
+			return nil, false
 		}
-		return found
+		return n, true
 	}
 	ip, op := []string{"input_tokens"}, []string{"output_tokens"}
 	if convention != "anthropic" {
@@ -88,6 +104,10 @@ func NormalizeProviderUsage(value any, convention string, embedding bool) Object
 		}
 		return false
 	}
+	// Rate evidence is deliberately separate from budget/accounting validity:
+	// some relays return a usable read count with missing or bad write details.
+	baseKnown := !invalid
+	var rateRead *float64
 	anth := has("cache_read_input_tokens", "cache_creation_input_tokens", "cache_creation")
 	hasCache := anth || has("input_tokens_details", "prompt_tokens_details", "prompt_cache_hit_tokens", "prompt_cache_miss_tokens")
 	if hasCache {
@@ -102,8 +122,11 @@ func NormalizeProviderUsage(value any, convention string, embedding bool) Object
 		r["rawTokenCounters"] = raw
 		var cached, written *float64
 		if convention == "anthropic" {
-			cached, written = read("cache_read_input_tokens"), read("cache_creation_input_tokens")
-			five, hour := read("cache_creation.ephemeral_5m_input_tokens"), read("cache_creation.ephemeral_1h_input_tokens")
+			cached, _ = readExact("cache_read_input_tokens")
+			var writeConsistent bool
+			written, writeConsistent = readExact("cache_creation_input_tokens")
+			five := read("cache_creation.ephemeral_5m_input_tokens")
+			hour := read("cache_creation.ephemeral_1h_input_tokens")
 			if five != nil {
 				r["cacheWrite5mInputTokens"] = *five
 			}
@@ -119,6 +142,11 @@ func NormalizeProviderUsage(value any, convention string, embedding bool) Object
 			}
 			if input != nil && cached != nil && written != nil {
 				r["inputTokens"] = *input + *cached + *written
+				// Anthropic input_tokens excludes cache buckets. An explicit write
+				// aggregate can still support a rate if only its TTL split is bad.
+				if baseKnown && writeConsistent {
+					rateRead = cached
+				}
 			} else {
 				invalid = true
 			}
@@ -126,7 +154,7 @@ func NormalizeProviderUsage(value any, convention string, embedding bool) Object
 			if anth {
 				invalid = true
 			}
-			cached = read("input_tokens_details.cached_tokens", "prompt_tokens_details.cached_tokens", "prompt_cache_hit_tokens")
+			cached, _ = readExact("input_tokens_details.cached_tokens", "prompt_tokens_details.cached_tokens", "prompt_cache_hit_tokens")
 			written = read("input_tokens_details.cache_write_tokens", "prompt_tokens_details.cache_write_tokens")
 			half, day := read("input_tokens_details.cache_write_tokens_details.ttl_30m_tokens", "prompt_tokens_details.cache_write_tokens_details.ttl_30m_tokens"), read("input_tokens_details.cache_write_tokens_details.ttl_12h_tokens", "prompt_tokens_details.cache_write_tokens_details.ttl_12h_tokens")
 			if half != nil {
@@ -138,7 +166,10 @@ func NormalizeProviderUsage(value any, convention string, embedding bool) Object
 			if written != nil && half != nil && day != nil && *half+*day != *written {
 				invalid = true
 			}
-			miss := read("prompt_cache_miss_tokens")
+			miss, missConsistent := readExact("prompt_cache_miss_tokens")
+			if baseKnown && !anth && cached != nil && *cached <= *input && missConsistent && (miss == nil || *cached+*miss == *input) {
+				rateRead = cached
+			}
 			if miss != nil && cached != nil {
 				if input == nil || *cached+*miss != *input || written != nil && *written != 0 {
 					invalid = true
@@ -193,6 +224,12 @@ func NormalizeProviderUsage(value any, convention string, embedding bool) Object
 			r["cacheKnown"] = false
 		}
 		delete(r, "ordinaryInputTokens")
+		// Retain the observed rate only with a consistent total. These are
+		// measurement fields and are not part of the billed token partition.
+		if rateRead != nil && validCount(sum) && (total == nil || *total == sum) {
+			r["cacheRateInputTokens"] = val(r, "inputTokens")
+			r["cacheRateReadTokens"] = *rateRead
+		}
 	}
 	return r
 }

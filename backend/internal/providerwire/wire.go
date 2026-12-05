@@ -486,6 +486,15 @@ func ExpandContextMessages(messages []Object) ([]Object, error) {
 		if e != nil {
 			return nil, fail("prompt_context_invalid_history")
 		}
+		var volatile []any
+		if raw, ok := m["contextStableRows"]; ok {
+			n, valid := number(raw)
+			if !valid || !validCount(n) || n > float64(len(history)) {
+				return nil, fail("prompt_context_invalid_history")
+			}
+			limit := int(n)
+			history, volatile = history[:limit], history[limit:]
+		}
 		boundaries := sequence(m["contextCacheBoundaries"])
 		if len(boundaries) > 2 {
 			return nil, fail("prompt_context_invalid_history")
@@ -509,6 +518,9 @@ func ExpandContextMessages(messages []Object) ([]Object, error) {
 				_ = tail.Set(k, v)
 			}
 		}
+		if len(volatile) > 0 {
+			_ = tail.Set(field, volatile)
+		}
 		block := func(v any) Object { return Object{"role": "user", "content": jsonString(v)} }
 		if base.Len() > 0 {
 			out = append(out, block(base))
@@ -529,7 +541,7 @@ func ExpandContextMessages(messages []Object) ([]Object, error) {
 	if expanded {
 		index := -1
 		for i, m := range out {
-			if m["role"] == "system" {
+			if role := m["role"]; role == "system" || role == "developer" {
 				index = i
 				break
 			}

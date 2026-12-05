@@ -22,6 +22,7 @@ type digestEntry struct {
 type prefix struct {
 	signature string
 	entries   []digestEntry
+	compacted []digestEntry
 }
 
 // The source runtime constructs these four fields in this exact order.
@@ -214,7 +215,7 @@ func (w *Windows) Select(key string, current []Entry, o Options, authority any, 
 	if used > o.MaxBytes {
 		return fail("prompt_context_message_budget_exhausted")
 	}
-	w.windows.set(key, prefix{signature, append([]digestEntry(nil), all[start:]...)})
+	w.windows.set(key, prefix{signature: signature, entries: append([]digestEntry(nil), all[start:]...)})
 	return append([]Entry{}, current[start:]...), nil
 }
 
@@ -266,7 +267,7 @@ func (b *Boundaries) Prepare(key string, current []Entry, authority any) (*Ticke
 		b.mu.Lock()
 		defer b.mu.Unlock()
 		if current, ok := b.states.get(key); ok && current == state {
-			state.successful = &prefix{signature, all}
+			state.successful = &prefix{signature: signature, entries: all}
 		}
 	}}, nil
 }

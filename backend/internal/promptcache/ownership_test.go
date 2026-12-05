@@ -151,3 +151,31 @@ func TestFailedPreparationPreservesTicketAndCapturedHashes(t *testing.T) {
 		t.Fatalf("old successful prefix revived: %v %v", next, err)
 	}
 }
+
+func TestStableGenerationRotatesOnceAndNeverReplaysRecalledSource(t *testing.T) {
+	var w Windows
+	o := Options{Enabled: true, MaxMessages: 4, RetainMessages: 2, MaxBytes: 8192}
+	assert := func(current, normal, summary []string, authority string) {
+		t.Helper()
+		selected, compacted, _, err := w.SelectGeneration("isolated", rows(current...), o, authority, nil)
+		ids := func(es []Entry) []string {
+			if len(es) == 0 {
+				return nil
+			}
+			out := make([]string, len(es))
+			for i, e := range es {
+				out[i] = e.ID
+			}
+			return out
+		}
+		if err != nil || !reflect.DeepEqual(ids(selected), normal) || !reflect.DeepEqual(ids(compacted), summary) {
+			t.Fatalf("history=%v older=%v err=%v, want %v / %v", ids(selected), ids(compacted), err, normal, summary)
+		}
+	}
+	assert([]string{"a", "b"}, []string{"a", "b"}, nil, "settings-1")
+	assert([]string{"a", "b", "c", "d"}, []string{"a", "b", "c", "d"}, nil, "settings-1")
+	assert([]string{"a", "b", "c", "d", "e"}, []string{"d", "e"}, []string{"a", "b", "c"}, "settings-1")
+	assert([]string{"a", "b", "c", "d", "e", "f"}, []string{"d", "e", "f"}, []string{"a", "b", "c"}, "settings-1")
+	assert([]string{"b", "c", "d", "e", "f", "g"}, []string{"d", "e", "f", "g"}, nil, "settings-1")
+	assert([]string{"b", "c", "d", "e", "f", "g", "h"}, []string{"g", "h"}, nil, "settings-2")
+}

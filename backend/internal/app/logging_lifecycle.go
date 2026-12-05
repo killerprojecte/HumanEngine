@@ -43,7 +43,7 @@ func (a *Application) shutdown(ctx context.Context, closeBorrowed bool) error {
 			return err
 		}
 		a.producersDrained = true
-		emit(a.options.Logs, observability.Event{Level: "info", Module: "app", Code: "app.drained", Message: "Native application owners drained"})
+		emit(a.options.Logs, observability.Event{Level: "info", Module: "app", Code: "app.drained", Diagnostic: &observability.Diagnostic{Summary: "Application owners drained", Operation: "app.shutdown", Status: "completed"}})
 	}
 	if (a.options.ownsLogs || closeBorrowed) && !a.logsFinalized {
 		complete, err := a.finishLogging(ctx)

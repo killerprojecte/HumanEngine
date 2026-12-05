@@ -69,9 +69,9 @@ func (s *Server) serveLearningAdmin(w http.ResponseWriter, r *http.Request, avai
 	ctx := r.Context()
 	owner := s.learningAdmin
 	response := newPublicationResponse(w.Header(), r.Method == "HEAD")
-	report := func(stage string) {
+	report := func(stage string, err error) {
 		if s.logs != nil {
-			_ = s.logs.Emit(observability.Event{Level: "error", Module: "http", Code: "learning_admin.failed", Message: "Learning administration request failed", Stage: stage, RequestID: requestID})
+			_ = s.logs.Emit(observability.Event{Level: "error", Module: "http", Code: "learning_admin.failed", Diagnostic: observability.Failed("Learning administration request failed", "learning.admin", "learning_admin."+stage, err), Stage: stage, RequestID: requestID})
 		}
 		if !response.accepted && ctx.Err() == nil {
 			if r.Method == "HEAD" {
@@ -82,7 +82,7 @@ func (s *Server) serveLearningAdmin(w http.ResponseWriter, r *http.Request, avai
 		}
 	}
 	if !available {
-		report("request_admission")
+		report("request_admission", nil)
 		return
 	}
 
@@ -94,7 +94,7 @@ func (s *Server) serveLearningAdmin(w http.ResponseWriter, r *http.Request, avai
 		// publication across it. Publish only after the action returns.
 		err := owner.publisher.Publish(ctx, func(*sql.Conn) ([]byte, error) { return nil, nil }, func([]byte) error { return nil })
 		if err != nil {
-			report("recovery_readiness")
+			report("recovery_readiness", err)
 			return
 		}
 		var ok bool
@@ -107,7 +107,7 @@ func (s *Server) serveLearningAdmin(w http.ResponseWriter, r *http.Request, avai
 			body = []byte(`{"error":"Batch is unavailable"}`)
 		}
 		if err != nil {
-			report("failure_action")
+			report("failure_action", err)
 			return
 		}
 		if ok {
@@ -136,6 +136,6 @@ func (s *Server) serveLearningAdmin(w http.ResponseWriter, r *http.Request, avai
 		err = errors.Join(err, response.drain(ctx, w))
 	}
 	if err != nil {
-		report("response_publication")
+		report("response_publication", err)
 	}
 }

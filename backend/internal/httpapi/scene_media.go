@@ -114,7 +114,7 @@ func (s *Server) serveSceneMedia(w http.ResponseWriter, r *http.Request, availab
 		case "image_size_limit", "invalid_or_unsupported_image":
 			fail(http.StatusUnsupportedMediaType, err.Error())
 		default:
-			_ = s.logs.Emit(observability.Event{Level: "error", Module: "http", Code: "scene_media.failed", Message: "Scene media read failed", RequestID: requestID})
+			_ = s.logs.Emit(observability.Event{Level: "error", Module: "http", Code: "scene_media.failed", Diagnostic: observability.Failed("Scene media read failed", "scene.media.read", "scene_media.failed", err), RequestID: requestID})
 			fail(http.StatusServiceUnavailable, "image_fetch_unavailable")
 		}
 	}

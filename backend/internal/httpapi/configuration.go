@@ -46,7 +46,7 @@ func (s *Server) serveConfiguration(w http.ResponseWriter, r *http.Request, avai
 	response := newPublicationResponse(w.Header(), r.Method == "HEAD")
 	failure := func(err error) {
 		if s.logs != nil {
-			_ = s.logs.Emit(observability.Event{Level: "error", Module: "http", Code: "configuration.failed", Message: err.Error(), RequestID: requestID})
+			_ = s.logs.Emit(observability.Event{Level: "error", Module: "http", Code: "configuration.failed", Diagnostic: observability.Failed("Configuration request failed", "configuration.request", "configuration.failed", err), RequestID: requestID})
 		}
 		if !response.accepted && r.Context().Err() == nil {
 			// Hono's error handler rejoins authenticated middleware when recovery
@@ -168,7 +168,7 @@ func (s *Server) serveConfiguration(w http.ResponseWriter, r *http.Request, avai
 					if path == "/api/settings" {
 						code = "settings_updated"
 					}
-					_ = s.logs.Emit(observability.Event{Level: "info", Module: "config", Code: code, RequestID: requestID})
+					_ = s.logs.Emit(observability.Event{Level: "info", Module: "config", Code: code, Diagnostic: &observability.Diagnostic{Summary: code, Operation: "configuration.update"}, RequestID: requestID})
 				}
 				if path == "/api/settings" {
 					var b []byte

@@ -30,7 +30,7 @@ func (s *Server) serveProviderReads(w http.ResponseWriter, r *http.Request, avai
 	response := newPublicationResponse(w.Header(), r.Method == "HEAD")
 	fail := func(err error) {
 		if s.logs != nil {
-			_ = s.logs.Emit(observability.Event{Level: "error", Module: "http", Code: "provider_read.failed", Message: "Provider read failed", RequestID: id})
+			_ = s.logs.Emit(observability.Event{Level: "error", Module: "http", Code: "provider_read.failed", Diagnostic: observability.Failed("Provider read failed", "provider.read", "provider_read.failed", err), RequestID: id})
 		}
 		if !response.accepted && r.Context().Err() == nil {
 			if r.Method == "HEAD" {

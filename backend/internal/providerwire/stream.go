@@ -11,7 +11,12 @@ import (
 	"unicode/utf8"
 )
 
-type StreamError struct{ Message, Code string }
+type StreamError struct {
+	Message, Code          string
+	Event, Field           string
+	Frame                  int
+	OutputIndex, PartIndex *int
+}
 
 func (e *StreamError) Error() string { return e.Message }
 func streamFail(m string, codes ...string) {
@@ -19,7 +24,7 @@ func streamFail(m string, codes ...string) {
 	if len(codes) > 0 {
 		code = codes[0]
 	}
-	panic(&StreamError{m, code})
+	panic(&StreamError{Message: m, Code: code})
 }
 func invalid() { streamFail("invalid_provider_stream") }
 func so(v any) map[string]any {
@@ -66,48 +71,51 @@ func appendStream(m map[string]any, k string, v any, progress func()) {
 		progress()
 	}
 }
-func containsStream(final, partial any) bool {
+
+// streamMismatch compares only fields which contribute to visible output or
+// tool identity. Provider annotations, timing and other metadata may change
+// between the streamed and terminal representations.
+func streamMismatch(final, partial any, path string) string {
 	if partial == nil {
-		return true
+		return ""
 	}
 	switch p := partial.(type) {
 	case string:
-		f, ok := final.(string)
-		return ok && prefixJS(f, p)
+		if f, ok := final.(string); ok && prefixJS(f, p) {
+			return ""
+		}
 	case []any:
-		f, ok := final.([]any)
-		if !ok || len(f) < len(p) {
-			return false
-		}
-		for i, v := range p {
-			if !containsStream(f[i], v) {
-				return false
+		if f, ok := final.([]any); ok && len(f) >= len(p) {
+			for i, v := range p {
+				if field := streamMismatch(f[i], v, path); field != "" {
+					return field
+				}
 			}
+			return ""
 		}
-		return true
 	case map[string]any:
-		f, ok := final.(map[string]any)
-		if !ok {
-			return false
-		}
-		for k, v := range p {
-			if k == "status" {
-				continue
-			}
-			switch k {
-			case "id", "call_id", "type", "name", "role":
-				if !reflect.DeepEqual(f[k], v) {
-					return false
-				}
-			default:
-				if !containsStream(f[k], v) {
-					return false
+		if f, ok := final.(map[string]any); ok {
+			for _, key := range []string{"id", "call_id", "type", "name", "role"} {
+				if v, exists := p[key]; exists && !reflect.DeepEqual(f[key], v) {
+					return key
 				}
 			}
+			for _, key := range []string{"arguments", "content", "summary", "text", "refusal"} {
+				if field := streamMismatch(f[key], p[key], key); field != "" {
+					return field
+				}
+			}
+			return ""
 		}
-		return true
+	default:
+		if reflect.DeepEqual(final, partial) {
+			return ""
+		}
 	}
-	return reflect.DeepEqual(final, partial)
+	return path
+}
+func streamConflict(code, field string, index *int) {
+	panic(&StreamError{Message: "invalid_provider_stream", Code: code, Field: field, OutputIndex: index})
 }
 func validateStreamArguments(v any) {
 	defer func() {
@@ -323,7 +331,7 @@ func (r *responsesStream) event(d map[string]any) map[string]any {
 	if t == "response.created" || t == "response.in_progress" || t == "response.completed" {
 		res := so(d["response"])
 		if r.hasID && !reflect.DeepEqual(r.id, res["id"]) {
-			invalid()
+			streamConflict("provider_stream_identity_mismatch", "response.id", nil)
 		}
 		r.id = res["id"]
 		_, r.hasID = res["id"]
@@ -335,8 +343,11 @@ func (r *responsesStream) event(d map[string]any) map[string]any {
 		}
 		output := sl(res["output"])
 		for i, partial := range r.items {
-			if i >= len(output) || !containsStream(output[i], partial) {
-				invalid()
+			if i >= len(output) {
+				streamConflict("provider_stream_snapshot_conflict", "output", &i)
+			}
+			if field := streamMismatch(output[i], partial, "output"); field != "" {
+				streamConflict("provider_stream_snapshot_conflict", field, &i)
 			}
 		}
 		for i, raw := range output {
@@ -354,8 +365,13 @@ func (r *responsesStream) event(d map[string]any) map[string]any {
 	if t == "response.output_item.added" || t == "response.output_item.done" {
 		i := si(d["output_index"])
 		item := so(d["item"])
-		if prev := r.items[i]; prev != nil && (strings.HasSuffix(t, ".added") || !containsStream(item, prev)) {
-			invalid()
+		if prev := r.items[i]; prev != nil {
+			if strings.HasSuffix(t, ".added") {
+				streamConflict("provider_stream_snapshot_conflict", "output_index", &i)
+			}
+			if field := streamMismatch(item, prev, "output"); field != "" {
+				streamConflict("provider_stream_snapshot_conflict", field, &i)
+			}
 		}
 		r.items[i] = item
 		r.observe(i, item)
@@ -376,10 +392,10 @@ func (r *responsesStream) event(d map[string]any) map[string]any {
 	i := si(d["output_index"])
 	item := r.items[i]
 	if item == nil {
-		invalid()
+		streamFail("invalid_provider_stream", "provider_stream_missing_item")
 	}
 	if id, ok := d["item_id"]; ok && !reflect.DeepEqual(item["id"], id) {
-		invalid()
+		streamConflict("provider_stream_identity_mismatch", "item_id", &i)
 	}
 	if added || partDone {
 		k, indexKey := "content", "content_index"
@@ -392,13 +408,16 @@ func (r *responsesStream) event(d map[string]any) map[string]any {
 		}
 		idx := si(d[indexKey])
 		if partDone {
-			if idx >= len(parts) || !containsStream(d["part"], parts[idx]) {
-				invalid()
+			if idx >= len(parts) {
+				streamConflict("provider_stream_missing_part", indexKey, &i)
+			}
+			if field := streamMismatch(d["part"], parts[idx], k); field != "" {
+				streamConflict("provider_stream_snapshot_conflict", field, &i)
 			}
 			parts[idx] = so(d["part"])
 		} else {
 			if idx != len(parts) {
-				invalid()
+				streamFail("invalid_provider_stream", "provider_stream_missing_part")
 			}
 			parts = append(parts, so(d["part"]))
 		}
@@ -409,7 +428,7 @@ func (r *responsesStream) event(d map[string]any) map[string]any {
 			parts := sl(item[field[0]])
 			idx := si(d[field[2]])
 			if idx >= len(parts) {
-				invalid()
+				streamFail("invalid_provider_stream", "provider_stream_missing_part")
 			}
 			target = so(parts[idx])
 		}
@@ -419,8 +438,8 @@ func (r *responsesStream) event(d map[string]any) map[string]any {
 			if !exists {
 				partial = streamUndefined{}
 			}
-			if !containsStream(v, partial) {
-				invalid()
+			if key := streamMismatch(v, partial, field[1]); key != "" {
+				streamConflict("provider_stream_snapshot_conflict", key, &i)
 			}
 			target[field[1]] = ss(v)
 		} else {
@@ -435,6 +454,8 @@ const streamByteLimit = 8 * 1024 * 1024
 
 type streamReduction struct {
 	protocol  string
+	frames    int
+	lastEvent string
 	chat      chatStream
 	responses responsesStream
 }
@@ -453,6 +474,27 @@ func newStreamReduction(protocol string, progress func(string)) streamReduction 
 }
 
 func (s *streamReduction) event(name, payload string) map[string]any {
+	s.frames++
+	var data Object
+	defer func() {
+		if cause := recover(); cause != nil {
+			if e, ok := cause.(*StreamError); ok {
+				e.Frame = s.frames
+				e.Event = safeStreamEvent(data["type"])
+				if s.protocol == "openai-chat" {
+					e.Event = "chat.chunk"
+				}
+				if e.OutputIndex == nil {
+					e.OutputIndex = diagnosticIndex(data["output_index"])
+				}
+				e.PartIndex = diagnosticIndex(data["content_index"])
+				if e.PartIndex == nil {
+					e.PartIndex = diagnosticIndex(data["summary_index"])
+				}
+			}
+			panic(cause)
+		}
+	}()
 	if name == "error" {
 		streamFail("provider_stream_error", "provider_stream_upstream_error")
 	}
@@ -467,14 +509,28 @@ func (s *streamReduction) event(name, payload string) map[string]any {
 		streamFail("invalid_provider_stream", "provider_stream_invalid_json")
 	}
 	parsed := so(raw)
+	data = parsed
+	s.lastEvent = safeStreamEvent(parsed["type"])
+	if s.protocol == "openai-chat" {
+		s.lastEvent = "chat.chunk"
+	}
 	if s.protocol == "openai-chat" {
 		s.chat.event(parsed)
 		return nil
 	}
-	if name != "" && parsed["type"] != name {
+	// Some gateways explicitly use the default SSE "message" envelope.
+	// The payload still must identify the Responses event; explicit named
+	// events cannot claim a different payload type.
+	payloadType, _ := parsed["type"].(string)
+	defaultEnvelope := name == "message" && (strings.HasPrefix(payloadType, "response.") || payloadType == "error")
+	if name != "" && !defaultEnvelope && payloadType != name {
 		streamFail("invalid_provider_stream", "provider_stream_event_mismatch")
 	}
 	return s.responses.event(parsed)
+}
+
+func (s *streamReduction) terminalFailure(message, code string) {
+	panic(&StreamError{Message: message, Code: code, Frame: s.frames, Event: s.lastEvent})
 }
 
 func recoverStream(result *map[string]any, err *error) {
@@ -483,7 +539,7 @@ func recoverStream(result *map[string]any, err *error) {
 		if e, ok := p.(*StreamError); ok {
 			*err = e
 		} else {
-			*err = &StreamError{"provider_stream_error", "provider_stream_transport_error"}
+			*err = &StreamError{Message: "provider_stream_error", Code: "provider_stream_transport_error"}
 		}
 	}
 }
@@ -585,9 +641,9 @@ func ReadStream(body io.ReadCloser, protocol string, progress func(string)) (res
 				if len(pending) > 0 {
 					streamFail("provider_stream_error", "provider_stream_invalid_utf8")
 				}
-				streamFail("incomplete_model_response")
+				reduction.terminalFailure("incomplete_model_response", "incomplete_model_response")
 			}
-			streamFail("provider_stream_error", "provider_stream_transport_error")
+			reduction.terminalFailure("provider_stream_error", "provider_stream_transport_error")
 		}
 	}
 	return result, nil
@@ -639,3 +695,28 @@ func streamPlainValue(v any) any {
 }
 
 type streamUndefined struct{}
+
+func diagnosticIndex(value any) *int {
+	n, ok := value.(float64)
+	if !ok || n < 0 || n >= 65536 || math.Trunc(n) != n {
+		return nil
+	}
+	i := int(n)
+	return &i
+}
+
+func safeStreamEvent(value any) string {
+	s, _ := value.(string)
+	switch s {
+	case "error", "response.created", "response.in_progress", "response.completed", "response.failed", "response.incomplete",
+		"response.output_item.added", "response.output_item.done", "response.content_part.added", "response.content_part.done",
+		"response.output_text.delta", "response.output_text.done", "response.refusal.delta", "response.refusal.done",
+		"response.function_call_arguments.delta", "response.function_call_arguments.done",
+		"response.reasoning_text.delta", "response.reasoning_text.done",
+		"response.reasoning_summary_part.added", "response.reasoning_summary_part.done",
+		"response.reasoning_summary_text.delta", "response.reasoning_summary_text.done":
+		return s
+	default:
+		return ""
+	}
+}

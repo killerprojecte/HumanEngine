@@ -24,7 +24,7 @@ func (a *Application) observeNativeSticker(observation botruntime.NativeInlineOb
 			}
 			if first == nil {
 				first = err
-				emit(a.options.Logs, observability.Event{Level: "warn", Module: "media", Code: "media.intake_unavailable", Message: "Native sticker intake failed", SceneID: scene})
+				emit(a.options.Logs, observability.Event{Level: "warn", Module: "media", Code: "media.intake_unavailable", Diagnostic: observability.Failed("Sticker intake failed", "media.sticker.intake", "media_intake_unavailable", err), SceneID: scene})
 			}
 		}
 		return first

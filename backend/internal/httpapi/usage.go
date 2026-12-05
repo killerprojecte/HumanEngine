@@ -28,7 +28,7 @@ func (s *Server) serveUsage(w http.ResponseWriter, r *http.Request, available bo
 	response := newPublicationResponse(w.Header(), r.Method == "HEAD")
 	fail := func(err error) {
 		if s.logs != nil {
-			_ = s.logs.Emit(observability.Event{Level: "error", Module: "http", Code: "usage.failed", Message: "Usage read failed", RequestID: id})
+			_ = s.logs.Emit(observability.Event{Level: "error", Module: "http", Code: "usage.failed", Diagnostic: observability.Failed("Usage read failed", "usage.read", "usage.failed", err), RequestID: id})
 		}
 		if !response.accepted && r.Context().Err() == nil {
 			if r.Method == "HEAD" {

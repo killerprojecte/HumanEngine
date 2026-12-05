@@ -27,43 +27,43 @@ func (s *Server) serveMemoryWrite(w http.ResponseWriter, r *http.Request, availa
 	if r.Method == http.MethodPatch {
 		operation = "update"
 	}
-	fail := func() {
+	fail := func(err error) {
 		if s.logs != nil {
-			_ = s.logs.Emit(observability.Event{Level: "error", Module: "http", Code: "memory." + operation + ".failed", Message: "Memory write failed", RequestID: requestID})
+			_ = s.logs.Emit(observability.Event{Level: "error", Module: "http", Code: "memory." + operation + ".failed", Diagnostic: observability.Failed("Memory write failed", "memory.write", "memory."+operation+".failed", err), RequestID: requestID})
 		}
 		if ctx.Err() == nil {
 			habitError(w, 503, "Request failed; inspect server diagnostics", requestID)
 		}
 	}
 	if !available {
-		fail()
+		fail(nil)
 		return
 	}
 	if err := s.authority.Publish(ctx, s.main, func(*sql.Conn) ([]byte, error) { return nil, nil }, func([]byte) error { return nil }); err != nil {
-		fail()
+		fail(err)
 		return
 	}
 	w.Header().Set("Cache-Control", "no-store")
 	w.Header().Set("X-Content-Type-Options", "nosniff")
 	if !habitJSONContentType.MatchString(r.Header.Get("Content-Type")) {
-		fail()
+		fail(nil)
 		return
 	}
 	raw, err := io.ReadAll(r.Body)
 	if err != nil {
-		fail()
+		fail(err)
 		return
 	}
 	if !utf8.Valid(raw) {
 		raw, err = unicode.UTF8.NewDecoder().Bytes(raw)
 		if err != nil {
-			fail()
+			fail(err)
 			return
 		}
 	}
 	value, err := jsjson.ParseBytes(raw)
 	if err != nil {
-		fail()
+		fail(err)
 		return
 	}
 	response := newPublicationResponse(w.Header(), false)
@@ -76,7 +76,7 @@ func (s *Server) serveMemoryWrite(w http.ResponseWriter, r *http.Request, availa
 	if response.accepted {
 		_ = response.drain(ctx, w)
 	} else if err != nil {
-		fail()
+		fail(err)
 	}
 }
 

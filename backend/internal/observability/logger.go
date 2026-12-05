@@ -16,6 +16,7 @@ import (
 var ErrClosed = errors.New("log_writer_closed")
 
 type Event struct {
+	Diagnostic *Diagnostic    `json:"-"`
 	ID         string         `json:"id"`
 	At         time.Time      `json:"at"`
 	Level      string         `json:"level"`
@@ -96,21 +97,27 @@ func (l *Logger) Emit(e Event) error {
 		}
 	}
 	e.Fields = nil
-	data, err := json.Marshal(struct {
-		Event
-		Fields json.RawMessage `json:"fields,omitempty"`
-	}{Event: e, Fields: fields})
-	if err != nil {
-		l.encodingFailed()
-		return fmt.Errorf("encode diagnostic %s: %w", e.Code, err)
-	}
 	retained, retainedLevel, err := retainedProjection(e, fields)
 	if err != nil {
 		l.encodingFailed()
 		return fmt.Errorf("encode retained diagnostic %s: %w", e.Code, err)
 	}
-	entry := queued{json: append(data, '\n')}
+	entry := queued{json: retained}
+	if e.Diagnostic == nil {
+		data, err := json.Marshal(struct {
+			Event
+			Fields json.RawMessage `json:"fields,omitempty"`
+		}{Event: e, Fields: fields})
+		if err != nil {
+			l.encodingFailed()
+			return fmt.Errorf("encode diagnostic %s: %w", e.Code, err)
+		}
+		entry.json = append(data, '\n')
+	}
 	if l.humanSink != nil {
+		if e.Diagnostic != nil {
+			e.Message = e.Diagnostic.Summary
+		}
 		entry.human = []byte(renderSnapshot(e, fields) + "\n")
 	}
 	l.mu.Lock()

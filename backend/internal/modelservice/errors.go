@@ -1,6 +1,7 @@
 package modelservice
 
 import (
+	"errors"
 	"strconv"
 	"strings"
 	"sync/atomic"
@@ -10,13 +11,16 @@ import (
 // wrapping one, matching its message, or exposing a status field grants no retry.
 // Causes and retained failures never appear in its public text or JSON.
 type ModelError struct {
-	Code         string   `json:"code"`
-	Status       *int     `json:"status,omitempty"`
-	Retryable    bool     `json:"retryable"`
-	RetryAfterMS *float64 `json:"retryAfterMs,omitempty"`
-	cause        error
-	failures     []error
-	handled      atomic.Bool
+	Code           string   `json:"code"`
+	Status         *int     `json:"status,omitempty"`
+	Retryable      bool     `json:"retryable"`
+	RetryAfterMS   *float64 `json:"retryAfterMs,omitempty"`
+	cause          error
+	failures       []error
+	streamLocation StreamLocation
+	handled        atomic.Bool
+	reported       atomic.Bool
+	systemCode     string
 }
 
 func NewError(code string, status *int, retryable bool) *ModelError {
@@ -78,7 +82,13 @@ func BuiltinNetworkFailure(code, ownCauseCode string, cause error) *ModelError {
 		}
 		return false
 	}
-	return withCause(NewError("provider_request_failed", nil, transient(code) || transient(ownCauseCode)), cause)
+	e := withCause(NewError("provider_request_failed", nil, transient(code) || transient(ownCauseCode)), cause)
+	if transient(code) {
+		e.systemCode = code
+	} else if transient(ownCauseCode) {
+		e.systemCode = ownCauseCode
+	}
+	return e
 }
 
 type streamCause string
@@ -87,11 +97,21 @@ func (e streamCause) Error() string { return string(e) }
 
 // BuiltinStreamFailure retains only core wire classifications, never the error
 // message or provider payload.
-func BuiltinStreamFailure(code, causeCode string) *ModelError {
+type StreamLocation struct {
+	Event, Field           string
+	Frame                  int
+	OutputIndex, PartIndex *int
+}
+
+func BuiltinStreamFailure(code, causeCode string, locations ...StreamLocation) *ModelError {
 	e := NewError(code, nil, false)
 	switch causeCode {
-	case "invalid_provider_stream", "incomplete_model_response", "provider_response_too_large", "provider_stream_error", "provider_stream_invalid_json", "provider_stream_protocol_mismatch", "provider_stream_event_mismatch", "provider_stream_upstream_error", "provider_stream_transport_error", "provider_stream_invalid_utf8":
+	case "invalid_provider_stream", "incomplete_model_response", "provider_response_too_large", "provider_stream_error", "provider_stream_invalid_json", "provider_stream_protocol_mismatch", "provider_stream_event_mismatch", "provider_stream_upstream_error", "provider_stream_transport_error", "provider_stream_invalid_utf8",
+		"provider_stream_identity_mismatch", "provider_stream_snapshot_conflict", "provider_stream_missing_item", "provider_stream_missing_part":
 		e.cause = streamCause(causeCode)
+		if len(locations) != 0 {
+			e.streamLocation = locations[0]
+		}
 	}
 	return e
 }
@@ -115,4 +135,15 @@ func StopsFallback(err error) bool {
 }
 func cancelled(cause error) *ModelError {
 	return withCause(NewError("request_cancelled", nil, false), cause)
+}
+
+// ReportedFailure is for log correlation only, not retry or admission policy.
+func ReportedFailure(err error) bool {
+	for err != nil {
+		if e, ok := err.(*ModelError); ok && e.reported.Load() {
+			return true
+		}
+		err = errors.Unwrap(err)
+	}
+	return false
 }

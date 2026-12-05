@@ -85,6 +85,8 @@ func (o *Owner) NewContextual(compare func(string, string) (int, error)) (*conte
 			}
 			status := "completed"
 			switch e.Status {
+			case "queued":
+				status = "queued"
 			case "running":
 				status = "started"
 			case "failed":
@@ -98,7 +100,11 @@ func (o *Owner) NewContextual(compare func(string, string) (int, error)) (*conte
 			if e.Committed {
 				fields["counts"] = map[string]any{"committedWrites": 1}
 			}
-			_ = o.d.Logs.Emit(observability.Event{Level: level, Module: "learning", Code: "contextual_learning_" + e.Status, Message: "contextual_learning_" + e.Status, Stage: "learning.contextual", Fields: fields})
+			d := &observability.Diagnostic{Summary: "Contextual learning: " + e.Status, Operation: "learning.contextual", Status: status}
+			if status == "failed" {
+				d.Failure = observability.Classify(e.Reason, e.Cause)
+			}
+			_ = o.d.Logs.Emit(observability.Event{Level: level, Module: "learning", Code: "contextual_learning_" + e.Status, Diagnostic: d, SceneID: e.SceneID, Stage: "learning.contextual", Fields: fields})
 		},
 	})
 }

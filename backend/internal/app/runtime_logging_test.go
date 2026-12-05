@@ -101,3 +101,58 @@ func TestLoggingFailurePriorityAndDiagnosticsSurviveFileDelivery(t *testing.T) {
 		}
 	}
 }
+
+func TestStreamFailureHasOneErrorAndLinkedSummaries(t *testing.T) {
+	output := new(applicationLogBuffer)
+	logs := observability.NewStoreLogger(observability.StoreLoggerOptions{Database: ":memory:", Registry: logdelivery.NewRegistry(output)})
+	a := &Application{options: Options{Logs: logs}}
+	outputIndex, partIndex := 0, 2
+	a.observeModel(modelservice.Event{
+		Kind: "failed", ModelID: "model-1", ProviderID: "gateway-1", Role: "planner", Stage: "plan", TurnID: "turn-1", SceneID: "scene-1",
+		Protocol: "openai-responses", Code: "provider_stream_invalid", StreamCauseCode: "provider_stream_missing_part",
+		StreamLocation: modelservice.StreamLocation{Frame: 7, Event: "response.output_text.delta", Field: "content", OutputIndex: &outputIndex, PartIndex: &partIndex},
+	})
+	for _, stage := range []string{"planner", "turn"} {
+		a.observeRuntime(botruntime.Event{SceneID: "scene-1", TurnID: "turn-1", Stage: stage, Status: "failed", FailureCode: "provider_stream_invalid", Cause: errors.New("raw synthetic provider payload")})
+	}
+	if err := logs.Close(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	got := output.snapshot()
+	for _, want := range []string{"SSE frame #7", "response.output_text.delta", "output_index=0", "part_index=2", "field=content", `"providerId":"gateway-1"`, `"stage":"plan"`} {
+		if !strings.Contains(got, want) {
+			t.Fatalf("missing %s in %s", want, got)
+		}
+	}
+	if strings.Count(got, `"level":"error"`) != 1 || strings.Count(got, `"turnId":"turn-1"`) != 2 || strings.Contains(got, "raw synthetic provider payload") {
+		t.Fatalf("diagnostic failed: %s", got)
+	}
+	var retained []struct {
+		Code    string `json:"code"`
+		Level   string `json:"level"`
+		Status  string `json:"status"`
+		TurnID  string `json:"turnId"`
+		Message string `json:"message"`
+		Root    struct {
+			Code   string `json:"errorCode"`
+			Detail string `json:"errorMessage"`
+		} `json:"rootCause"`
+	}
+	if err := json.Unmarshal(logs.RetainedJSON(), &retained); err != nil {
+		t.Fatal(err)
+	}
+	// The Logs page matches status exactly when the Failed filter is selected.
+	var matches int
+	for _, row := range retained {
+		if row.Status != "failed" {
+			continue
+		}
+		matches++
+		if row.Code != "model.failed" || row.Level != "error" || row.TurnID != "turn-1" || row.Root.Code != "provider_stream_missing_part" || !strings.Contains(row.Root.Detail, "SSE frame #7") || strings.Contains(row.Message, "SSE frame") {
+			t.Errorf("unexpected failed log: %+v", row)
+		}
+	}
+	if matches != 1 {
+		t.Fatalf("Failed filter should find just the root cause: %+v", retained)
+	}
+}

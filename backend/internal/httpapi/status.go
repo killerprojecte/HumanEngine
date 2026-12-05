@@ -86,8 +86,8 @@ func (s *Server) statusConfiguration(ctx context.Context, q *sql.Conn, result *s
 }
 func (s *Server) serveRuntimeStatus(w http.ResponseWriter, r *http.Request, available bool, id string) {
 	response := newPublicationResponse(w.Header(), r.Method == "HEAD")
-	fail := func() {
-		_ = s.logs.Emit(observability.Event{Level: "error", Module: "http", Code: "status.failed", Message: "Status read failed", RequestID: id})
+	fail := func(err error) {
+		_ = s.logs.Emit(observability.Event{Level: "error", Module: "http", Code: "status.failed", Diagnostic: observability.Failed("Status read failed", "status.read", "status.failed", err), RequestID: id})
 		if !response.accepted && r.Context().Err() == nil {
 			if r.Method == "HEAD" {
 				w.WriteHeader(503)
@@ -97,7 +97,7 @@ func (s *Server) serveRuntimeStatus(w http.ResponseWriter, r *http.Request, avai
 		}
 	}
 	if !available {
-		fail()
+		fail(nil)
 		return
 	}
 	owner := s.runtimeStatus
@@ -109,7 +109,7 @@ func (s *Server) serveRuntimeStatus(w http.ResponseWriter, r *http.Request, avai
 		return nil, s.statusConfiguration(r.Context(), q, &result)
 	}, func([]byte) error { return nil })
 	if err != nil {
-		fail()
+		fail(err)
 		return
 	}
 	var body []byte
@@ -129,12 +129,12 @@ func (s *Server) serveRuntimeStatus(w http.ResponseWriter, r *http.Request, avai
 		// Never call external getters under database publication or runtime locks.
 		result.Adapters, err = owner.runtime.AdapterStatuses(r.Context())
 		if err != nil {
-			fail()
+			fail(err)
 			return
 		}
 		body, err = json.Marshal(result)
 		if err != nil {
-			fail()
+			fail(err)
 			return
 		}
 	}
@@ -147,6 +147,6 @@ func (s *Server) serveRuntimeStatus(w http.ResponseWriter, r *http.Request, avai
 		err = errors.Join(err, response.drain(r.Context(), w))
 	}
 	if err != nil {
-		fail()
+		fail(err)
 	}
 }

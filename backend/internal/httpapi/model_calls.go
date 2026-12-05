@@ -28,7 +28,7 @@ func (s *Server) serveModelCalls(w http.ResponseWriter, r *http.Request, availab
 	response := newPublicationResponse(w.Header(), r.Method == "HEAD")
 	fail := func(err error) {
 		if s.logs != nil {
-			_ = s.logs.Emit(observability.Event{Level: "error", Module: "http", Code: "model_calls.failed", Message: "Model-call history read failed", RequestID: id})
+			_ = s.logs.Emit(observability.Event{Level: "error", Module: "http", Code: "model_calls.failed", Diagnostic: observability.Failed("Model call history read failed", "model_calls.read", "model_calls.failed", err), RequestID: id})
 		}
 		if !response.accepted && r.Context().Err() == nil {
 			if r.Method == "HEAD" {

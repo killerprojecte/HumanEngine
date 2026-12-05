@@ -43,8 +43,8 @@ func sceneReadRoute(r *http.Request, path string) (string, string) {
 
 func (s *Server) serveSceneRead(w http.ResponseWriter, r *http.Request, available bool, id, sceneID, operation string) {
 	response := newPublicationResponse(w.Header(), r.Method == "HEAD")
-	fail := func(stage string) {
-		_ = s.logs.Emit(observability.Event{Level: "error", Module: "http", Code: "scene_" + operation + ".failed", Message: "Scene read failed", RequestID: id, Stage: stage})
+	fail := func(stage string, err error) {
+		_ = s.logs.Emit(observability.Event{Level: "error", Module: "http", Code: "scene_" + operation + ".failed", Diagnostic: observability.Failed("Scene read failed", "scene.read", "scene_"+operation+"."+stage, err), RequestID: id, SceneID: sceneID, Stage: stage})
 		if !response.accepted && r.Context().Err() == nil {
 			if r.Method == "HEAD" {
 				w.WriteHeader(503)
@@ -54,14 +54,14 @@ func (s *Server) serveSceneRead(w http.ResponseWriter, r *http.Request, availabl
 		}
 	}
 	if !available {
-		fail("unavailable")
+		fail("unavailable", nil)
 		return
 	}
 	ctx := r.Context()
 	owner := s.runtimeStatus
 	sqlID, err := jsjson.UTF8Text(sceneID)
 	if err != nil {
-		fail("invalid_scene_id")
+		fail("invalid_scene_id", err)
 		return
 	}
 	err = publishSceneRead(ctx, owner.publisher, operation == "history", func() (sceneReadSnapshot, error) {
@@ -80,7 +80,7 @@ func (s *Server) serveSceneRead(w http.ResponseWriter, r *http.Request, availabl
 		if errors.Is(err, errSceneReadStale) {
 			stage = "stale_snapshot"
 		}
-		fail(stage)
+		fail(stage, err)
 	}
 }
 

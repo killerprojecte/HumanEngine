@@ -9,6 +9,7 @@ import (
 	"github.com/killerprojecte/HumanEngine/backend/internal/jsjson"
 	"github.com/killerprojecte/HumanEngine/backend/internal/knowledge"
 	"github.com/killerprojecte/HumanEngine/backend/internal/modelread"
+	"github.com/killerprojecte/HumanEngine/backend/internal/modelservice"
 	"github.com/killerprojecte/HumanEngine/backend/internal/observability"
 	"github.com/killerprojecte/HumanEngine/backend/internal/providertransport"
 	"github.com/killerprojecte/HumanEngine/backend/internal/recovery"
@@ -73,7 +74,7 @@ func NewSemanticRuntime(d SemanticRuntimeDependencies) (*SemanticRuntime, error)
 	d.Memory.Dirty = d.Maintenance.Notify
 	d.Memory.DirtyInSession = d.Maintenance.NotifyInSession
 	d.Memory.Log = func(level, category, message string) {
-		_ = d.Logs.Emit(observability.Event{Level: level, Module: category, Code: message, Message: message})
+		_ = d.Logs.Emit(observability.Event{Level: level, Module: category, Code: message, Diagnostic: &observability.Diagnostic{Summary: message, Operation: "memory.runtime"}})
 	}
 	memory, e := New(d.Memory)
 	if e != nil {
@@ -151,18 +152,31 @@ func (r *SemanticRuntime) Commit(ctx context.Context, s *semantic.Input, proposa
 	})
 }
 func (r *SemanticRuntime) Event(e semantic.Event) {
+	level := "info"
+	d := &observability.Diagnostic{Summary: "Semantic memory: " + e.Status, Operation: "memory.semantic", Status: e.Status}
+	if e.Status == "finished" {
+		d.Status = "completed"
+	}
+	if e.Status == "abandoned" {
+		level = "warn"
+		if modelservice.ReportedFailure(e.Cause) {
+			d.Summary, d.Status, d.Reference = "Semantic memory model request failed; see the root error for this turn.", "", true
+		} else {
+			d = observability.Failed("Semantic memory work abandoned", d.Operation, "semantic_"+e.Stage+"_failed", e.Cause)
+		}
+	}
 	fields := map[string]any{}
 	if e.Reason != "" {
 		fields["reason"] = e.Reason
 	}
-	_ = r.logs.Emit(observability.Event{Level: "info", Module: "memory", Code: "semantic_" + e.Status, Message: "semantic_" + e.Status, SceneID: e.SceneID, Fields: fields})
+	_ = r.logs.Emit(observability.Event{Level: level, Module: "memory", Code: "semantic_" + e.Status, Diagnostic: d, SceneID: e.SceneID, Stage: e.Stage, TurnID: e.TurnID, Fields: fields})
 }
 func (r *SemanticRuntime) ConfigureSemantic(ctx context.Context) error {
 	return r.Learning.Configure(ctx, nil)
 }
 func (r *SemanticRuntime) CancelScene(scene string) { r.Learning.CancelScene(scene) }
 func (r *SemanticRuntime) notificationFailure() {
-	_ = r.logs.Emit(observability.Event{Level: "info", Module: "memory", Code: "semantic_notification_unavailable", Message: "semantic_notification_unavailable"})
+	_ = r.logs.Emit(observability.Event{Level: "info", Module: "memory", Code: "semantic_notification_unavailable", Diagnostic: &observability.Diagnostic{Summary: "Semantic memory notification unavailable", Operation: "memory.notification"}})
 }
 
 type semanticQueued struct {

@@ -3,6 +3,7 @@ package app
 import (
 	"context"
 	"errors"
+	"fmt"
 	"github.com/killerprojecte/HumanEngine/backend/internal/contextuallearning"
 	"github.com/killerprojecte/HumanEngine/backend/internal/mediatasks"
 	"net/http"
@@ -206,7 +207,7 @@ func assemble(ctx context.Context, owners Owners, options Options, collator *top
 		return app, e
 	}
 	experienceExtension, binding, e := app.ExperienceHints.ComposeLifecycle(botruntime.Extension{PlannerContextData: app.experiencePlanner}, func(code string, _ error) {
-		emit(options.Logs, observability.Event{Level: "info", Module: "memory", Code: code, Message: code})
+		emit(options.Logs, observability.Event{Level: "info", Module: "memory", Code: code, Diagnostic: &observability.Diagnostic{Summary: code, Operation: "memory.maintenance"}})
 	})
 	if e != nil {
 		return app, e
@@ -360,7 +361,7 @@ func assemble(ctx context.Context, owners Owners, options Options, collator *top
 			if ctx.Err() != nil {
 				return app, ctx.Err()
 			}
-			emit(options.Logs, observability.Event{Level: "error", Module: "plugin", Code: "local_load_failed", Message: "Local plugin failed to load", Fields: map[string]any{"operation": "plugin.load", "phase": "import"}})
+			emit(options.Logs, observability.Event{Level: "error", Module: "plugin", Code: "local_load_failed", Diagnostic: observability.Failed("Local plugin failed to load", "plugin.load", "plugin_import_failed", err), Fields: map[string]any{"phase": "import"}})
 		}
 	}
 	// No ingress is enabled before every consumer and shutdown owner is installed.
@@ -371,7 +372,7 @@ func assemble(ctx context.Context, owners Owners, options Options, collator *top
 		return app, err
 	}
 	app.Maintenance.Start()
-	emit(options.Logs, observability.Event{Level: "info", Module: "app", Code: "app.safe_graph_started", Message: "Safe native application graph started; remaining migration scope is explicit"})
+	emit(options.Logs, observability.Event{Level: "info", Module: "app", Code: "app.safe_graph_started", Diagnostic: &observability.Diagnostic{Summary: "Application started", Operation: "app.start", Status: "completed"}})
 	return app, nil
 }
 func (a *Application) LearningSettingsChanged(ctx context.Context) error {
@@ -488,9 +489,9 @@ func (a *Application) drainProducers(ctx context.Context) error {
 		}{"diagnostics", a.Diagnostics.CloseAndWait})
 	}
 	for _, stage := range stages {
-		emit(a.options.Logs, observability.Event{Level: "info", Module: "app", Code: "app.shutdown_wait", Stage: stage.name, Message: "Waiting for native owner drain"})
+		emit(a.options.Logs, observability.Event{Level: "info", Module: "app", Code: "app.shutdown_wait", Stage: stage.name, Diagnostic: &observability.Diagnostic{Summary: "Waiting for application owner to drain", Operation: "app.shutdown", Status: "started"}})
 		if err := stage.close(ctx); err != nil {
-			emit(a.options.Logs, observability.Event{Level: "error", Module: "app", Code: "app.shutdown_incomplete", Stage: stage.name, Message: "Physical owner remains; installation retained"})
+			emit(a.options.Logs, observability.Event{Level: "error", Module: "app", Code: "app.shutdown_incomplete", Stage: stage.name, Diagnostic: observability.Failed("Application shutdown did not drain", "app.shutdown", "app_shutdown_owner_not_drained", err)})
 			return err
 		}
 	}
@@ -512,6 +513,8 @@ func (a *Application) observeModel(e modelservice.Event) {
 		level = "warn"
 	}
 	fields := map[string]any{"modelId": e.ModelID, "candidateIndex": e.Index, "attempt": e.Attempt, "reason": e.Code}
+	d := &observability.Diagnostic{Summary: "Model request: " + e.Kind, Operation: "model.request"}
+	var failure *observability.Failure
 	if e.MaxAttempts != 0 {
 		fields["maxAttempts"] = e.MaxAttempts
 		fields["timeoutMs"] = e.TimeoutMS
@@ -519,19 +522,75 @@ func (a *Application) observeModel(e modelservice.Event) {
 	if e.Kind == "retry" {
 		fields["delayMs"] = e.DelayMS
 	}
-	if e.StreamCauseCode != "" {
-		fields["causeCode"] = e.StreamCauseCode
+	if e.ProviderID != "" {
+		fields["providerId"] = e.ProviderID
 	}
-	emit(a.options.Logs, observability.Event{Level: level, Module: "model", Code: "model." + e.Kind, Message: e.Kind, Fields: fields})
+	if e.Role != "" {
+		fields["role"] = e.Role
+	}
+	if e.APIModel != "" {
+		fields["apiModel"] = e.APIModel
+	}
+	if e.Protocol != "" {
+		fields["protocol"] = e.Protocol
+	}
+	if e.Kind == "failed" {
+		d.Summary = "Model provider request failed"
+		d.Status = "failed"
+		failure = &observability.Failure{Code: e.Code, SystemCode: e.SystemCode, Retryable: e.Retryable}
+		d.Failure = failure
+		if e.HTTPStatus != nil {
+			fields["httpStatus"] = *e.HTTPStatus
+			failure.HTTPStatus = *e.HTTPStatus
+		}
+	}
+	if failure != nil && e.StreamCauseCode != "" {
+		fields["causeCode"] = e.StreamCauseCode
+		fields["errorCode"] = e.StreamCauseCode
+		where := e.StreamLocation
+		detail := e.StreamCauseCode
+		if e.Protocol != "" {
+			detail = e.Protocol + ": " + detail
+		}
+		if where.Frame != 0 {
+			detail += fmt.Sprintf("; SSE frame #%d", where.Frame)
+		}
+		if where.Event != "" {
+			detail += "; event=" + where.Event
+		}
+		if where.OutputIndex != nil {
+			detail += fmt.Sprintf("; output_index=%d", *where.OutputIndex)
+		}
+		if where.PartIndex != nil {
+			detail += fmt.Sprintf("; part_index=%d", *where.PartIndex)
+		}
+		if where.Field != "" {
+			detail += "; field=" + where.Field
+		}
+		failure.Code = e.StreamCauseCode
+		failure.Detail = detail
+		d.Operation = "read_sse"
+		d.Summary = "Model response stream failed"
+	}
+	emit(a.options.Logs, observability.Event{Level: level, Module: "model", Code: "model." + e.Kind, Diagnostic: d, Fields: fields, SceneID: e.SceneID, TurnID: e.TurnID, Stage: e.Stage, DurationMS: e.DurationMS})
 }
 
 func (a *Application) observeRuntime(e botruntime.Event) {
 	if e.ReplyTrace != nil && a.replyTraces != nil {
 		if err := a.replyTraces.Record(context.Background(), *e.ReplyTrace); err != nil {
-			emit(a.options.Logs, observability.Event{Level: "error", Module: "runtime", Code: "reply_trace.write_failed", Message: "Could not retain reply trace", SceneID: e.SceneID, TurnID: e.TurnID})
+			emit(a.options.Logs, observability.Event{Level: "error", Module: "runtime", Code: "reply_trace.write_failed", Diagnostic: observability.Failed("Could not retain reply trace", "reply_trace.write", "reply_trace_write_failed", err), SceneID: e.SceneID, TurnID: e.TurnID})
 		}
 	}
+	modelReported := modelservice.ReportedFailure(e.Cause) || e.FailureCode == "provider_stream_invalid" || e.FailureCode == "provider_stream_interrupted"
+	streamFailed := e.Status == "failed" && modelReported
+	if streamFailed && e.Stage != "turn" {
+		// The model event has the provider root cause and the same turn ID.
+		return
+	}
 	level := e.Level
+	if streamFailed || e.OutcomeSummary {
+		level = "warn"
+	}
 	if level == "" {
 		level = "info"
 		if e.Status == "failed" {
@@ -546,12 +605,34 @@ func (a *Application) observeRuntime(e botruntime.Event) {
 	if code == "" {
 		code = "runtime." + e.Stage + "." + e.Status
 	}
-	fields := map[string]any{"counts": e.Counts, "tool": e.ToolName, "failureCode": e.FailureCode}
+	fields := map[string]any{"counts": e.Counts, "toolName": e.ToolName, "failureCode": e.FailureCode}
 	if e.Reason != "" {
 		fields["reason"] = e.Reason
 	}
 	if e.ReceiptState != "" {
 		fields["receiptState"] = e.ReceiptState
 	}
-	emit(a.options.Logs, observability.Event{Level: level, Module: module, Code: code, Message: e.Reason, SceneID: e.SceneID, TurnID: e.TurnID, Stage: e.Stage, Fields: fields})
+	d := &observability.Diagnostic{Summary: code, Status: e.Status, Operation: "runtime." + e.Stage}
+	if e.Reason != "" {
+		d.Summary = e.Stage + ": " + e.Reason
+	}
+	if streamFailed || e.OutcomeSummary {
+		delete(fields, "failureCode")
+		d.Reference = true
+		d.Summary = "Turn stopped; see the root error for this turn."
+		d.Status = ""
+		if streamFailed {
+			fields["modelFailureCode"] = e.FailureCode
+		}
+	} else if e.Status == "failed" || e.Status == "partial" {
+		cause := e.FailureCode
+		if cause == "" || (cause == "runtime_operation_failed" && e.Reason != "") {
+			cause = e.Reason
+		}
+		if cause == "" {
+			cause = code
+		}
+		d.Failure = observability.Classify(cause, e.Cause)
+	}
+	emit(a.options.Logs, observability.Event{Level: level, Module: module, Code: code, Diagnostic: d, SceneID: e.SceneID, TurnID: e.TurnID, Stage: e.Stage, Fields: fields})
 }

@@ -1,4 +1,13 @@
 {
+  "lgTurnOutcome": "回合終止，根因見同一回合的錯誤紀錄。",
+  "lgModelStreamFailed": "模型串流回應失敗",
+  "lgModelRequestFailed": "模型供應商請求失敗",
+  "lgPluginOperationFailed": "外掛操作失敗",
+  "lgHttpPublicationFailed": "HTTP 回應發佈失敗",
+  "lgContextualLearningFailed": "情境學習失敗",
+  "lgAllCorrelations": "全部關聯紀錄",
+  "lgRequestId": "請求 ID",
+  "lgFilterRelated": "查看同一請求或回合",
   "overview": "概覽",
   "models": "模型",
   "scenes": "場景",
@@ -907,6 +916,7 @@
   "flowBatch": "學習批次",
   "flowHelp": "每行說明實際執行的步驟、結果與下一步。選擇流程可追蹤目前對話及相關背景學習；模型完成不代表訊息已發送。此處只顯示有限數量的最近日誌。",
   "flowStatus": {
+    "queued": "排隊中",
     "started": "開始",
     "completed": "完成",
     "skipped": "跳過",

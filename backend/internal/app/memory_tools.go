@@ -133,9 +133,9 @@ func (a *Application) executeMemoryTool(ctx context.Context, name string, input 
 		if c.Mode == "real" && memory.snapshot.enabled("memoryGraphEnabled") && memory.snapshot.enabled("memoryGraphShadowEnabled") {
 			graph, e := shadow.List(ctx, relations.Context{SceneID: c.Scene.ID, Provenance: "contextual"}, relations.ListOptions{})
 			if e != nil {
-				emit(a.options.Logs, observability.Event{Level: "info", Module: "memory", Code: "memory_relation_shadow_unavailable", Message: "memory_relation_shadow_unavailable", SceneID: c.Scene.ID})
+				emit(a.options.Logs, observability.Event{Level: "info", Module: "memory", Code: "memory_relation_shadow_unavailable", Diagnostic: &observability.Diagnostic{Summary: "Memory relation comparison: unavailable", Operation: "memory.relation_shadow"}, SceneID: c.Scene.ID})
 			} else {
-				emit(a.options.Logs, observability.Event{Level: "info", Module: "memory", Code: "memory_relation_shadow_compared", Message: "memory_relation_shadow_compared", SceneID: c.Scene.ID, Fields: memoryShadowCounts(records, graph)})
+				emit(a.options.Logs, observability.Event{Level: "info", Module: "memory", Code: "memory_relation_shadow_compared", Diagnostic: &observability.Diagnostic{Summary: "Memory relation comparison: compared", Operation: "memory.relation_shadow"}, SceneID: c.Scene.ID, Fields: memoryShadowCounts(records, graph)})
 			}
 		}
 		return a.trackModelMemory(ctx, c, records)

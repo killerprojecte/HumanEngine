@@ -4,7 +4,7 @@
   "sourceHashes": {
     "src/api.ts": "ad4b1abf9d71081a103ead76bde9b9b12bda02b982573968795eac79261fecae",
     "src/store.ts": "a181a5f0c2b5362873662f1f33e79055a284322b2cc7fa28cabbaf6bc6b0ac71",
-    "src/schema.ts": "eaf6cbcaa380595c241990a1b3e069412db876fc95c0fedf831f9d538377261a",
+    "src/schema.ts": "adbb3398a8269ca43a084f61b2ad749e4b7ac5de4ec0220a7f1a9ddc038d04ed",
     "src/diagnostics/log-writer.ts": "e39bdbc29f063267991b38ec8a36e903dbd12388e2d1cb803915ede65dac8060",
     "src/diagnostics/format.ts": "00cd263739736dcf00a6dfe70f82b1260bde41c46c104ebdd6c9238f982528ea",
     "src/memory/recovery/ledger.ts": "4c1a5f6cb400f5bbe636962e3bc332802f58998b291d6a5a05eb21685a6c1192",

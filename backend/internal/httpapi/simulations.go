@@ -25,7 +25,7 @@ func (s *Server) serveSimulations(w http.ResponseWriter, r *http.Request, availa
 	response.header.Set("Cache-Control", "no-store")
 	response.header.Set("X-Content-Type-Options", "nosniff")
 	fail := func(err error) {
-		_ = s.logs.Emit(observability.Event{Level: "error", Module: "http", Code: "simulations.failed", Message: err.Error(), RequestID: requestID})
+		_ = s.logs.Emit(observability.Event{Level: "error", Module: "http", Code: "simulations.failed", Diagnostic: observability.Failed("Simulation request failed", "simulation.request", "simulations.failed", err), RequestID: requestID})
 		if !response.accepted && ctx.Err() == nil {
 			w.Header().Set("Cache-Control", "no-store")
 			w.Header().Set("X-Content-Type-Options", "nosniff")

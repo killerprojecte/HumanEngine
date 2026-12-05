@@ -35,7 +35,7 @@ func (s *NativeSettingsEffects) FlushProjections(ctx context.Context) error {
 	if _, err := s.projections.Flush(ctx); err != nil {
 		// Source memory.flushProjections deliberately treats refresh failure as a
 		// warning, not rollback/failure of already committed settings.
-		emit(s.logs, observability.Event{Level: "warn", Module: "memory", Code: "memory_projection_refresh_failed", Message: "Memory projection refresh failed"})
+		emit(s.logs, observability.Event{Level: "warn", Module: "memory", Code: "memory_projection_refresh_failed", Diagnostic: observability.Failed("Memory projection refresh failed", "memory.projection.refresh", "memory_projection_refresh_failed", err)})
 	}
 	return nil
 }

@@ -241,7 +241,7 @@ func (s *Server) serveMemes(w http.ResponseWriter, r *http.Request, available bo
 	response := newPublicationResponse(w.Header(), r.Method == "HEAD")
 	report := func(e error) {
 		if s.logs != nil {
-			_ = s.logs.Emit(observability.Event{Level: "error", Module: "http", Code: "meme.failed", Message: e.Error(), RequestID: requestID})
+			_ = s.logs.Emit(observability.Event{Level: "error", Module: "http", Code: "meme.failed", Diagnostic: observability.Failed("Meme request failed", "meme.request", "meme.failed", e), RequestID: requestID})
 		}
 	}
 	fail := func(e error) {

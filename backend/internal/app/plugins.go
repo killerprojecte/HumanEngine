@@ -60,7 +60,9 @@ func (a *Application) restorePlugins(ctx context.Context, owners Owners) error {
 				return ctx.Err()
 			}
 			// Source startup reports one failed plugin and continues with the others.
-			emit(a.options.Logs, observability.Event{Level: "error", Module: "plugin", Code: "plugin.enable_failed", Message: "Configured plugin failed to start", Fields: map[string]any{"pluginId": id}})
+			if !pluginmanager.FailureReported(err) {
+				emit(a.options.Logs, observability.Event{Level: "error", Module: "plugin", Code: "plugin.enable_failed", Diagnostic: observability.Failed("Configured plugin did not start; startup will continue.", "plugin.enable", "plugin_enable_failed", err), Fields: map[string]any{"pluginId": id}})
+			}
 		}
 	}
 	return nil

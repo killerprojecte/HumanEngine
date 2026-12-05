@@ -1,4 +1,13 @@
 {
+  "lgTurnOutcome": "Turn ended; see the root error in this turn.",
+  "lgModelStreamFailed": "Model response stream failed",
+  "lgModelRequestFailed": "Model provider request failed",
+  "lgPluginOperationFailed": "Plugin operation failed",
+  "lgHttpPublicationFailed": "HTTP response publication failed",
+  "lgContextualLearningFailed": "Contextual learning failed",
+  "lgAllCorrelations": "All correlations",
+  "lgRequestId": "Request ID",
+  "lgFilterRelated": "Show related events",
   "overview": "Overview",
   "models": "Models",
   "scenes": "Scenes",
@@ -907,6 +916,7 @@
   "flowBatch": "Learning batch",
   "flowHelp": "Each line describes real work, its outcome and the next action. Filter a trace to follow one conversation and its linked background learning. Model completion is not delivery confirmation. Only the latest bounded log window is shown.",
   "flowStatus": {
+    "queued": "Queued",
     "started": "Started",
     "completed": "Completed",
     "skipped": "Skipped",

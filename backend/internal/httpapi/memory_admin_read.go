@@ -24,9 +24,9 @@ func (s *Server) serveMemoryAdminRead(w http.ResponseWriter, r *http.Request, av
 	ctx := r.Context()
 	head := r.Method == http.MethodHead
 	response := newPublicationResponse(w.Header(), head)
-	fail := func() {
+	fail := func(err error) {
 		if s.logs != nil {
-			_ = s.logs.Emit(observability.Event{Level: "error", Module: "http", Code: "memory_admin_read.failed", Message: "Memory administration read failed", RequestID: requestID})
+			_ = s.logs.Emit(observability.Event{Level: "error", Module: "http", Code: "memory_admin_read.failed", Diagnostic: observability.Failed("Memory administration read failed", "memory.admin.read", "memory_admin_read_failed", err), RequestID: requestID})
 		}
 		if !response.accepted && ctx.Err() == nil {
 			if head {
@@ -37,7 +37,7 @@ func (s *Server) serveMemoryAdminRead(w http.ResponseWriter, r *http.Request, av
 		}
 	}
 	if !available {
-		fail()
+		fail(nil)
 		return
 	}
 	enqueue := func(body []byte) error {
@@ -68,6 +68,6 @@ func (s *Server) serveMemoryAdminRead(w http.ResponseWriter, r *http.Request, av
 			w.Header().Set("Cache-Control", "no-store")
 			w.Header().Set("X-Content-Type-Options", "nosniff")
 		}
-		fail()
+		fail(err)
 	}
 }

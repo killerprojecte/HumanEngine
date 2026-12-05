@@ -34,7 +34,11 @@ type Owner interface {
 	Event(Event)
 }
 type CommitResult struct{ Created, Rejected int }
-type Event struct{ SceneID, Status, Reason string }
+type Event struct {
+	SceneID, Status, Reason string
+	Stage, TurnID           string `json:"-"`
+	Cause                   error  `json:"-"`
+}
 type Clock interface {
 	Now() time.Time
 	AfterFunc(time.Duration, func()) func()
@@ -172,7 +176,7 @@ func (c *Coordinator) Notify(ctx context.Context, d Dirty) (string, error) {
 	pending[key] = dirtyTicket{cloneDirty(d), ticket, revision}
 	c.counts.Accepted++
 	c.mu.Unlock()
-	c.emit(Event{d.SceneID, "queued", ""})
+	c.emit(Event{SceneID: d.SceneID, Status: "queued"})
 	c.Resume()
 	return accepted, nil
 }
@@ -420,8 +424,10 @@ func (c *Coordinator) run(a *activeWork) {
 	started := false
 	var snapshot *Input
 	var runErr error
+	stage, turnID := "admission", ""
 	defer func() {
 		if recover() != nil {
+			stage = "panic"
 			runErr = errors.New("semantic_owner_panicked")
 		}
 		if runErr == nil {
@@ -436,9 +442,10 @@ func (c *Coordinator) run(a *activeWork) {
 		c.mu.Lock()
 		c.counts.Abandoned++
 		c.mu.Unlock()
-		c.emit(Event{a.scene, "abandoned", "authority_or_request_failed"})
+		c.emit(Event{SceneID: a.scene, Status: "abandoned", Reason: "authority_or_request_failed", Stage: stage, TurnID: turnID, Cause: runErr})
 	}()
 	guard := func() error { return c.guard(a) }
+	stage = "authority"
 	if runErr = guard(); runErr != nil {
 		return
 	}
@@ -447,10 +454,12 @@ func (c *Coordinator) run(a *activeWork) {
 		dirty = append(dirty, cloneDirty(e.dirty))
 	}
 	var resolved *ResolvedInput
+	stage = "resolve_input"
 	resolved, runErr = c.owner.ResolveDirty(a.ctx, dirty, a.entries[0].ticket)
 	if runErr != nil {
 		return
 	}
+	stage = "authority"
 	if runErr = guard(); runErr != nil {
 		return
 	}
@@ -487,10 +496,12 @@ func (c *Coordinator) run(a *activeWork) {
 	c.mu.Lock()
 	a.snapshot = snapshot.Clone()
 	c.mu.Unlock()
+	stage = "authority"
 	if runErr = guard(); runErr != nil {
 		return
 	}
 	var begin bool
+	stage = "begin_attempt"
 	begin, runErr = c.owner.BeginAttempt(a.ctx, snapshot.Clone())
 	if runErr != nil {
 		return
@@ -503,7 +514,6 @@ func (c *Coordinator) run(a *activeWork) {
 	c.mu.Lock()
 	c.counts.Attempts++
 	c.mu.Unlock()
-	c.emit(Event{a.scene, "started", ""})
 	id := [16]byte{}
 	if _, runErr = rand.Read(id[:]); runErr != nil {
 		return
@@ -512,25 +522,32 @@ func (c *Coordinator) run(a *activeWork) {
 	id[6] = (id[6] & 0x0f) | 0x40
 	id[8] = (id[8] & 0x3f) | 0x80
 	encoded := hex.EncodeToString(id[:])
-	turnID := encoded[:8] + "-" + encoded[8:12] + "-" + encoded[12:16] + "-" + encoded[16:20] + "-" + encoded[20:]
+	turnID = encoded[:8] + "-" + encoded[8:12] + "-" + encoded[12:16] + "-" + encoded[16:20] + "-" + encoded[20:]
 	ctx = providertransport.WithBudgetContext(ctx, turnID, "maintenance")
+	ctx = modelservice.WithDiagnosticScope(ctx, modelservice.DiagnosticScope{Stage: "memory.semantic.model", SceneID: a.scene, TurnID: turnID})
+	c.emit(Event{SceneID: a.scene, Status: "started", Stage: "model", TurnID: turnID})
 	var proposals []*jsjson.Object
+	stage = "model"
 	proposals, runErr = RequestProposals(ctx, snapshot, c.router, guard, c.owner.Timezone(), c.clock.Now())
 	if runErr != nil {
 		return
 	}
+	stage = "authority"
 	if runErr = guard(); runErr != nil {
 		return
 	}
 	if len(proposals) > 0 {
+		stage = "commit"
 		_, runErr = c.owner.Commit(a.ctx, snapshot.Clone(), proposals, func(session *recovery.WriteSession) error { return c.commitGuard(a, session) })
 		if runErr != nil {
 			return
 		}
 	}
+	stage = "authority"
 	if runErr = guard(); runErr != nil {
 		return
 	}
+	stage = "receipt"
 	runErr = c.owner.FinishAttempt(a.ctx, snapshot.Clone(), "finished")
 	if runErr != nil {
 		return
@@ -538,13 +555,13 @@ func (c *Coordinator) run(a *activeWork) {
 	c.mu.Lock()
 	c.counts.Finished++
 	c.mu.Unlock()
-	c.emit(Event{a.scene, "finished", ""})
+	c.emit(Event{SceneID: a.scene, Status: "finished", Stage: "receipt", TurnID: turnID})
 }
 func (c *Coordinator) skipped(scene, reason string) {
 	c.mu.Lock()
 	c.counts.Skipped++
 	c.mu.Unlock()
-	c.emit(Event{scene, "skipped", reason})
+	c.emit(Event{SceneID: scene, Status: "skipped", Reason: reason})
 }
 func (c *Coordinator) emit(e Event) { defer func() { _ = recover() }(); c.owner.Event(e) }
 func (c *Coordinator) settleIdleLocked() {

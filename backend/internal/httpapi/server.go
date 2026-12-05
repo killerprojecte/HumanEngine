@@ -412,7 +412,7 @@ func (s *Server) serveHTTP(w http.ResponseWriter, r *http.Request, available boo
 	}
 	if err != nil {
 		if s.logs != nil {
-			_ = s.logs.Emit(observability.Event{Level: "error", Module: "http", Code: "publication.failed", Message: err.Error(), RequestID: id, Fields: map[string]any{"path": r.URL.Path, "responseStarted": response.started, "responseQueued": response.accepted}})
+			_ = s.logs.Emit(observability.Event{Level: "error", Module: "http", Code: "publication.failed", Diagnostic: observability.Failed("HTTP response publication failed", "http.publish", "publication.failed", err), RequestID: id, Fields: map[string]any{"responseStarted": response.started, "responseQueued": response.accepted}})
 		}
 		if !response.accepted && r.Context().Err() == nil {
 			respondError(w, 503, "Request unavailable; outcome may be unknown. Do not automatically retry writes.")

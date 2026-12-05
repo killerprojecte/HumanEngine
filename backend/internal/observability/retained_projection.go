@@ -56,6 +56,38 @@ func sourceLogRow(e Event, context *jsjson.Object) *jsjson.Object {
 	if retainedGet(row, "role") == "thinker" {
 		row.Set("role", "replyer")
 	}
-	row.Set("message", retainedReadable(row))
+	if d := e.Diagnostic; d != nil {
+		if d.Operation != "" {
+			row.Set("operation", d.Operation)
+		}
+		if d.Status != "" {
+			row.Set("status", d.Status)
+		}
+		if d.Failure != nil {
+			f := d.Failure
+			root, _ := jsjson.NewObject(jsjson.Member{Key: "errorCode", Value: f.Code})
+			if f.Detail != "" {
+				root.Set("errorMessage", f.Detail)
+			}
+			if f.SystemCode != "" {
+				root.Set("systemCode", f.SystemCode)
+			}
+			if f.HTTPStatus != 0 {
+				root.Set("httpStatus", float64(f.HTTPStatus))
+			}
+			if f.Retryable != nil {
+				context, _ := jsjson.NewObject(jsjson.Member{Key: "retryable", Value: *f.Retryable})
+				root.Set("errorContext", context)
+			}
+			row.Set("rootCause", root)
+		}
+		if d.Reference {
+			row.Set("outcomeSummary", true)
+		}
+		row.Set("summary", d.Summary)
+		row.Set("message", d.Summary)
+	} else {
+		row.Set("message", retainedReadable(row))
+	}
 	return row
 }

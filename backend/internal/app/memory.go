@@ -100,7 +100,7 @@ func (a *Application) composeMemory(ctx context.Context, o Owners, settings map[
 		},
 		DrainOneBatch: func() (bool, error) { return maintenanceBatch(context.Background(), o, workspace, workspaceEnabled) },
 		Failed: func() {
-			emit(a.options.Logs, observability.Event{Level: "info", Module: "memory", Code: "working_set_maintenance_unavailable", Message: "Working-set maintenance unavailable"})
+			emit(a.options.Logs, observability.Event{Level: "info", Module: "memory", Code: "working_set_maintenance_unavailable", Diagnostic: &observability.Diagnostic{Summary: "Working-set maintenance unavailable", Operation: "memory.maintenance"}})
 		},
 	}, 250, nil)
 	if err != nil {

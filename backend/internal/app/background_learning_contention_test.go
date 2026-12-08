@@ -11,7 +11,6 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"slices"
-	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -32,7 +31,7 @@ func TestInstalledApplicationBackgroundLearningForegroundProgress(t *testing.T) 
 	var resume [2]sync.Once
 	unblock := func(i int) { resume[i].Do(func() { close(release[i]) }) }
 	cleanup := func() { unblock(0); unblock(1) }
-	var learning, reconciliation, embedding, decisions, plans, sends atomic.Int32
+	var learning, judgment, embedding, decisions, plans, sends atomic.Int32
 	foregroundEntered, foregroundReady := make(chan struct{}), make(chan struct{})
 	close(foregroundReady)
 	provider := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -59,16 +58,10 @@ func TestInstalledApplicationBackgroundLearningForegroundProgress(t *testing.T) 
 				return
 			}
 			switch request.Tools[0].Function.Name {
-			case "learning__reconcile":
-				payload := request.Messages[1].Content
-				if learning.Load() != 2 || reconciliation.Add(1) != 1 ||
-					!strings.Contains(payload, texts[0]) || !strings.Contains(payload, texts[1]) {
-					t.Error("unexpected reconciliation of the independent follow-up fact")
-					http.Error(w, "fixture reconciliation invalid", 400)
-					return
-				}
-				// Keep both facts, with neither a merge nor a supersession.
-				fmt.Fprint(w, `{"choices":[{"finish_reason":"stop","message":{"content":""}}],"usage":{"prompt_tokens":4,"completion_tokens":2,"total_tokens":6}}`)
+			case "learning__judgment", "learning__reconcile":
+				judgment.Add(1)
+				t.Error("an independent follow-up fact should not schedule judgment")
+				http.Error(w, "fixture received unnecessary judgment", 400)
 				return
 			case "learning__propose":
 			default:
@@ -237,7 +230,7 @@ func TestInstalledApplicationBackgroundLearningForegroundProgress(t *testing.T) 
 	checkHeld := func(accepted, queued int) {
 		t.Helper()
 		status := app.Learning.Coordinator.Status()
-		if status.Accepted != accepted || status.Queued != queued || status.Active != 1 || status.Completed != 0 || status.Failed != 0 || embedding.Load() != 0 || learning.Load() != 1 || reconciliation.Load() != 0 {
+		if status.Accepted != accepted || status.Queued != queued || status.Active != 1 || status.Completed != 0 || status.Failed != 0 || embedding.Load() != 0 || learning.Load() != 1 || judgment.Load() != 0 {
 			t.Fatalf("learning unexpectedly settled or indexed before release: %+v", status)
 		}
 	}
@@ -333,8 +326,10 @@ func TestInstalledApplicationBackgroundLearningForegroundProgress(t *testing.T) 
 		return len(batches) == 2 && len(admissions) == 2
 	})
 	status := app.Learning.Coordinator.Status()
-	if status.Accepted != 2 || status.Active+status.Queued+status.Failed+status.Retried != 0 || learning.Load() != 2 || reconciliation.Load() != 1 || embedding.Load() != 3 {
-		t.Fatalf("unexpected terminal learning counters: %+v, %d extractions, %d reconciliations, %d embeddings", status, learning.Load(), reconciliation.Load(), embedding.Load())
+	// The two retained facts are indexed. Neither independent extraction should
+	// query prior embeddings or schedule a judgment request.
+	if status.Accepted != 2 || status.Active+status.Queued+status.Failed+status.Retried != 0 || learning.Load() != 2 || judgment.Load() != 0 || embedding.Load() != 2 {
+		t.Fatalf("unexpected terminal learning counters: %+v, %d extractions, %d judgments, %d embeddings", status, learning.Load(), judgment.Load(), embedding.Load())
 	}
 	for i, content := range texts {
 		if countLearned(i) != 1 {
@@ -353,7 +348,7 @@ func TestInstalledApplicationBackgroundLearningForegroundProgress(t *testing.T) 
 			t.Fatalf("durable batch %d did not retain its exact scene and source", i+1)
 		}
 	}
-	if rows := usage(); rows["learning"] != 3 || rows["embedding"] != 3 {
+	if rows := usage(); rows["learning"] != 2 || rows["embedding"] != 2 {
 		t.Fatalf("completed learning/embedding accounting missing: %v", rows)
 	}
 	t.Log("both same-scene batches completed independently with distinct source provenance and accounting")

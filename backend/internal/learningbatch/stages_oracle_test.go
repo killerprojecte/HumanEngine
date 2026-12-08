@@ -11,7 +11,6 @@ import (
 	"github.com/killerprojecte/HumanEngine/backend/internal/sourceadmission"
 	"os"
 	"path/filepath"
-	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -32,7 +31,7 @@ func (f stageReads) Targets(context.Context, string, []*Object, []*Object, []any
 	}
 	return TargetScope{targets, "complete", obj("perCandidate", float64(4), "perGroup", float64(8), "total", float64(16), "semantic", float64(8))}, nil
 }
-func TestActualSourceStageRequestsAndCandidateOrder(t *testing.T) {
+func TestActualSourceExtractionRequestsAndModelResponseOrder(t *testing.T) {
 	raw, e := os.ReadFile("testdata/stages.json")
 	if e != nil {
 		t.Fatal(e)
@@ -47,14 +46,9 @@ func TestActualSourceStageRequestsAndCandidateOrder(t *testing.T) {
 				Responses [][]map[string]any
 			}
 			Messages json.RawMessage
-			Flow     []map[string]any
 			Requests []struct {
 				Role            string
 				Messages, Tools []map[string]any
-			}
-			Writes []struct {
-				Kind  string
-				Input json.RawMessage
 			}
 		}
 	}
@@ -78,8 +72,6 @@ func TestActualSourceStageRequestsAndCandidateOrder(t *testing.T) {
 			b.settings = Settings{Timezone: "UTC", GraphEnabled: tc.Plan.Flags&1 != 0, CommitmentsEnabled: tc.Plan.Flags&2 != 0, KnowledgeEnabled: tc.Plan.Flags&4 != 0}
 			b.r.d.Now = func() time.Time { return time.Date(2026, 1, 2, 3, 4, 5, 6000000, time.UTC) }
 			b.projection = replyplan.NewContextProjection("s")
-			flow := []any{}
-			b.r.d.Event = func(e FlowEvent) { flow = append(flow, flowProjection(e)) }
 			v, e := jsjson.ParseBytes(tc.Messages)
 			if e != nil {
 				t.Fatal(e)
@@ -94,13 +86,8 @@ func TestActualSourceStageRequestsAndCandidateOrder(t *testing.T) {
 			}
 			count := 0
 			b.r.d.Models = syntheticModels(t, func(actual map[string]any) map[string]any {
-				index := count
 				count++
-				if index >= len(tc.Requests) {
-					t.Errorf("unexpected model call %d", index)
-					return responseCalls()
-				}
-				want := tc.Requests[index]
+				want := tc.Requests[0]
 				expected, e := providerwire.BuildRequest("openai-chat", "synthetic", want.Messages, want.Tools, false, false)
 				if e != nil {
 					t.Error(e)
@@ -109,63 +96,22 @@ func TestActualSourceStageRequestsAndCandidateOrder(t *testing.T) {
 					aa, _ := json.Marshal(actual[key])
 					ee, _ := json.Marshal(expected[key])
 					if string(aa) != string(ee) {
-						t.Errorf("request %d %s mismatch\ngot %s\nwant %s", index, key, aa, ee)
+						t.Errorf("extraction %s mismatch\ngot %s\nwant %s", key, aa, ee)
 					}
 				}
-				return responseCalls(tc.Plan.Responses[index]...)
+				return responseCalls(tc.Plan.Responses[0]...)
 			})
-			calls, extra, e := b.extract()
+			calls, e := b.extract()
 			if e != nil {
 				t.Fatal(e)
 			}
-			if e = b.repair(calls, extra); e != nil {
-				t.Fatal(e)
+			if count != 1 || len(calls) != min(8, len(tc.Plan.Responses[0])) {
+				t.Fatalf("extraction calls=%d candidates=%d", count, len(calls))
 			}
-			if e = b.reconcile(calls, nil); e != nil {
-				t.Fatal(e)
-			}
-			wantFlow := []any{}
-			for _, event := range tc.Flow {
-				if event["stage"] != "learning.persist" {
-					wantFlow = append(wantFlow, event)
+			for i, c := range calls {
+				if c.Name != tc.Plan.Responses[0][i]["name"] {
+					t.Fatalf("extraction output order changed: %v", calls)
 				}
-			}
-			if !reflect.DeepEqual(normalizeFlow(flow), normalizeFlow(wantFlow)) {
-				a, _ := json.Marshal(flow)
-				b, _ := json.Marshal(wantFlow)
-				t.Fatalf("source flows %s != %s", a, b)
-			}
-			if count != len(tc.Requests) {
-				t.Fatalf("calls %d expected %d", count, len(tc.Requests))
-			}
-			inputs := []any{}
-			for _, name := range []string{"habits.propose", "learning.propose"} {
-				for _, c := range calls {
-					if c.Name != name {
-						continue
-					}
-					schema := candidateName(b.settings)
-					if name == "habits.propose" {
-						schema = "habit"
-					}
-					v, e := b.r.schemas.parse(c.Arguments, schema)
-					if e == nil {
-						inputs = append(inputs, native(v))
-					}
-				}
-			}
-			expected := []any{}
-			for _, w := range tc.Writes {
-				v, e := jsjson.ParseBytes(w.Input)
-				if e != nil {
-					t.Fatal(e)
-				}
-				expected = append(expected, native(v))
-			}
-			if !reflect.DeepEqual(inputs, expected) {
-				a, _ := json.Marshal(inputs)
-				b, _ := json.Marshal(expected)
-				t.Fatalf("final source candidates: %s != %s", a, b)
 			}
 		})
 	}

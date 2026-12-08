@@ -248,6 +248,9 @@ func (p *Policy) run(ctx context.Context, request Request, invoke Invocation) (a
 			p.emit(Event{Kind: "skip", ModelID: row.ModelID, Index: row.Index, Code: row.SkipReason})
 			continue
 		}
+		if request.SingleAttempt {
+			return p.attempts(ctx, *row.Candidate, invoke, true)
+		}
 		attempted = true
 		// The source reads providerPolicy again while constructing failure context.
 		// Invalid configuration therefore escapes, rather than falling back.

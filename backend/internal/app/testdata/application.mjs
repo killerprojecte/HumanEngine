@@ -2,7 +2,7 @@ import fs from 'node:fs'
 // Synthetic protocol and transport only. The test uses the real native Engine,
 // source authority, scheduler, planner, reply validation and dispatch owners.
 export default {
-  manifest: {id:'runtime-fixture',name:'Native runtime bridge fixture',version:'1',configSchema:{type:'object',properties:{memoryMode:{type:'boolean'},timestamp:{type:'string'},followupText:{type:'string'},receivedMarker:{type:'string'},plannerArrived:{type:'string'},plannerResume:{type:'string'},beforeArrived:{type:'string'},beforeResume:{type:'string'}}},capabilities:['adapter','model-protocol']},
+  manifest: {id:'runtime-fixture',name:'Native runtime bridge fixture',version:'1',configSchema:{type:'object',properties:{memoryMode:{type:'boolean'},automaticRecallMode:{type:'boolean'},timestamp:{type:'string'},followupText:{type:'string'},receivedMarker:{type:'string'},plannerArrived:{type:'string'},plannerResume:{type:'string'},beforeArrived:{type:'string'},beforeResume:{type:'string'}}},capabilities:['adapter','model-protocol']},
   setup(ctx) {
     try {
     let api, scene, source, disposed = 0, modelCalls = 0, sourceSerial = 1
@@ -10,9 +10,9 @@ export default {
     let habitFeedback, habitCalls=0, habitTool, habitProposal, proposalCalls=0, proposalTool
     let memorySourceTarget, lastSourceAlias, memorySourceCalls = 0
     let episodesMode, episodeBarrier, episodePlannerInput
-    const episodeReads=[],episodeBundles=[],episodeAds=[]
+    const episodeReads=[],episodeBundles=[],episodeAds=[],automaticRecallReads=[],automaticRecallReplies=[]
     const message = () => ({id:source,sceneId:scene.id,senderId:habitFeedback||habitProposal?'synthetic-feedback-'+sourceSerial:'synthetic-user',sentAt:ctx.config.timestamp,receivedAt:ctx.config.timestamp,origin:'live',status:'available',parts:[{type:'text',text:habitProposal?.text||sourceSerial>1&&ctx.config.followupText||'I prefer concise replies.'}]})
-    ctx.registerAdminAction('inspect',()=>({scene,source,sent,disposed,modelCalls,modelIDs,memorySourceCalls,sourceReceipts,habitCalls,habitTool,habitReceipts,proposalCalls,proposalTool,proposalReceipts,episodeReads,episodeBundles,episodeAds,episodePlannerInput}))
+    ctx.registerAdminAction('inspect',()=>({scene,source,sent,disposed,modelCalls,modelIDs,memorySourceCalls,sourceReceipts,habitCalls,habitTool,habitReceipts,proposalCalls,proposalTool,proposalReceipts,episodeReads,episodeBundles,episodeAds,episodePlannerInput,automaticRecallReads,automaticRecallReplies}))
     ctx.registerAdminAction('episode-mode',input=>{episodesMode=input.mode;return {ok:true}})
     ctx.registerAdminAction('episode-hold-send',input=>{episodeBarrier=input;return {ok:true}})
     ctx.registerAdminAction('habit-proposal', input => {habitProposal=input;return {ok:true}})
@@ -49,8 +49,16 @@ export default {
         for(const m of request.messages){if(m.role==='assistant'||m.role==='tool')break;if(m.role==='user')Object.assign(data,JSON.parse(m.content))}
         const response=toolCalls=>({text:'',toolCalls,usage:{inputTokens:0,outputTokens:0,totalTokens:0}})
         const call=(name,args)=>response([{id:'synthetic-call-'+modelCalls,name,arguments:args}])
-        if(names.includes('participation.decide'))return call('participation.decide',{action:'reply',reasonCode:'fixture',targetMessageIds:[((habitFeedback||habitProposal) && data.messages.find(m=>m.senderId==='synthetic-feedback-'+sourceSerial)||data.messages[0]).id]})
+        if(names.includes('participation.decide'))return call('participation.decide',{action:'reply',reasonCode:'fixture',targetMessageIds:[((habitFeedback||habitProposal) && data.messages.find(m=>m.senderId==='synthetic-feedback-'+sourceSerial)||(ctx.config.automaticRecallMode?data.messages.filter(m=>m.senderId==='synthetic-user').at(-1):data.messages[0])).id]})
         const receipts=request.messages.filter(m=>m.role==='tool').flatMap(m=>{try{const v=JSON.parse(m.content);return Array.isArray(v)?v:[v]}catch{return []}})
+        if(names.includes('reply.plan')&&ctx.config.automaticRecallMode){
+          const initial=(data.evidence??[]).find(v=>v.toolName==='memory.search')
+          automaticRecallReads.push(initial?.value??[])
+          return call('reply.plan',{action:'reply',deliveryTool:'messages.send',
+            targetMessageIds:data.planContract.targetMessageIds,contextMessageIds:data.planContract.contextMessageIds,
+            strategy:'Use only the relevant synthetic fixture evidence.',constraints:[],facts:[],assets:[],emoji:[],
+            memorySelections:initial?[{evidenceId:initial.id,memoryIds:initial.value.map(row=>row.id)}]:[],expressionGoals:[],actions:[]})
+        }
         if(names.includes('reply.plan')&&episodesMode){
           const plan={targetMessageIds:data.planContract.targetMessageIds,contextMessageIds:data.planContract.contextMessageIds,strategy:'Answer the synthetic experience request.',constraints:[],facts:[],assets:[],emoji:[],expressionGoals:[],actions:[]}
           const tool=episodesMode.startsWith('working-')?'memory.workingSet':'memory.episodes'
@@ -115,6 +123,7 @@ export default {
           return [{toolName:'habits.feedback',arguments:{id:habitFeedback.alias,direction:habitFeedback.direction,sourceMessageIds:[habitFeedback.sourceAlias??data.planContract.targetMessageIds[0]]}}]
         })():identityReceipt?[{toolName:'habits.propose',arguments:{kind:'sceneRule',content:'Must not derive a rule from identity states.',sourceMessageIds:[data.planContract.targetMessageIds[0]]}}]:[]})
         if(names.includes('messages.send')){
+          if(ctx.config.automaticRecallMode)automaticRecallReplies.push(data.evidence??[])
           if(episodesMode&&!request.messages.some(m=>m.role==='tool'))
             episodeBundles.push({evidence:data.evidence,actions:data.actionReceipts,coverage:data.memoryEvidenceCoverage})
           if(!request.messages.some(m=>m.role==='tool')&&habitProposal)

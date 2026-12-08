@@ -101,7 +101,7 @@ func (b *batch) skipped(stage, reason, next string) {
 }
 func (b *batch) observedComplete(stage, role, next, countKey string, counts map[string]int, system string, payload *Object, tools []map[string]any) ([]call, error) {
 	s := b.start(stage, role, counts, true)
-	calls, e := b.complete(system, payload, tools)
+	calls, e := b.complete(system, payload, tools, stage == "learning.judgment")
 	if e != nil {
 		status, reason, step := "failed", ModelFailureReason(e), "learning_failure_policy"
 		if b.ctx.Err() != nil {

@@ -464,3 +464,38 @@ func requireLexicalICU(t *testing.T) {
 		t.Fatal(e)
 	}
 }
+
+func TestSearchIndexedUsesOneEmbeddingAndFindsAParaphrase(t *testing.T) {
+	requireLexicalICU(t)
+	var calls atomic.Int32
+	o, _ := ownerFixture(t, func(w http.ResponseWriter, _ *http.Request) {
+		calls.Add(1)
+		w.Header().Set("Content-Type", "application/json")
+		fmt.Fprint(w, `{"data":[{"index":0,"embedding":[1,0]}],"usage":{"prompt_tokens":1,"total_tokens":1}}`)
+	})
+	ctx := t.Context()
+	const body = "Practice happens inside the community hall"
+	const query = "Which rehearsal location should visitors use?"
+	result, err := o.SearchIndexed(ctx, "s", query)
+	if err != nil || len(result) != 0 || calls.Load() != 0 {
+		t.Fatalf("unavailable vector index performed extra work: %v %v %d", result, err, calls.Load())
+	}
+	record, err := o.d.Memory.Create(ctx, obj("scope", obj("kind", "scene", "sceneId", "s"), "content", body, "kind", "fact"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := o.indexMemory(ctx, str(record, "id"), body); err != nil {
+		t.Fatal(err)
+	}
+	if calls.Load() != 1 {
+		t.Fatalf("expected one indexing embedding, got %d", calls.Load())
+	}
+	result, err = o.SearchIndexed(ctx, "s", query)
+	if err != nil || len(result) != 1 || str(result[0], "content") != body || calls.Load() != 2 {
+		t.Fatalf("indexed paraphrase lookup did not isolate one query embedding: %v %v %d", result, err, calls.Load())
+	}
+	score, _ := get(result[0], "score").(float64)
+	if score < .82 {
+		t.Fatalf("strong indexed result lacks recall utility: %v", score)
+	}
+}

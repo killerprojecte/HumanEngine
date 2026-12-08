@@ -21,6 +21,13 @@ func (syntheticCredential) Resolve(context.Context, providertransport.Provider) 
 }
 func syntheticModels(t *testing.T, respond func(map[string]any) map[string]any) *providertransport.NativeModels {
 	t.Helper()
+	return syntheticModelsWithStatus(t, 0, []string{"m"}, func(request map[string]any) (int, map[string]any) {
+		return http.StatusOK, respond(request)
+	})
+}
+
+func syntheticModelsWithStatus(t *testing.T, retries float64, route []string, respond func(map[string]any) (int, map[string]any)) *providertransport.NativeModels {
+	t.Helper()
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		var body map[string]any
 		if e := json.NewDecoder(r.Body).Decode(&body); e != nil {
@@ -28,13 +35,19 @@ func syntheticModels(t *testing.T, respond func(map[string]any) map[string]any) 
 			http.Error(w, "synthetic invalid", 400)
 			return
 		}
+		status, payload := respond(body)
 		w.Header().Set("Content-Type", "application/json")
-		_ = json.NewEncoder(w).Encode(respond(body))
+		w.WriteHeader(status)
+		_ = json.NewEncoder(w).Encode(payload)
 	}))
 	t.Cleanup(server.Close)
-	zero, timeout := 0.0, 3000.0
+	timeout := 3000.0
 	stream := false
-	policy, e := modelservice.New(modelservice.Config{Providers: []modelservice.Provider{{ID: "p", Protocol: "openai-chat", RetryCount: &zero, TimeoutMS: &timeout}}, Models: []modelservice.Model{{ID: "m", ProviderID: "p", APIModelName: "synthetic", Capabilities: []string{"text", "tools"}, Streaming: &stream}}, Routes: []modelservice.Route{{Role: "learning", OrderedModelIDs: []string{"m"}}}}, modelservice.Options{})
+	models := []modelservice.Model{}
+	for _, id := range route {
+		models = append(models, modelservice.Model{ID: id, ProviderID: "p", APIModelName: "synthetic", Capabilities: []string{"text", "tools"}, Streaming: &stream})
+	}
+	policy, e := modelservice.New(modelservice.Config{Providers: []modelservice.Provider{{ID: "p", Protocol: "openai-chat", RetryCount: &retries, TimeoutMS: &timeout}}, Models: models, Routes: []modelservice.Route{{Role: "learning", OrderedModelIDs: route}}}, modelservice.Options{})
 	if e != nil {
 		t.Fatal(e)
 	}
@@ -74,9 +87,9 @@ func TestNativeTransportPreservesInvalidCallPositionAndStripsExtractorAuthority(
 		id := message["id"]
 		return responseCalls(map[string]any{"name": "learning.propose", "arguments": map[string]any{"content": "Invalid reference", "kind": "fact", "sourceMessageIds": []any{"message_unknown"}}}, map[string]any{"name": "learning.propose", "arguments": map[string]any{"content": "Valid sibling", "kind": "fact", "sourceMessageIds": []any{id}, "mergeIntoId": "memory_unknown", "supersedesId": "memory_unknown"}})
 	})
-	calls, extra, e := b.extract()
-	if e != nil || extra || len(calls) != 2 {
-		t.Fatalf("extract %v %v %v", calls, extra, e)
+	calls, e := b.extract()
+	if e != nil || len(calls) != 2 {
+		t.Fatalf("extract %v %v", calls, e)
 	}
 	if get(calls[0].Arguments, "invalidReference") != true {
 		t.Fatalf("invalid position: %+v", calls[0])
@@ -98,14 +111,15 @@ func TestNativeTransportEmptyReviewUsesSingleSourceBudget(t *testing.T) {
 		messages := request["messages"].([]any)
 		var payload map[string]any
 		_ = json.Unmarshal([]byte(messages[len(messages)-1].(map[string]any)["content"].(string)), &payload)
-		id := payload["messages"].([]any)[0].(map[string]any)["id"]
-		return responseCalls(map[string]any{"name": "learning.review_empty", "arguments": map[string]any{"content": "Synthetic correction", "kind": "fact", "sourceMessageIds": []any{id}}})
+		id := payload["reviewMessages"].([]any)[0].(map[string]any)["id"]
+		return responseCalls(modelTool("learning.judgment", map[string]any{"reviews": []any{proposal("learning.review_empty", "Synthetic correction", id)["arguments"]}}))
 	})
-	calls, extra, e := b.extract()
-	if e != nil || !extra || len(calls) != 1 || calls[0].Name != "learning.propose" || count != 2 {
-		t.Fatalf("review %v %v %d %v", calls, extra, count, e)
+	calls, e := b.extract()
+	if e != nil || len(calls) != 0 {
+		t.Fatalf("extract %v %v", calls, e)
 	}
-	if e = b.repair(calls, extra); e != nil || count != 2 {
-		t.Fatalf("shared extra budget %d %v", count, e)
+	calls, e = b.adjudicate(calls)
+	if e != nil || len(calls) != 1 || calls[0].Name != "learning.propose" || count != 2 {
+		t.Fatalf("review %v %d %v", calls, count, e)
 	}
 }

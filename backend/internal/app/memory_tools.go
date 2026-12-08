@@ -67,6 +67,7 @@ func (a *Application) composeModelMemory(o Owners, memory *memoryOwners) error {
 		return err
 	}
 	base := botruntime.Extension{
+		RecallMemory: a.recallForPlanner,
 		Tools: []*jsjson.Object{memoryToolObject("name", "memory.search", "description", "Search current-scene memories and safe shared public knowledge.", "inputSchema", memoryToolObject("type", "object", "properties", memoryToolObject("query", memoryToolObject("type", "string", "maxLength", float64(500))), "required", []any{"query"}, "additionalProperties", false)), memoryToolObject("name", "memory.person", "description", "Read person memory from this scene only.", "inputSchema", memoryToolObject("type", "object", "properties", memoryToolObject("personId", memoryToolObject("type", "string")), "required", []any{"personId"}, "additionalProperties", false)),
 			memoryToolObject("name", "memory.source", "description", "Read source identifiers for a memory accessible in this scene. Missing originals are not reconstructed.", "inputSchema", memoryToolObject("type", "object", "properties", memoryToolObject("memoryId", memoryToolObject("type", "string")), "required", []any{"memoryId"}, "additionalProperties", false))},
 		Execute: func(ctx context.Context, name string, input any, c *botruntime.TurnContext, done func(any, error)) {

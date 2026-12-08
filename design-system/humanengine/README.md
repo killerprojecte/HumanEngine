@@ -53,3 +53,18 @@ without opening a panel, and moves technical details into the expanded row. The
 related-events action resets filters that would hide the other steps. Turn,
 request, batch and trace IDs wrap on narrow screens. A WARN outcome summary
 links to its root without showing another error panel.
+
+## Memory workspace
+
+Pinned Nuxt UI and UX queries for responsive data, status, empty states, and
+disclosure informed the memory workspace. Keep conclusions, conversation-scoped
+experiences, and learning operations separately navigable. Show data provenance
+and revision clocks near the record, and distinguish an unavailable or disabled
+view from a valid empty result. The learning queue is a timestamped snapshot;
+message counters are not model-call counters. On mobile, controls retain touch
+targets, wrap safely, and preserve visible keyboard focus.
+
+The learning queue uses a short disclosure for source admission. Its log link
+prefills the existing local search instead of adding a second status panel or
+exposing message bodies. Keep the default view focused on queue counts, and
+retain a textual explanation and full-sized touch target on mobile.

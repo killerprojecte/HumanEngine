@@ -33,11 +33,12 @@ type Completion struct {
 	Summary   map[string]any
 }
 type CompletionRequest struct {
-	FirstContent func()
-	Role         string
-	NativeOnly   bool
-	Messages     []*Message
-	Tools        []map[string]any
+	FirstContent  func()
+	Role          string
+	NativeOnly    bool
+	SingleAttempt bool // discretionary work: no retry or route fallback
+	Messages      []*Message
+	Tools         []map[string]any
 }
 type NativeModels struct {
 	Router            RouterFactory
@@ -113,7 +114,7 @@ func (m *NativeModels) Complete(ctx context.Context, request CompletionRequest) 
 		return nil, safe("provider_request_failed")
 	}
 	ctx = m.withCallObserver(ctx)
-	value, e := m.Policy.Run(ctx, modelservice.Request{Role: request.Role, ToolNames: names, HasImages: hasImages}, m.asyncInvocation(func(ctx context.Context, attempt modelservice.Attempt, complete func(any, error)) {
+	value, e := m.Policy.Run(ctx, modelservice.Request{Role: request.Role, ToolNames: names, HasImages: hasImages, SingleAttempt: request.SingleAttempt}, m.asyncInvocation(func(ctx context.Context, attempt modelservice.Attempt, complete func(any, error)) {
 		if request.FirstContent != nil {
 			first := attempt.FirstContent
 			attempt.FirstContent = func() { first(); request.FirstContent() }

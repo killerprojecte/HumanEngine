@@ -18,6 +18,7 @@ import (
 // Callers capture settings at execution, not when queueing a proposal. This
 // service command does not itself expose an HTTP or bot compatibility facade.
 type ProposalOptions struct {
+	ExpectedLocalCorrection                  *LocalCorrection
 	GraphEnabled, GraphAutoAdmission         bool
 	KnowledgeEnabled, KnowledgeAutoAdmission bool
 	Runtime                                  assertionproposal.Runtime
@@ -36,6 +37,16 @@ type ProposalResult struct {
 // error aborts all database writes, while the recovery owner retains any intent.
 func (s *Service) Propose(ctx context.Context, input, candidate *Object, options ProposalOptions) (out ProposalResult, err error) {
 	err = s.revisions.Transaction(ctx, func(tx *assertions.RevisionTxn) error {
+		if expected := options.ExpectedLocalCorrection; expected != nil {
+			ok, err := s.currentLocalCorrection(ctx, tx, *expected, input, candidate)
+			if err != nil {
+				return err
+			}
+			if !ok {
+				out = ProposalResult{Result: assertionproposal.Result{Status: "rejected", Reason: "local_correction_target_changed"}}
+				return nil
+			}
+		}
 		var e error
 		out, e = proposeOuter(input, candidate, proposalPorts{
 			assertion: func(in, c *Object) (assertionproposal.Result, error) {

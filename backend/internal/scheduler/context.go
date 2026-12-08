@@ -58,3 +58,9 @@ func GetOverdueLearningAt(ctx context.Context) (float64, bool) {
 	v, ok := ctx.Value(learningKey{}).(float64)
 	return v, ok
 }
+
+// WithoutOverdueLearning marks discretionary work as ineligible for the
+// ordinary learning starvation guarantee while retaining cancellation.
+func WithoutOverdueLearning(ctx context.Context) context.Context {
+	return context.WithValue(ctx, learningKey{}, struct{}{})
+}

@@ -180,7 +180,10 @@ func (o *Owner) Event(e learningruntime.Event) {
 }
 func (o *Owner) Targets(ctx context.Context, scene string, candidates, semantic []*Object, evidence []any) (learningbatch.TargetScope, error) {
 	v, e := o.d.Memory.ReconciliationTargets(ctx, obj("sceneId", scene, "simulation", false, "botUserId", "bot", "sourceEvidence", evidence), candidates, semantic)
-	return learningbatch.TargetScope{Targets: v.Targets, Coverage: v.Coverage, Limits: v.Limits}, e
+	if e != nil {
+		return learningbatch.TargetScope{}, e
+	}
+	return learningbatch.ProjectTargets(scene, v), nil
 }
 func get(o *Object, k string) any {
 	if o == nil {

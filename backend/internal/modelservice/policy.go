@@ -37,10 +37,11 @@ type Config struct {
 	Routes                []Route    `json:"routes"`
 }
 type Request struct {
-	Role      string   `json:"role"`
-	ToolNames []string `json:"toolNames"`
-	HasImages bool     `json:"hasImages"`
-	single    *Candidate
+	Role          string   `json:"role"`
+	ToolNames     []string `json:"toolNames"`
+	HasImages     bool     `json:"hasImages"`
+	SingleAttempt bool     `json:"-"`
+	single        *Candidate
 }
 type Candidate struct {
 	Role      string

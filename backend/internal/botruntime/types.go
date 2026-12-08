@@ -127,6 +127,13 @@ type ModelFunc func(context.Context, ModelRequest, func(Completion, error))
 
 func (f ModelFunc) Start(c context.Context, r ModelRequest, s func(Completion, error)) { f(c, r, s) }
 
+// PreparedPlannerMemory must be committed before any record becomes visible to
+// a model. A nil Commit or false result means no records were delivered.
+type PreparedPlannerMemory struct {
+	Records []*Object
+	Commit  func(context.Context) (bool, error)
+}
+
 type Extension struct {
 	// ValidateOutgoingScoped checks only the exact final payload, never every
 	// candidate returned by a read tool. Runs again before physical transmit.
@@ -149,7 +156,9 @@ type Extension struct {
 	ContextPrompt      func(*TurnContext) (string, error)
 	ContextData        func(*TurnContext) (any, error)
 	PlannerContextData func(*TurnContext, []*Object) (any, error)
-	DescribeImages     func(context.Context, *TurnContext, []*Object, func(any, error))
+	// RecallMemory prepares authorized candidates; the plan commits only evidence that fits.
+	RecallMemory   func(context.Context, *TurnContext, []*Object, []*Object) (PreparedPlannerMemory, error)
+	DescribeImages func(context.Context, *TurnContext, []*Object, func(any, error))
 	// ReplayImages is receipt-only; its output is not appended to the Replyer aggregate.
 	ReplayImages         func(context.Context, *TurnContext, []*Object, func(any, error))
 	Execute              func(context.Context, string, any, *TurnContext, func(any, error))

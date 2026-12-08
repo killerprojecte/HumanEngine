@@ -27,8 +27,15 @@ func (r *Runtime) replyTurn(t *turn, f *turnFrame, issues *int) error {
 	if cfg.PromptContextWindowEnabled || f.providerWebEvidence {
 		instructions += "\nWhen you use a fact from provider.webSearch, put its supplied source URL next to the claim as a plain clickable link. Do not invent URLs or cite sources omitted from the brief."
 	}
+	if c.Scene.Kind == "group" {
+		instructions += "\n" + replyAddressing
+	}
 	messages := []*Object{obj("role", "system", "content", cfg.Persona+"\n"+manualContext+"\n"+instructions), user}
-	delivery := toolNamed(deliveries, str(get(plan, "deliveryTool")))
+	deliveryName := str(get(plan, "deliveryTool"))
+	if c.Scene.Kind == "group" && deliveryName == addressedDelivery {
+		deliveryName = "messages.send"
+	}
+	delivery := toolNamed(deliveries, deliveryName)
 	rejections, iterations := 0, 0
 	for step := 0; step < replyplan.DialogueMaxRounds; step++ {
 		if valid, err := r.eligible(c); err != nil {
@@ -54,13 +61,14 @@ func (r *Runtime) replyTurn(t *turn, f *turnFrame, issues *int) error {
 			}
 			break
 		}
+		discardedBareMention := false
 		for _, call := range result.ToolCalls {
 			if valid, err := r.eligible(c); err != nil {
 				return err
 			} else if !valid {
 				break
 			}
-			declared := call.Name == str(get(plan, "deliveryTool"))
+			declared := call.Name == deliveryName
 			var output any
 			var toolErr error
 			if !declared {
@@ -73,6 +81,9 @@ func (r *Runtime) replyTurn(t *turn, f *turnFrame, issues *int) error {
 						normalizeReplyerSendArguments(args)
 						receipts, e := r.send(t, dialogueStage, args, true)
 						toolErr = e
+						if len(receipts) == 1 && receipts[0].Detail != nil && *receipts[0].Detail == "mention_without_message" {
+							discardedBareMention = true
+						}
 						output = receiptsValue(receipts)
 					} else {
 						output, toolErr = r.executeExtensionTool(t, dialogueStage, call.Name, args, "send")
@@ -118,6 +129,10 @@ func (r *Runtime) replyTurn(t *turn, f *turnFrame, issues *int) error {
 		}
 		if r.hasOutcome(t) {
 			break
+		}
+		if discardedBareMention {
+			t.result.Status, t.result.Reason = "skipped", "mention_without_message"
+			return nil
 		}
 	}
 	if !c.root.Aborted() && !r.hasOutcome(t) {

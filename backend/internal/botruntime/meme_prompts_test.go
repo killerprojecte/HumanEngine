@@ -23,13 +23,28 @@ func memeDeltaOracleRequests(requests []any) []any {
 			continue
 		}
 		messages, _ := row["messages"].([]any)
+		group := false
+		for _, raw := range messages {
+			if message, ok := raw.(map[string]any); ok && message["role"] == "user" {
+				if content, ok := message["content"].(string); ok && strings.Contains(content, `"sceneKind":"group"`) {
+					group = true
+					break
+				}
+			}
+		}
 		for _, raw := range messages {
 			message, ok := raw.(map[string]any)
 			if !ok || message["role"] != "system" {
 				continue
 			}
 			if content, ok := message["content"].(string); ok {
-				message["content"] = applyMemePrompt(content)
+				content = applyMemePrompt(content)
+				if group && strings.Contains(content, "You are the planning brain;") {
+					content += "\n" + planAddressing
+				} else if group && strings.Contains(content, "You are Replyer,") {
+					content += "\n" + replyAddressing
+				}
+				message["content"] = content
 			}
 		}
 	}

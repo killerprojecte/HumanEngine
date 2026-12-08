@@ -34,6 +34,10 @@ func (r *Runtime) retainDraft(t *turn, g *sendGuard, operationID string, segment
 			targets = append(targets, *segment.ReplyToID)
 		}
 	}
+	if g.repeatSource != "" {
+		addReference(g.repeatSource)
+		targets = []string{g.repeatSource}
+	}
 	for _, target := range targets {
 		if quote := g.quoteReferences[target]; quote != "" {
 			addReference(quote)

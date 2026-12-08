@@ -103,10 +103,17 @@ func (b *Bridge) install(ctx context.Context, meta plugins.AdapterMetadata) erro
 		return result
 	}})
 	adapter.History = func(ctx context.Context, scene botruntime.Scene, limit int, settle func(*jsjson.Object, error)) {
+		adapter.HistoryBefore(ctx, scene, limit, "", settle)
+	}
+	adapter.HistoryBefore = func(ctx context.Context, scene botruntime.Scene, limit int, cursor string, settle func(*jsjson.Object, error)) {
 		go func() {
 			call, done := linked(ctx, life)
 			defer done()
-			raw, e := b.Host.AdapterHistory(call, meta.ID, meta.Generation, scene.SceneRef, map[string]any{"limit": limit})
+			input := map[string]any{"limit": limit}
+			if cursor != "" {
+				input["cursor"] = cursor
+			}
+			raw, e := b.Host.AdapterHistory(call, meta.ID, meta.Generation, scene.SceneRef, input)
 			if e != nil {
 				settle(nil, e)
 				return

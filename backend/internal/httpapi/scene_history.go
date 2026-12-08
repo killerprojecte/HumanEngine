@@ -29,13 +29,13 @@ func sameHistoryScene(a, b botruntime.Scene) bool {
 		a.AccountID == b.AccountID && a.PlatformSceneID == b.PlatformSceneID
 }
 
-func (o *runtimeStatusOwner) remoteHistory(ctx context.Context, id string, scene botruntime.Scene, observed *recovery.Gate, mediaEnabled bool) (botruntime.BrowserHistory, error) {
+func (o *runtimeStatusOwner) remoteHistory(ctx context.Context, id string, scene botruntime.Scene, cursor string, observed *recovery.Gate, mediaEnabled bool) (botruntime.BrowserHistory, error) {
 	// Source prefers the registered transport's display metadata. The persisted
 	// scene still owns the binding, even when runtime registration is older.
 	if registered, ok := o.runtime.RegisteredScene(scene.ID); ok && sameHistoryScene(registered, scene) {
 		scene = registered
 	}
-	page, err := o.runtime.FetchRemoteHistory(ctx, scene)
+	page, err := o.runtime.FetchRemoteHistory(ctx, scene, cursor)
 	if err != nil {
 		return botruntime.BrowserHistory{}, err
 	}

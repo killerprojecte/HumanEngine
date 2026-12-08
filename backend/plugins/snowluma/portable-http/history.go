@@ -19,7 +19,13 @@ func historyAction(in *jsjson.Object) any {
 	if str(peer, "kind") == "private" {
 		action, field = "get_friend_msg_history", "user_id"
 	}
-	return map[string]any{"action": action, "params": map[string]any{field: str(peer, "id"), "count": get(in, "limit"), "reverse_order": true}}
+	params := map[string]any{field: str(peer, "id"), "count": get(in, "limit"), "reverse_order": true}
+	if cursor := str(in, "cursor"); cursor != "" {
+		limit, _ := get(in, "limit").(float64)
+		params["count"] = limit + 1
+		params["message_id"] = cursor
+	}
+	return map[string]any{"action": action, "params": params}
 }
 
 func historyResult(in *jsjson.Object) any {

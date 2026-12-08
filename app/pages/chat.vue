@@ -9,6 +9,8 @@ type Message = components['schemas']['Message'] & {
   senderPlatformId?: string
 }
 type Scene = components['schemas']['Scene'] & { avatarUrl?: string }
+type HistorySource = 'local' | 'remote'
+const historySources = ['local', 'remote'] as const
 const { t, locale } = useI18n(),
   { client } = useApi()
 const mode = ref<'simulation' | 'real'>('simulation')
@@ -27,7 +29,12 @@ const history = ref<Message[]>([]),
   historyError = ref(''),
   coverage = ref(''),
   historyReason = ref(''),
-  historyAt = ref('')
+  historyAt = ref(''),
+  olderLoading = ref(false),
+  olderError = ref(false),
+  historyCursors = ref<Partial<Record<HistorySource, string>>>({})
+const hasOlder = computed(() => historySources.some((source) => !!historyCursors.value[source]))
+const seenCursors = { local: new Set<string>(), remote: new Set<string>() }
 const transcript = ref<HTMLElement>(),
   following = ref(true),
   resetOpen = ref(false),
@@ -38,7 +45,9 @@ let disposed = false,
   historyRenderGeneration = 0,
   operationGeneration = 0,
   sendController: AbortController | undefined,
-  historyController: AbortController | undefined
+  historyController: AbortController | undefined,
+  olderController: AbortController | undefined,
+  previousScrollTop = 0
 const controller = new AbortController()
 const busy = computed(() => operation.value !== 'idle')
 const resetBlocked = computed(() => ['creating', 'reading', 'ending'].includes(operation.value))
@@ -144,7 +153,11 @@ function follow() {
 }
 function scroll() {
   const p = transcript.value
-  if (p && p.scrollHeight - p.scrollTop - p.clientHeight > 100) following.value = false
+  if (!p) return
+  const movingUp = p.scrollTop < previousScrollTop
+  previousScrollTop = p.scrollTop
+  if (p.scrollHeight - p.scrollTop - p.clientHeight > 100) following.value = false
+  if (movingUp && p.scrollTop <= 120 && !olderError.value) void loadOlderHistory()
 }
 async function createSession() {
   const r = await client.POST('/api/simulations')
@@ -290,9 +303,80 @@ async function replaceHistory(items: Message[], version: number) {
   )
     pane.scrollTop += anchor.getBoundingClientRect().top - offset
 }
+function resetOlderHistory() {
+  olderController?.abort()
+  olderLoading.value = false
+  olderError.value = false
+  historyCursors.value = {}
+  for (const source of historySources) seenCursors[source].clear()
+}
+async function loadOlderHistory() {
+  if (
+    mode.value !== 'real' ||
+    !sceneId.value ||
+    historyLoading.value ||
+    olderLoading.value ||
+    !hasOlder.value
+  )
+    return
+  const id = sceneId.value
+  const version = historyGeneration
+  const requestController = new AbortController()
+  olderController = requestController
+  olderLoading.value = true
+  olderError.value = false
+  const current = () =>
+    !disposed && mode.value === 'real' && sceneId.value === id && version === historyGeneration
+  try {
+    await Promise.all(
+      historySources.map(async (source) => {
+        const cursor = historyCursors.value[source]
+        if (!cursor) return
+        try {
+          const result = await client.GET('/api/scenes/{id}/history', {
+            params: { path: { id }, query: { source, cursor } },
+            signal: requestController.signal,
+          })
+          if (!current()) return
+          if (!result.data || result.error) throw new Error('Unavailable')
+          if (
+            result.data.coverage === 'unavailable' &&
+            !['history_pagination_unsupported', 'history_cursor_invalid'].includes(
+              result.data.reason ?? '',
+            )
+          )
+            throw new Error('Unavailable')
+          seenCursors[source].add(cursor)
+          const next = result.data.nextCursor
+          historyCursors.value[source] = next && !seenCursors[source].has(next) ? next : undefined
+          const items = result.data.items
+          if (!items.length) return
+          following.value = false
+          // Existing rows beat an overlapping platform page; current local rows
+          // (including recall placeholders) take precedence over platform history.
+          const ordered =
+            source === 'local' ? [...history.value, ...items] : [...items, ...history.value]
+          const merged = [...new Map(ordered.map((row) => [row.id, row])).values()]
+          await replaceHistory(
+            merged.sort((a, b) => a.sentAt.localeCompare(b.sentAt)),
+            version,
+          )
+        } catch {
+          if (current()) olderError.value = true
+        }
+      }),
+    )
+  } finally {
+    if (current()) {
+      olderLoading.value = false
+      olderController = undefined
+    }
+  }
+}
 async function preview(localFirst = false) {
   if (!sceneId.value || mode.value !== 'real') return
   historyController?.abort()
+  resetOlderHistory()
   const requestController = new AbortController()
   historyController = requestController
   const id = sceneId.value
@@ -302,23 +386,24 @@ async function preview(localFirst = false) {
   historyError.value = ''
   let remoteUsable = false
   // Run independently: a slow platform must not hold already-retained messages off screen.
-  if (localFirst)
-    void (async () => {
-      try {
-        const local = await client.GET('/api/scenes/{id}/history', {
-          params: { path: { id }, query: { source: 'local' } },
-          signal: requestController.signal,
-        })
-        if (!current() || remoteUsable || !local.data || local.error) return
-        void replaceHistory(local.data.items, version)
-        lastMessages.value[id] = local.data.items.at(-1)
-        coverage.value = local.data.coverage
-        historyReason.value = local.data.reason ?? ''
-        historyAt.value = new Date().toISOString()
-      } catch {
-        // The independent platform request remains the authority for refresh errors.
-      }
-    })()
+  void (async () => {
+    try {
+      const local = await client.GET('/api/scenes/{id}/history', {
+        params: { path: { id }, query: { source: 'local' } },
+        signal: requestController.signal,
+      })
+      if (!current() || !local.data || local.error) return
+      historyCursors.value.local = local.data.nextCursor
+      if (!localFirst || remoteUsable) return
+      void replaceHistory(local.data.items, version)
+      lastMessages.value[id] = local.data.items.at(-1)
+      coverage.value = local.data.coverage
+      historyReason.value = local.data.reason ?? ''
+      historyAt.value = new Date().toISOString()
+    } catch {
+      // The independent platform request remains the authority for refresh errors.
+    }
+  })()
   try {
     const r = await client.GET('/api/scenes/{id}/history', {
       params: { path: { id } },
@@ -338,6 +423,7 @@ async function preview(localFirst = false) {
       return
     }
     remoteUsable = true
+    historyCursors.value.remote = r.data.coverage === 'unavailable' ? undefined : r.data.nextCursor
     void replaceHistory(r.data.items, version)
     lastMessages.value[id] = r.data.items.at(-1)
     coverage.value = r.data.coverage
@@ -358,6 +444,8 @@ watch([mode, sceneId], () => {
   historyController?.abort()
   ++historyGeneration
   historyLoading.value = false
+  resetOlderHistory()
+  previousScrollTop = 0
   following.value = true
   if (mode.value === 'real') {
     history.value = []
@@ -403,6 +491,7 @@ onBeforeUnmount(() => {
   sendController?.abort()
   ++historyGeneration
   historyController?.abort()
+  olderController?.abort()
   controller.abort()
   leaveResolve?.(false)
   window.removeEventListener('beforeunload', beforeUnload)
@@ -653,6 +742,32 @@ onBeforeUnmount(() => {
             }}
           </p>
           <div class="max-w-4xl mx-auto space-y-5">
+            <div
+              v-if="mode === 'real' && (hasOlder || olderLoading)"
+              class="flex min-h-11 flex-wrap items-center justify-center gap-2 [overflow-anchor:none]"
+            >
+              <span v-if="olderError" role="alert" class="text-xs text-error">
+                {{ t('cwOlderHistoryFailed') }}
+              </span>
+              <UButton
+                color="neutral"
+                variant="ghost"
+                size="sm"
+                class="min-h-11"
+                :disabled="historyLoading || olderLoading"
+                :loading="olderLoading"
+                @click="loadOlderHistory"
+                >{{
+                  t(
+                    olderLoading
+                      ? 'cwOlderHistoryLoading'
+                      : olderError
+                        ? 'cwRetryOlderHistory'
+                        : 'cwLoadOlderHistory',
+                  )
+                }}</UButton
+              >
+            </div>
             <article
               v-for="message in shown"
               :key="message.id"

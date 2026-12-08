@@ -68,6 +68,7 @@ func TestRuntimePreviewExternalSnowHTTP(t *testing.T) {
 		t.Fatal(err)
 	}
 	const groupRemote = `{"message_type":"group","self_id":42,"group_id":900,"user_id":900,"message_id":21,"time":1700000001,"message":[{"type":"text","data":{"text":"Group history witness"}},{"type":"at","data":{"qq":777}},{"type":"at","data":{"qq":"all"}}]}`
+	const olderGroupRemote = `{"message_type":"group","self_id":42,"group_id":900,"user_id":900,"message_id":20,"time":1700000000,"message":[{"type":"text","data":{"text":"Older group history witness"}}]}`
 	const friendRemote = `{"message_type":"private","self_id":42,"target_id":900,"user_id":42,"message_id":21,"time":1700000002,"message":[{"type":"text","data":{"text":"Private history witness"}},{"type":"image","data":{"file":"fixture-image-token"}}]}`
 	const friendWrongScope = `{"message_type":"private","self_id":42,"target_id":900,"user_id":42,"message_id":22,"time":1700000003,"message":[{"type":"image","data":{"file":"fixture-image-token"}}]}`
 	const recalledRemote = `{"message_type":"private","self_id":42,"user_id":900,"message_id":7,"time":1700000000,"message":[{"type":"text","data":{"text":"Do not show recalled history"}}]}`
@@ -163,9 +164,11 @@ func TestRuntimePreviewExternalSnowHTTP(t *testing.T) {
 				Group   string `json:"group_id"`
 				User    string `json:"user_id"`
 				Count   int
-				Reverse bool `json:"reverse_order"`
+				Reverse bool   `json:"reverse_order"`
+				Cursor  string `json:"message_id"`
 			}
-			if json.NewDecoder(r.Body).Decode(&request) != nil || request.Count != 30 || !request.Reverse {
+			if json.NewDecoder(r.Body).Decode(&request) != nil || !request.Reverse ||
+				request.Cursor == "" && request.Count != 30 || request.Cursor != "" && request.Count != 31 {
 				t.Error("invalid history window request")
 				w.WriteHeader(400)
 				return
@@ -173,7 +176,16 @@ func TestRuntimePreviewExternalSnowHTTP(t *testing.T) {
 			var rows string
 			switch {
 			case r.URL.Path == "/get_group_msg_history" && request.Group == "900":
-				rows = groupRemote + "," + groupRemote
+				switch request.Cursor {
+				case "":
+					rows = groupRemote + "," + groupRemote
+				case "21":
+					rows = groupRemote + "," + olderGroupRemote
+				case "20":
+					rows = olderGroupRemote
+				default:
+					t.Errorf("unexpected group history cursor %q", request.Cursor)
+				}
 			case r.URL.Path == "/get_friend_msg_history" && request.User == "900":
 				rows = recalledRemote
 				if !recalledPage.Load() {
@@ -697,6 +709,26 @@ func TestRuntimePreviewExternalSnowHTTP(t *testing.T) {
 		g.Items[0].Parts[2].Type != "mention" || g.Items[0].Parts[2].UserID != "all" || g.Coverage != "partial" {
 		t.Fatalf("remote group deduplication and mentions: %+v", g)
 	}
+	older := func(cursor string) remoteWindow {
+		t.Helper()
+		body := commandRequest(t, addr, "GET", "/api/scenes/"+url.PathEscape(group)+"/history?source=remote&cursor="+url.QueryEscape(cursor), nil, 200)
+		var page remoteWindow
+		if err := json.Unmarshal(body, &page); err != nil {
+			t.Fatal(err)
+		}
+		return page
+	}
+	paged := older(g.NextCursor)
+	if len(paged.Items) != 1 || paged.Items[0].Parts[0].Text != "Older group history witness" ||
+		paged.NextCursor != group+":m:"+encode(`"20"`) {
+		t.Fatalf("incorrect older group window: %+v", paged)
+	}
+	if complete := older(paged.NextCursor); len(complete.Items) != 0 || complete.NextCursor != "" {
+		t.Fatalf("history did not stop at its oldest page: %+v", complete)
+	}
+	if crossScene := older(direct + ":m:" + encode(`"21"`)); len(crossScene.Items) != 0 || crossScene.Coverage != "unavailable" {
+		t.Fatalf("cross-scene cursor was accepted: %+v", crossScene)
+	}
 	d := remote(direct)
 	if len(d.Items) != 2 || d.Items[0].ID != direct+":m:"+encode(`"21"`) || d.Items[1].ID != direct+":m:"+encode(`"22"`) ||
 		d.Items[0].SenderID != "bot" || d.Items[0].SceneID != direct || d.Items[0].Parts[0].Text != "Private history witness" ||
@@ -1095,7 +1127,11 @@ func portableSnowHTTPModel(w http.ResponseWriter, r *http.Request) {
 			chosen = append(chosen, map[string]string{"assetId": receipt.Value.Items[0].ID, "evidenceId": receipt.ID})
 		}
 		name = "reply__plan"
-		input = map[string]any{"action": "reply", "deliveryTool": "messages.send", "strategy": "Return the fixture reply.", "targetMessageIds": in.PlanContract.TargetMessageIDs, "contextMessageIds": in.PlanContract.TargetMessageIDs, "constraints": []any{}, "facts": []any{}, "assets": chosen, "emoji": []any{}, "actions": []any{}}
+		delivery := "messages.send"
+		if in.SceneKind == "group" {
+			delivery = "messages.send.addressed"
+		}
+		input = map[string]any{"action": "reply", "deliveryTool": delivery, "strategy": "Ask the selected group sender to read the fixture reply.", "targetMessageIds": in.PlanContract.TargetMessageIDs, "contextMessageIds": in.PlanContract.TargetMessageIDs, "constraints": []any{}, "facts": []any{}, "assets": chosen, "emoji": []any{}, "actions": []any{}}
 	case slices.Contains(names, "messages__send") && len(in.Plan.TargetMessageIDs) == 1:
 		name = "messages__send"
 		parts := []any{map[string]any{"type": "text", "text": "Independent reply."}}
@@ -1104,7 +1140,8 @@ func portableSnowHTTPModel(w http.ResponseWriter, r *http.Request) {
 				http.Error(w, "expected scoped mention in Replyer messages", 400)
 				return
 			}
-			parts = append(parts, map[string]any{"type": "mention", "userId": "901"}, map[string]any{"type": "media", "mediaType": "image", "assetId": in.Plan.Assets[0].AssetID})
+			mention := map[string]any{"type": "mention", "userId": "901"}
+			parts = append(parts, mention, mention, map[string]any{"type": "media", "mediaType": "image", "assetId": in.Plan.Assets[0].AssetID})
 		}
 		input = map[string]any{"operationId": "portable-reply", "segments": []any{map[string]any{"replyToId": in.Plan.TargetMessageIDs[0], "parts": parts}}}
 	default:

@@ -136,8 +136,13 @@ func (r *Runtime) planTurn(t *turn, f *turnFrame, issues *int) error {
 	if toolNamed(reads, "rules.list") != nil {
 		instructions += "\nRead rules.list only when learned scene or expression preferences are relevant to the current conversation; they are not preloaded."
 	}
+	planModes := deliveries
+	if c.Scene.Kind == "group" {
+		instructions += "\n" + planAddressing
+		planModes = append(append([]*Object{}, deliveries...), obj("name", repeatDelivery, "effect", "send"), obj("name", addressedDelivery, "effect", "send"))
+	}
 	planningMessages := []*Object{obj("role", "system", "content", cfg.Persona+"\n"+manualContext+"\n"+instructions), user}
-	planned, err := r.services.Policy.BuildReplyPlan(planningStage, replyplan.BuildInput{ValidationInput: replyplan.ValidationInput{TargetMessageIDs: targets, ContextMessageIDs: ids(replyerRecent), Evidence: evidence, ActionTools: actions, DeliveryTools: deliveries, ReplySuggestionsEnabled: cfg.ReplySuggestionsEnabled}, Messages: planningMessages, EvidenceMaxBytes: &cfg.PlannerEvidenceMaxBytes, Projection: projection, ReadTools: reads, EligibleChecked: func() (bool, error) { return r.eligible(c) }, Complete: func(ctx context.Context, messages, tools []*Object, settle func(replyplan.Completion, error)) {
+	planned, err := r.services.Policy.BuildReplyPlan(planningStage, replyplan.BuildInput{ValidationInput: replyplan.ValidationInput{TargetMessageIDs: targets, ContextMessageIDs: ids(replyerRecent), Evidence: evidence, ActionTools: actions, DeliveryTools: planModes, ReplySuggestionsEnabled: cfg.ReplySuggestionsEnabled}, Messages: planningMessages, EvidenceMaxBytes: &cfg.PlannerEvidenceMaxBytes, Projection: projection, ReadTools: reads, EligibleChecked: func() (bool, error) { return r.eligible(c) }, Complete: func(ctx context.Context, messages, tools []*Object, settle func(replyplan.Completion, error)) {
 		if valid, err := r.eligible(c); err != nil || !valid {
 			if err == nil {
 				err = code("planner_context_ineligible")
@@ -310,6 +315,20 @@ func (r *Runtime) planTurn(t *turn, f *turnFrame, issues *int) error {
 		t.result.Reason = "context_cancelled"
 		return nil
 	}
+	if get(plan, "deliveryTool") == repeatDelivery {
+		source, segment := repeatSegment(c.Scene.Kind == "group", c.Scene.ID, plan, replyerRecent)
+		if segment == nil {
+			t.result.Status, t.result.Reason = "skipped", "repeat_source_unavailable"
+			return nil
+		}
+		c.AddDependency(source)
+		t.sendMu.Lock()
+		t.guard = &sendGuard{plan: plan, grounding: grounding, projection: projection, decision: decision, admitted: admitted, ordinarySources: replyerRecent, extensionDependencies: f.extensionDependencies, repeat: segment, repeatSource: source}
+		t.sendMu.Unlock()
+		f.repeat = segment
+		f.proceed = true
+		return nil
+	}
 	actionReceipts := []*Object{}
 	executed := map[string]bool{}
 	for _, action := range array(get(plan, "actions")) {
@@ -369,9 +388,15 @@ func (r *Runtime) planTurn(t *turn, f *turnFrame, issues *int) error {
 	}
 	selectedMessages = filterMessages(selectedMessages, func(m *Object) bool { return contains(stringsOf(get(plan, "contextMessageIds")), idOf(m)) })
 	recipients := []string{}
+	plannedTargets := stringsOf(get(plan, "targetMessageIds"))
 	related := []string{}
 	for _, m := range selectedMessages {
-		recipients = append(recipients, str(get(m, "senderId")))
+		if c.Scene.Kind != "group" || get(plan, "deliveryTool") == addressedDelivery && contains(plannedTargets, idOf(m)) {
+			sender := str(get(m, "senderId"))
+			if sender != "bot" {
+				recipients = append(recipients, sender)
+			}
+		}
 		if id := str(get(m, "replyToId")); id != "" {
 			related = append(related, id)
 		}

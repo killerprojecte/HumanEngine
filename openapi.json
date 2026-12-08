@@ -14647,6 +14647,16 @@
             "required": false,
             "name": "source",
             "in": "query"
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "required": false,
+            "description": "Use the previous page’s nextCursor with the same scene and source.",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
           }
         ],
         "responses": {

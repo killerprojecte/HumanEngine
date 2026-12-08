@@ -64,8 +64,17 @@ func (s *Server) serveSceneRead(w http.ResponseWriter, r *http.Request, availabl
 		fail("invalid_scene_id", err)
 		return
 	}
+	var cursor string
+	if operation == "history" || operation == "history-remote" {
+		if values := honoQueryValues(r.URL.RawQuery)["cursor"]; len(values) != 0 {
+			cursor = values[0]
+			if cursor == "" {
+				operation = "history-invalid"
+			}
+		}
+	}
 	err = publishSceneRead(ctx, owner.publisher, operation == "history", func() (sceneReadSnapshot, error) {
-		return owner.materializeSceneRead(ctx, operation, sqlID, sceneID, s.memes != nil)
+		return owner.materializeSceneRead(ctx, operation, sqlID, sceneID, cursor, s.memes != nil)
 	}, func(data []byte, status int) error {
 		response.status = status
 		response.header.Set("Cache-Control", "no-store")
@@ -131,7 +140,7 @@ func publishSceneRead(ctx context.Context, publisher *recovery.ReadPublisher, lo
 	}
 }
 
-func (owner *runtimeStatusOwner) materializeSceneRead(ctx context.Context, operation, sqlID, sceneID string, mediaEnabled bool) (sceneReadSnapshot, error) {
+func (owner *runtimeStatusOwner) materializeSceneRead(ctx context.Context, operation, sqlID, sceneID, cursor string, mediaEnabled bool) (sceneReadSnapshot, error) {
 	snapshot := sceneReadSnapshot{status: http.StatusOK}
 	var exists bool
 	var kind string
@@ -161,17 +170,15 @@ func (owner *runtimeStatusOwner) materializeSceneRead(ctx context.Context, opera
 		body = []byte(`{"items":[],"coverage":"unavailable","reason":"real_scene_required"}`)
 		if operation == "history" {
 			if kind != "" && kind != "simulation" {
-				var rows []*botruntime.Object
-				var links map[*botruntime.Object]botruntime.DisplayImageLinks
-				rows, links, err = owner.runtime.LocalHistory(sceneID, mediaEnabled)
+				var result botruntime.BrowserHistory
+				result, err = owner.runtime.LocalHistoryPage(sceneID, cursor, mediaEnabled)
 				if err == nil {
-					reason := "local_history_window"
-					body, err = browserHistoryBody(botruntime.BrowserHistory{Items: rows, ImageLinks: links, Coverage: "partial", Reason: &reason})
+					body, err = browserHistoryBody(result)
 				}
 			}
 		} else if scene.ID == sceneID && scene.Kind != "" && scene.Kind != "simulation" {
 			var result botruntime.BrowserHistory
-			result, err = owner.remoteHistory(ctx, sqlID, scene, &snapshot.observed, mediaEnabled)
+			result, err = owner.remoteHistory(ctx, sqlID, scene, cursor, &snapshot.observed, mediaEnabled)
 			if err == nil {
 				body, err = browserHistoryBody(result)
 			}

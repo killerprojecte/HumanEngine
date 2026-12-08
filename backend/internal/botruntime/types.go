@@ -201,6 +201,7 @@ type Adapter struct {
 	Transport      *dispatch.Adapter
 	BotUserID      string
 	History        func(context.Context, Scene, int, func(*Object, error))
+	HistoryBefore  func(context.Context, Scene, int, string, func(*Object, error))
 	GetMessage     func(context.Context, Scene, string, func(*Object, error))
 	BrowserMessage func(context.Context, Scene, string, func(context.Context) error, func(*Object, error))
 	InlineImage    *InlineImageAdapter

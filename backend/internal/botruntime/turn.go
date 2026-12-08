@@ -2,6 +2,7 @@ package botruntime
 
 import (
 	"fmt"
+	"github.com/killerprojecte/HumanEngine/backend/internal/dispatch"
 	"github.com/killerprojecte/HumanEngine/backend/internal/promptcache"
 	"github.com/killerprojecte/HumanEngine/backend/internal/replyplan"
 	"github.com/killerprojecte/HumanEngine/backend/internal/replytrace"
@@ -10,6 +11,7 @@ import (
 // turnFrame contains only the current turn's handoff between native phases.
 // Stages live through the complete pipeline, including later guarded effects.
 type turnFrame struct {
+	repeat                                   *dispatch.Segment
 	proceed                                  bool
 	stages                                   []*stage
 	extensions                               []*Extension
@@ -84,5 +86,9 @@ func (r *Runtime) pipeline(t *turn, issues *int) error {
 		}
 	}
 	t.recordDecisions(f.decision, f.plan)
+	if f.repeat != nil {
+		_, err := r.send(t, t.context.root, obj("operationId", repeatDelivery, "segments", segmentsValue([]dispatch.Segment{*f.repeat})), true)
+		return err
+	}
 	return r.replyTurn(t, f, issues)
 }

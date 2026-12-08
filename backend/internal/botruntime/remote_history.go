@@ -13,11 +13,12 @@ const BrowserHistoryWindow = 30
 type HistoryPage struct {
 	result  *Object
 	adapter *Adapter
+	older   bool
 }
 
 // FetchRemoteHistory contacts the same adapter used by the model history tools.
 // No scene or authority lock is held while the request is pending.
-func (r *Runtime) FetchRemoteHistory(ctx context.Context, scene Scene) (HistoryPage, error) {
+func (r *Runtime) FetchRemoteHistory(ctx context.Context, scene Scene, cursor string) (HistoryPage, error) {
 	done, admitted := r.beginOperation()
 	if !admitted {
 		return HistoryPage{}, code("runtime_closed")
@@ -25,23 +26,31 @@ func (r *Runtime) FetchRemoteHistory(ctx context.Context, scene Scene) (HistoryP
 	defer done()
 	value, ok := r.adapters.Load(scene.AdapterID)
 	if !ok {
-		return HistoryPage{}, nil
+		return HistoryPage{older: cursor != ""}, nil
 	}
 	adapter := value.(*Adapter)
-	if adapter.History == nil {
-		return HistoryPage{}, nil
+	if adapter.History == nil || cursor != "" && adapter.HistoryBefore == nil {
+		return HistoryPage{older: cursor != ""}, nil
 	}
 	if err := ctx.Err(); err != nil {
 		return HistoryPage{}, err
 	}
-	page, err := r.adapterHistory(ctx, adapter, scene, BrowserHistoryWindow)
+	var page *Object
+	var err error
+	if cursor == "" {
+		page, err = r.adapterHistory(ctx, adapter, scene, BrowserHistoryWindow)
+	} else {
+		page, err = trackedWithin(r, ctx, func(settle func(*Object, error)) {
+			adapter.HistoryBefore(ctx, scene, BrowserHistoryWindow, cursor, settle)
+		})
+	}
 	if err != nil {
 		return HistoryPage{}, err
 	}
 	if err := ctx.Err(); err != nil {
 		return HistoryPage{}, err
 	}
-	return HistoryPage{result: page, adapter: adapter}, nil
+	return HistoryPage{result: page, adapter: adapter, older: cursor != ""}, nil
 }
 
 type BrowserHistory struct {
@@ -102,21 +111,24 @@ func (r *Runtime) BrowserRemoteHistory(scene Scene, page HistoryPage, mediaEnabl
 			}
 		}
 	}
-	local, links, err := r.LocalHistory(scene.ID, mediaEnabled)
-	if err != nil {
-		return BrowserHistory{}, err
+	result.Items = availableHistory(remote)
+	if !page.older {
+		local, links, err := r.LocalHistory(scene.ID, mediaEnabled)
+		if err != nil {
+			return BrowserHistory{}, err
+		}
+		result.ImageLinks = links
+		if unavailable {
+			// The no-adapter source path keeps local retention order and skips merge.
+			result.Items = availableHistory(local)
+			return result, nil
+		}
+		rows, err := r.mergeBrowserHistory(remote, local)
+		if err != nil {
+			return BrowserHistory{}, err
+		}
+		result.Items = availableHistory(rows)
 	}
-	result.ImageLinks = links
-	if unavailable {
-		// The no-adapter source path keeps local retention order and skips merge.
-		result.Items = availableHistory(local)
-		return result, nil
-	}
-	rows, err := r.mergeBrowserHistory(remote, local)
-	if err != nil {
-		return BrowserHistory{}, err
-	}
-	result.Items = availableHistory(rows)
 	if current, _ := r.adapters.Load(scene.AdapterID); len(remoteLinks) != 0 && current == page.adapter && page.adapter.InlineImage.Current() {
 		for _, row := range result.Items {
 			if proof, ok := remoteLinks[row]; ok {

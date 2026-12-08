@@ -4180,6 +4180,8 @@ export interface paths {
             parameters: {
                 query?: {
                     source?: "local" | "remote";
+                    /** @description Use the previous page’s nextCursor with the same scene and source. */
+                    cursor?: string;
                 };
                 header?: never;
                 path: {

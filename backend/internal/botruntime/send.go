@@ -16,6 +16,8 @@ func (e *GroundingError) Error() string { return e.Code }
 
 type sendGuard struct {
 	plan                  *Object
+	repeat                *dispatch.Segment
+	repeatSource          string
 	grounding             *Grounding
 	recipients            []string
 	projection            *replyplan.ContextProjection
@@ -111,6 +113,12 @@ func (r *Runtime) deleteOperationLocked(key string) {
 	}
 }
 func validateSegments(g *sendGuard, segments []dispatch.Segment) error {
+	if g.repeat != nil {
+		if !sameRepeat(segments, g.repeat) {
+			return &GroundingError{"repeat_payload_changed"}
+		}
+		return nil
+	}
 	for _, segment := range segments {
 		if segment.ReplyToID != nil && *segment.ReplyToID != "" && !contains(stringsOf(get(g.plan, "targetMessageIds")), *segment.ReplyToID) {
 			return &GroundingError{"plan_target_mismatch"}
@@ -146,7 +154,15 @@ func (r *Runtime) send(t *turn, ctx context.Context, input any, retained ...bool
 		return nil, e
 	}
 	operationID := str(get(parsed, "operationId"))
-	segments := g.grounding.NormalizeFeedback(segmentsFrom(get(parsed, "segments")))
+	var allowedMention func(string) bool
+	if c.Scene.Kind == "group" && g.repeat == nil {
+		allowedMention = func(id string) bool { return contains(g.recipients, id) }
+	}
+	segments := normalizeMentions(g.grounding.NormalizeFeedback(segmentsFrom(get(parsed, "segments"))), allowedMention)
+	if len(segments) == 0 {
+		t.sendMu.Unlock()
+		return []dispatch.Receipt{{Status: dispatch.Cancelled, Detail: ptr("mention_without_message")}}, nil
+	}
 	// Normalized receipts are still checked against the original source SendSchema.
 	normalized := obj("operationId", operationID, "segments", segmentsValue(segments))
 	if _, e = schemaValue(get(contracts, "sendSchema"), normalized); e != nil {
@@ -319,7 +335,11 @@ func (r *Runtime) send(t *turn, ctx context.Context, input any, retained ...bool
 			return observed, &GroundingError{"feedback_binding_changed"}
 		}
 	}
-	segments = g.grounding.NormalizeFeedback(segments)
+	segments = normalizeMentions(g.grounding.NormalizeFeedback(segments), allowedMention)
+	if len(segments) == 0 {
+		appendReceipt(dispatch.Receipt{Status: dispatch.Cancelled, Detail: ptr("mention_without_message")})
+		return observed, nil
+	}
 	if e = validateSegments(g, segments); e != nil {
 		reset()
 		return observed, e

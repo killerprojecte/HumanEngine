@@ -16,9 +16,10 @@ type oneBotHistoryRequest struct {
 	Peer    peer   `json:"peer"`
 	Limit   int    `json:"limit,omitempty"`
 	Message string `json:"message,omitempty"`
+	Cursor  string `json:"cursor,omitempty"`
 }
 
-func (s *httpSession) queryOneBotHistory(ctx context.Context, scene dispatch.SceneRef, limit int, id string, before func(context.Context) error, settle func(*jsjson.Object, error)) {
+func (s *httpSession) queryOneBotHistory(ctx context.Context, scene dispatch.SceneRef, limit int, id, cursor string, before func(context.Context) error, settle func(*jsjson.Object, error)) {
 	done, ok := s.work.Start()
 	if !ok {
 		settle(historyPage("unavailable", "adapter_unavailable", "", []any{}), nil)
@@ -30,12 +31,12 @@ func (s *httpSession) queryOneBotHistory(ctx context.Context, scene dispatch.Sce
 		defer cancel()
 		detach := context.AfterFunc(s.life, cancel)
 		defer detach()
-		page, err := s.readOneBotHistory(ctx, scene, limit, id, before)
+		page, err := s.readOneBotHistory(ctx, scene, limit, id, cursor, before)
 		settle(page, err)
 	}()
 }
 
-func (s *httpSession) readOneBotHistory(ctx context.Context, scene dispatch.SceneRef, limit int, id string, before func(context.Context) error) (*jsjson.Object, error) {
+func (s *httpSession) readOneBotHistory(ctx context.Context, scene dispatch.SceneRef, limit int, id, cursor string, before func(context.Context) error) (*jsjson.Object, error) {
 	p := peer{Kind: scene.Kind, ID: scene.PlatformSceneID}
 	known, err := s.profile.scene(p)
 	if err != nil || scene.ID != known.ID || scene.AdapterID != known.AdapterID || scene.AccountID != known.AccountID {
@@ -52,6 +53,11 @@ func (s *httpSession) readOneBotHistory(ctx context.Context, scene dispatch.Scen
 			return nil, err
 		}
 		actionName, targetField, target = "get_msg", "message_id", input.Message
+	} else if cursor != "" {
+		input.Cursor, err = platformMessage(known, cursor)
+		if err != nil {
+			return historyPage("unavailable", "history_cursor_invalid", "", []any{}), nil
+		}
 	}
 	plan, err := s.invoke(ctx, "adapterHistoryAction", input)
 	if err != nil {
@@ -64,6 +70,10 @@ func (s *httpSession) readOneBotHistory(ctx context.Context, scene dispatch.Scen
 	params, err := guestObject(action.Params)
 	if err != nil || text(params, targetField) != target {
 		return nil, errors.New("external_adapter_history_target_invalid")
+	}
+	if input.Cursor != "" && text(params, "message_id") != input.Cursor {
+		// Older external guests can read the newest page but don't support a cursor.
+		return historyPage("unavailable", "history_pagination_unsupported", "", []any{}), nil
 	}
 	reply, err := s.oneBotRead(ctx, actionName, action.Params, before)
 	if err != nil {
@@ -99,6 +109,9 @@ func (s *httpSession) readOneBotHistory(ctx context.Context, scene dispatch.Scen
 		if err != nil || event.Type != "message" || event.Peer != p || (id != "" && input.Message != event.Message) {
 			return historyPage("unavailable", "history_scope_mismatch", "", []any{}), nil
 		}
+		if input.Cursor != "" && event.Message == input.Cursor {
+			continue
+		}
 		message, err := s.profile.messageWithOrigin(known, event, received, "history")
 		if err != nil {
 			return nil, err
@@ -108,13 +121,17 @@ func (s *httpSession) readOneBotHistory(ctx context.Context, scene dispatch.Scen
 	if id != "" {
 		return historyPage("complete", "", "", out), nil
 	}
-	if len(rows) == 0 {
+	if len(out) == 0 {
 		return historyPage("partial", "history_exhausted_or_unavailable", "", out), nil
+	}
+	// OneBot can include the anchor itself. A peer treating the cursor as
+	// exclusive instead returns one extra item; retain its newest limit.
+	if input.Cursor != "" {
+		out = out[max(0, len(out)-limit):]
 	}
 	// Take the cursor before the runtime's existing scene-scoped recall
 	// filter, so a page of recalled messages still advances.
-	first := text(rows[0].(*jsjson.Object), "message")
-	return historyPage("partial", "platform_history_window", messageID(known, first), out), nil
+	return historyPage("partial", "platform_history_window", text(out[0].(*jsjson.Object), "id"), out), nil
 }
 
 func historyPage(coverage, reason, next string, rows []any) *jsjson.Object {

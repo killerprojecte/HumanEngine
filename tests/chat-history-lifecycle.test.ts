@@ -107,7 +107,8 @@ test('actual chat page shows local messages before remote, retains them on failu
     component.transcript.value = pane
     component.following.value = false
     const anchored = component.preview()
-    requests[6]!.resolve(page([message('older'), message('remote-b')]))
+    requests[6]!.resolve(page([]))
+    requests[7]!.resolve(page([message('older'), message('remote-b')]))
     // The render adds content above the retained keyed message before nextTick completes.
     queueMicrotask(() => {
       anchorTop = 70
@@ -121,8 +122,10 @@ test('actual chat page shows local messages before remote, retains them on failu
     )
     const last = component.preview()
     unmounts[0]!()
-    assert.equal(requests[7]!.options.signal.aborted, true)
-    requests[7]!.resolve(page([message('after-unmount')]))
+    assert.equal(requests[8]!.options.signal.aborted, true)
+    assert.equal(requests[9]!.options.signal.aborted, true)
+    requests[8]!.resolve(page([]))
+    requests[9]!.resolve(page([message('after-unmount')]))
     await last
     assert.deepEqual(
       component.history.value.map((m: any) => m.id),

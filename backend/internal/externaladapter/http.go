@@ -145,13 +145,16 @@ func openHTTP(ctx, life context.Context, owner *botruntime.AdapterOwner, profile
 	}
 	if p := profile.onebotHTTP; p != nil && p.history {
 		s.adapter.History = func(ctx context.Context, scene botruntime.Scene, limit int, settle func(*jsjson.Object, error)) {
-			s.queryOneBotHistory(ctx, scene.SceneRef, limit, "", nil, settle)
+			s.queryOneBotHistory(ctx, scene.SceneRef, limit, "", "", nil, settle)
+		}
+		s.adapter.HistoryBefore = func(ctx context.Context, scene botruntime.Scene, limit int, cursor string, settle func(*jsjson.Object, error)) {
+			s.queryOneBotHistory(ctx, scene.SceneRef, limit, "", cursor, nil, settle)
 		}
 		s.adapter.GetMessage = func(ctx context.Context, scene botruntime.Scene, id string, settle func(*jsjson.Object, error)) {
-			s.queryOneBotHistory(ctx, scene.SceneRef, 0, id, nil, settle)
+			s.queryOneBotHistory(ctx, scene.SceneRef, 0, id, "", nil, settle)
 		}
 		s.adapter.BrowserMessage = func(ctx context.Context, scene botruntime.Scene, id string, before func(context.Context) error, settle func(*jsjson.Object, error)) {
-			s.queryOneBotHistory(ctx, scene.SceneRef, 0, id, before, settle)
+			s.queryOneBotHistory(ctx, scene.SceneRef, 0, id, "", before, settle)
 		}
 	}
 	if s.ws != nil {

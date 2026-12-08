@@ -73,6 +73,14 @@ try {
     info: { title: 'HumanEngine API', version: '0.1.0' },
     security: [{ adminToken: [] }],
   })
+  // The native Go scene reader also accepts an opaque paging cursor.
+  spec.paths?.['/api/scenes/{id}/history']?.get?.parameters?.push({
+    name: 'cursor',
+    in: 'query',
+    required: false,
+    description: 'Use the previous page’s nextCursor with the same scene and source.',
+    schema: { type: 'string', minLength: 1 },
+  })
   const files = {
     'openapi.json': JSON.stringify(spec, null, 2) + '\n',
     'app/types/api.d.ts': astToString(await openapiTS(spec as Parameters<typeof openapiTS>[0])),

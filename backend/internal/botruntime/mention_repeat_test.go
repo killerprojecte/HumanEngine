@@ -19,6 +19,7 @@ func TestAddressingThroughRuntimeAndAdapter(t *testing.T) {
 		addressed   bool
 		followValid bool
 		multiple    bool
+		batch       string
 		want        []string
 		wantRef     string
 	}{
@@ -28,6 +29,11 @@ func TestAddressingThroughRuntimeAndAdapter(t *testing.T) {
 		{name: "bare_no_adapter_no_model_retry", addressed: true, bare: true},
 		{name: "bare_first_valid_second", bare: true, addressed: true, followValid: true, want: []string{"@user请核对时间"}},
 		{name: "multiple_recipients_share_body", addressed: true, multiple: true, want: []string{"@user@other请核对时间"}},
+		{name: "parallel_calls_one_replyer", addressed: true, batch: "both", want: []string{"@user请核对时间", "@user明晚七点", "@user也请确认地点"}},
+		{name: "parallel_all_bare_no_retry", addressed: true, bare: true, batch: "all-bare"},
+		{name: "parallel_unknown_is_not_retried", addressed: true, batch: "unknown", want: []string{"@user请核对时间"}},
+		{name: "parallel_later_invalid_prevents_partial_send", addressed: true, batch: "invalid"},
+		{name: "parallel_same_operation_does_not_send_twice", addressed: true, batch: "duplicate"},
 		{name: "unplanned_mentions_removed", want: []string{"请核对时间", "明晚七点"}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -63,12 +69,32 @@ func TestAddressingThroughRuntimeAndAdapter(t *testing.T) {
 						segments = []any{obj("parts", []any{mention, obj("type", "text", "text", "  ")})}
 					}
 					call := toolCall("messages.send", obj("operationId", "address", "segments", segments))
-					if tc.followValid {
-						segments = []any{obj("parts", []any{mention, obj("type", "text", "text", "请核对时间")})}
+					calls := []replyplan.ToolCall{call}
+					if tc.followValid || tc.batch != "" {
+						otherText := "也请确认地点"
+						if tc.followValid {
+							otherText = "请核对时间"
+						}
+						otherOp := "another-operation"
+						if tc.batch == "duplicate" {
+							otherOp = "address"
+						}
+						other := obj("parts", []any{mention, mention, obj("type", "text", "text", otherText)})
+						switch tc.batch {
+						case "invalid":
+							other = obj("parts", []any{})
+						case "all-bare":
+							other = obj("parts", []any{mention})
+						case "both":
+							bare := toolCall("messages.send", obj("operationId", "drop-bare", "segments", []any{obj("parts", []any{mention})}))
+							bare.ID = "drop-bare"
+							calls = append(calls, bare)
+						}
+						second := toolCall("messages.send", obj("operationId", otherOp, "segments", []any{other}))
+						second.ID = "second-call"
+						calls = append(calls, second)
 					}
-					second := toolCall("messages.send", obj("operationId", "another-operation", "segments", segments))
-					second.ID = "second-call"
-					done(completion([]replyplan.ToolCall{call, second}, ""), nil)
+					done(completion(calls, ""), nil)
 				case "validation":
 					done(completion(nil, ""), nil)
 				default:
@@ -94,6 +120,9 @@ func TestAddressingThroughRuntimeAndAdapter(t *testing.T) {
 				groups = append(groups, group)
 				if segment.ReplyToID != nil {
 					quote = *segment.ReplyToID
+				}
+				if tc.batch == "unknown" {
+					return dispatch.Resolved(dispatch.Receipt{Status: dispatch.Unknown})
 				}
 				return dispatch.Resolved(dispatch.Receipt{Status: dispatch.Sent})
 			}}})
@@ -127,7 +156,8 @@ func TestAddressingThroughRuntimeAndAdapter(t *testing.T) {
 			if tc.echo {
 				wantModelCalls = 0
 			}
-			if got.Err != nil || !reflect.DeepEqual(groups, tc.want) || quote != tc.wantRef || replyerCalls != wantModelCalls {
+			wantError := tc.batch == "invalid" || tc.batch == "duplicate"
+			if (got.Err != nil) != wantError || !reflect.DeepEqual(groups, tc.want) || quote != tc.wantRef || replyerCalls != wantModelCalls {
 				t.Fatalf("turn=%+v adapter=%q quote=%q replyer calls=%d", got, groups, quote, replyerCalls)
 			}
 		})

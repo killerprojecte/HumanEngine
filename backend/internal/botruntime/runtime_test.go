@@ -298,6 +298,19 @@ func TestActualRuntimeTurnOracle(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, row := range fixture.Cases {
+		if row.Name == "twoCalls" {
+			// Intentional native delivery delta: two receipts and no extra
+			// model round. Keep the legacy request/effect oracle otherwise.
+			text := map[string]any{"type": "text", "text": "Another distinct response."}
+			message := map[string]any{"replyToId": "source", "parts": []any{text}}
+			row.Expected["sent"] = append(row.Expected["sent"].([]any), message)
+			row.Expected["botMessages"] = append(row.Expected["botMessages"].([]any), message)
+			row.Expected["effects"] = append(row.Expected["effects"].([]any),
+				map[string]any{"kind": "send", "segment": message},
+				map[string]any{"kind": "receipt", "receipt": map[string]any{"status": "sent", "messageId": "sent-2"}})
+			row.Expected["transportCalls"] = float64(2)
+			row.Expected["counts"].(map[string]any)["sentSegments"] = float64(2)
+		}
 		if row.Name == "staleValidation" {
 			var delta struct {
 				StaleValidation struct {
@@ -455,7 +468,7 @@ func runRuntimeOracle(t *testing.T, name string, expected map[string]any, expect
 			send := fixtureSend(text, contains([]string{"reply", "simulation", "partial"}, name))
 			calls := []replyplan.ToolCall{send}
 			if name == "twoCalls" {
-				second := fixtureSend(text, false)
+				second := fixtureSend("Another distinct response.", false)
 				_ = second.Arguments.(*Object).Set("operationId", "op2")
 				second.ID = "send2"
 				calls = append(calls, second)

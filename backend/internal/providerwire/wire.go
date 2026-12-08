@@ -446,8 +446,8 @@ func BuildRequest(protocol, apiModel string, messages []Object, tools []Object, 
 					return nil, e
 				}
 				f["strict"] = true
-				r["tool_choice"] = Object{"type": "function", "name": WireName(n)}
-				r["parallel_tool_calls"] = false
+				r["tool_choice"] = "required"
+				r["parallel_tool_calls"] = true
 			}
 			if responses {
 				f["type"] = "function"

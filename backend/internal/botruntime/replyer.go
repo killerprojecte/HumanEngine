@@ -23,7 +23,14 @@ func (r *Runtime) replyTurn(t *turn, f *turnFrame, issues *int) error {
 	if f.replyerStableRows != nil {
 		_ = user.Set("contextStableRows", float64(*f.replyerStableRows))
 	}
+	deliveryName := str(get(plan, "deliveryTool"))
+	if c.Scene.Kind == "group" && deliveryName == addressedDelivery {
+		deliveryName = "messages.send"
+	}
 	instructions := prompt("replyer")
+	if deliveryName == "messages.send" {
+		instructions += replyerMultiSendInstruction
+	}
 	if cfg.PromptContextWindowEnabled || f.providerWebEvidence {
 		instructions += "\nWhen you use a fact from provider.webSearch, put its supplied source URL next to the claim as a plain clickable link. Do not invent URLs or cite sources omitted from the brief."
 	}
@@ -31,10 +38,6 @@ func (r *Runtime) replyTurn(t *turn, f *turnFrame, issues *int) error {
 		instructions += "\n" + replyAddressing
 	}
 	messages := []*Object{obj("role", "system", "content", cfg.Persona+"\n"+manualContext+"\n"+instructions), user}
-	deliveryName := str(get(plan, "deliveryTool"))
-	if c.Scene.Kind == "group" && deliveryName == addressedDelivery {
-		deliveryName = "messages.send"
-	}
 	delivery := toolNamed(deliveries, deliveryName)
 	rejections, iterations := 0, 0
 	for step := 0; step < replyplan.DialogueMaxRounds; step++ {
@@ -60,6 +63,9 @@ func (r *Runtime) replyTurn(t *turn, f *turnFrame, issues *int) error {
 				t.result.Reason = "terminal_text_not_delivered"
 			}
 			break
+		}
+		if deliveryName == "messages.send" && len(result.ToolCalls) > 1 {
+			return r.sendReplyerBatch(t, dialogueStage, projection, result.ToolCalls, issues)
 		}
 		discardedBareMention := false
 		for _, call := range result.ToolCalls {

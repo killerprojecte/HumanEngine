@@ -140,7 +140,11 @@ func validateSegments(g *sendGuard, segments []dispatch.Segment) error {
 	}
 	return nil
 }
-func (r *Runtime) send(t *turn, ctx context.Context, input any, retained ...bool) (observed []dispatch.Receipt, err error) {
+func (r *Runtime) send(t *turn, ctx context.Context, input any, retained ...bool) ([]dispatch.Receipt, error) {
+	return r.sendWithSchema(t, ctx, input, get(contracts, "sendSchema"), len(retained) > 0 && retained[0])
+}
+
+func (r *Runtime) sendWithSchema(t *turn, ctx context.Context, input, schema any, coreDraft bool) (observed []dispatch.Receipt, err error) {
 	c := t.context
 	t.sendMu.Lock()
 	g := t.guard
@@ -148,7 +152,7 @@ func (r *Runtime) send(t *turn, ctx context.Context, input any, retained ...bool
 		t.sendMu.Unlock()
 		return []dispatch.Receipt{{Status: dispatch.Cancelled}}, nil
 	}
-	parsed, e := schemaValue(get(contracts, "sendSchema"), input)
+	parsed, e := schemaValue(schema, input)
 	if e != nil {
 		t.sendMu.Unlock()
 		return nil, e
@@ -165,7 +169,7 @@ func (r *Runtime) send(t *turn, ctx context.Context, input any, retained ...bool
 	}
 	// Normalized receipts are still checked against the original source SendSchema.
 	normalized := obj("operationId", operationID, "segments", segmentsValue(segments))
-	if _, e = schemaValue(get(contracts, "sendSchema"), normalized); e != nil {
+	if _, e = schemaValue(schema, normalized); e != nil {
 		t.sendMu.Unlock()
 		return nil, e
 	}
@@ -190,7 +194,6 @@ func (r *Runtime) send(t *turn, ctx context.Context, input any, retained ...bool
 		return []dispatch.Receipt{{Status: dispatch.Cancelled, Detail: ptr("turn_delivery_already_started")}}, nil
 	}
 	g.deliveryStarted = true
-	coreDraft := len(retained) > 0 && retained[0]
 	if coreDraft {
 		r.retainDraft(t, g, operationID, segments, coreDraft)
 		c.stage.Store(nil)
@@ -323,7 +326,7 @@ func (r *Runtime) send(t *turn, ctx context.Context, input any, retained ...bool
 			return observed, nil
 		}
 		value := obj("operationId", operationID, "segments", segmentsValue(result.Segments))
-		checked, e := schemaValue(get(contracts, "sendSchema"), value)
+		checked, e := schemaValue(schema, value)
 		if e != nil {
 			return observed, e
 		}

@@ -19,6 +19,7 @@ const (
 	responsesGroup  = "913"
 	responsesInput  = "Synthetic Responses stream witness."
 	responsesReply  = "Responses stream reply."
+	responsesSecond = "Second reply in the same response."
 	responsesReadID = "call_responses_read"
 )
 
@@ -28,12 +29,21 @@ type snowResponsesWitness struct {
 }
 
 func (p *snowResponsesWitness) action(w http.ResponseWriter, parts []snowLanePart) {
-	if len(parts) != 2 || parts[0].Type != "reply" || parts[0].Data["id"] != "401" ||
-		parts[1].Type != "text" || parts[1].Data["text"] != responsesReply || p.sends.Add(1) != 1 {
-		http.Error(w, "wrong or repeated streamed reply", 400)
-		return
+	switch p.sends.Add(1) {
+	case 1:
+		if len(parts) == 3 && parts[0].Type == "reply" && parts[0].Data["id"] == "401" &&
+			parts[1].Type == "at" && parts[1].Data["qq"] == "7" &&
+			parts[2].Type == "text" && parts[2].Data["text"] == responsesReply {
+			fmt.Fprint(w, `{"status":"ok","retcode":0,"data":{"message_id":8401}}`)
+			return
+		}
+	case 2:
+		if len(parts) == 1 && parts[0].Type == "text" && parts[0].Data["text"] == responsesSecond {
+			fmt.Fprint(w, `{"status":"ok","retcode":0,"data":{"message_id":8402}}`)
+			return
+		}
 	}
-	fmt.Fprint(w, `{"status":"ok","retcode":0,"data":{"message_id":8401}}`)
+	http.Error(w, "wrong or repeated streamed reply", 400)
 }
 
 func (p *snowResponsesWitness) model(w http.ResponseWriter, r *http.Request) {
@@ -45,7 +55,11 @@ func (p *snowResponsesWitness) model(w http.ResponseWriter, r *http.Request) {
 			CallID             string `json:"call_id"`
 			Content            json.RawMessage
 		}
-		Tools []struct{ Name string }
+		Tools []struct {
+			Name   string
+			Strict bool
+		}
+		Parallel bool `json:"parallel_tool_calls"`
 	}
 	if r.URL.Path != "/v1/responses" || json.NewDecoder(r.Body).Decode(&body) != nil || body.Model != "responses-fixture" || !body.Stream {
 		http.Error(w, "expected an actual default-on Responses stream", 400)
@@ -98,22 +112,27 @@ func (p *snowResponsesWitness) model(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, "Responses continuation lost the exact call ID or tool result", 400)
 			return
 		}
-		args = map[string]any{"action": "reply", "deliveryTool": "messages.send", "targetMessageIds": user.PlanContract.TargetMessageIDs,
+		args = map[string]any{"action": "reply", "deliveryTool": "messages.send.addressed", "targetMessageIds": user.PlanContract.TargetMessageIDs,
 			"contextMessageIds": user.PlanContract.ContextMessageIDs, "strategy": "Respond to the synthetic request.",
 			"constraints": []any{}, "facts": []any{}, "assets": []any{}, "emoji": []any{}, "actions": []any{}}
 	case 4:
 		name, callID = "messages__send", "call_responses_send"
-		if len(callOutputs) != 0 || !slices.Equal(user.Plan.TargetMessageIDs, []string{"401"}) {
+		if len(callOutputs) != 0 || !body.Parallel || len(body.Tools) != 1 || !body.Tools[0].Strict || !slices.Equal(user.Plan.TargetMessageIDs, []string{"401"}) {
 			http.Error(w, "wrong Replyer context", 400)
 			return
 		}
 		args = map[string]any{"operationId": "responses-stream-send", "segments": []any{map[string]any{
-			"replyToId": "401", "parts": []any{map[string]any{"type": "text", "text": responsesReply}}}}}
+			"replyToId": "401", "parts": []any{map[string]any{"type": "mention", "userId": "7"}, map[string]any{"type": "mention", "userId": "7"}, map[string]any{"type": "text", "text": responsesReply}}}}}
 	default:
 		http.Error(w, "duplicate Responses request", 400)
 		return
 	}
-	if !slices.ContainsFunc(body.Tools, func(tool struct{ Name string }) bool { return tool.Name == name }) {
+	if !slices.ContainsFunc(body.Tools, func(tool struct {
+		Name   string
+		Strict bool
+	}) bool {
+		return tool.Name == name
+	}) {
 		http.Error(w, "expected tool is not advertised", 400)
 		return
 	}
@@ -139,7 +158,25 @@ func (p *snowResponsesWitness) model(w http.ResponseWriter, r *http.Request) {
 	time.Sleep(110 * time.Millisecond) // Usable content arrives well before the terminal counters.
 	item := map[string]any{"id": itemID, "type": "function_call", "name": name, "call_id": callID, "arguments": arg, "status": "completed"}
 	frame("response.output_item.done", map[string]any{"output_index": 0, "item": item})
-	frame("response.completed", map[string]any{"response": map[string]any{"id": responseID, "status": "completed", "output": []any{item},
+	output := []any{item}
+	if step == 4 {
+		for i, parts := range [][]map[string]any{
+			{{"type": "mention", "userId": "7"}},
+			{{"type": "text", "text": responsesSecond}},
+		} {
+			index := i + 1
+			id, call := fmt.Sprint(itemID, "_", index), fmt.Sprint(callID, "_", index)
+			arg, _ := json.Marshal(map[string]any{"operationId": call, "segments": []any{map[string]any{
+				"replyToId": nil, "parts": parts}}})
+			frame("response.output_item.added", map[string]any{"output_index": index, "item": map[string]any{
+				"id": id, "type": "function_call", "name": name, "call_id": call, "arguments": ""}})
+			frame("response.function_call_arguments.delta", map[string]any{"output_index": index, "item_id": id, "delta": string(arg)})
+			done := map[string]any{"id": id, "type": "function_call", "name": name, "call_id": call, "arguments": string(arg), "status": "completed"}
+			frame("response.output_item.done", map[string]any{"output_index": index, "item": done})
+			output = append(output, done)
+		}
+	}
+	frame("response.completed", map[string]any{"response": map[string]any{"id": responseID, "status": "completed", "output": output,
 		"usage": map[string]any{"input_tokens": 100 + step, "output_tokens": 20 + step, "total_tokens": 120 + 2*step,
 			"input_tokens_details": map[string]any{"cached_tokens": 10 + step}}}})
 }
@@ -165,6 +202,8 @@ func (p *snowResponsesWitness) run(t *testing.T, addr, token string, post func(s
 		}
 		if slices.ContainsFunc(body.Items, func(row struct{ ID, ReplyToID, SenderID string }) bool {
 			return row.ID == snowLaneMessage(scene, "8401", encode) && row.ReplyToID == snowLaneMessage(scene, "401", encode) && row.SenderID == "bot"
+		}) && slices.ContainsFunc(body.Items, func(row struct{ ID, ReplyToID, SenderID string }) bool {
+			return row.ID == snowLaneMessage(scene, "8402", encode) && row.ReplyToID == "" && row.SenderID == "bot"
 		}) {
 			break
 		}
@@ -172,7 +211,7 @@ func (p *snowResponsesWitness) run(t *testing.T, addr, token string, post func(s
 			t.Fatalf("Responses stream did not retain the quoted ACK (requests=%d sends=%d): %+v", p.requests.Load(), p.sends.Load(), body)
 		}
 	}
-	if p.requests.Load() != 4 || p.sends.Load() != 1 {
+	if p.requests.Load() != 4 || p.sends.Load() != 2 {
 		t.Fatalf("wrong Responses call or ACK count: %d/%d", p.requests.Load(), p.sends.Load())
 	}
 }

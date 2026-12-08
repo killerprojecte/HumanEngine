@@ -23,7 +23,14 @@ func memeDeltaOracleRequests(requests []any) []any {
 			continue
 		}
 		messages, _ := row["messages"].([]any)
-		group := false
+		group, coreSend := false, false
+		tools, _ := row["tools"].([]any)
+		for _, value := range tools {
+			if tool, ok := value.(map[string]any); ok && tool["name"] == "messages.send" {
+				coreSend = true
+				break
+			}
+		}
 		for _, raw := range messages {
 			if message, ok := raw.(map[string]any); ok && message["role"] == "user" {
 				if content, ok := message["content"].(string); ok && strings.Contains(content, `"sceneKind":"group"`) {
@@ -39,6 +46,14 @@ func memeDeltaOracleRequests(requests []any) []any {
 			}
 			if content, ok := message["content"].(string); ok {
 				content = applyMemePrompt(content)
+				if coreSend && strings.Contains(content, "You are Replyer,") {
+					const citations = "\nWhen you use a fact from provider.webSearch"
+					if at := strings.Index(content, citations); at >= 0 {
+						content = content[:at] + replyerMultiSendInstruction + content[at:]
+					} else {
+						content += replyerMultiSendInstruction
+					}
+				}
 				if group && strings.Contains(content, "You are the planning brain;") {
 					content += "\n" + planAddressing
 				} else if group && strings.Contains(content, "You are Replyer,") {

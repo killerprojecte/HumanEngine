@@ -1,10 +1,13 @@
 package app
 
 import (
+	"errors"
+	"os"
 	"strings"
 	"testing"
 
 	"github.com/killerprojecte/HumanEngine/backend/internal/jsjson"
+	"github.com/killerprojecte/HumanEngine/backend/internal/nodeicu"
 )
 
 func TestPlannerRecallQueryUsesLatestHumanAndExactQuote(t *testing.T) {
@@ -45,6 +48,9 @@ func TestPlannerRecallPacketIsScopedAndDoesNotTrimEvidence(t *testing.T) {
 func TestPlannerRecallRequiresEvidenceOrDistinctSemanticMatch(t *testing.T) {
 	anchors, err := plannerRecallAnchors("Which rehearsal location should visitors use?")
 	if err != nil {
+		if errors.Is(err, nodeicu.ErrUnavailable) && os.Getenv("REQUIRE_ICU") == "" {
+			t.Skip("pinned native ICU required for lexical and semantic recall ranking")
+		}
 		t.Fatal(err)
 	}
 	row := func(scope, body string, score float64) *jsjson.Object {

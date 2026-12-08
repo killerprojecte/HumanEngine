@@ -37,7 +37,9 @@ const section = ref('records'),
 const visited = reactive(new Set(['records']))
 watch(section, (value) => visited.add(value))
 const sections = computed(() => [
-  { label: t('mxRecords'), value: 'records', icon: 'i-lucide-search' },
+  { label: t('mxConclusions'), value: 'records', icon: 'i-lucide-notebook-text' },
+  { label: t('mxEvidence'), value: 'evidence', icon: 'i-lucide-history' },
+  { label: t('stLearningStatus'), value: 'learning', icon: 'i-lucide-list-checks' },
   { label: t('mxPeople'), value: 'people', icon: 'i-lucide-users' },
   { label: t('mxKnowledge'), value: 'knowledge', icon: 'i-lucide-network' },
   { label: t('mxRelations'), value: 'relations', icon: 'i-lucide-waypoints' },
@@ -771,7 +773,7 @@ function date(value: string) {
     <WorkspacePageHeader :title="t('memoryTitle')">
       <template #meta
         ><UBadge
-          v-if="loaded"
+          v-if="loaded && section === 'records'"
           color="neutral"
           variant="subtle"
           class="tabular"
@@ -818,6 +820,7 @@ function date(value: string) {
           />
         </UDropdownMenu>
         <UButton
+          v-if="section === 'records'"
           icon="i-lucide-plus"
           class="min-w-11 sm:min-w-0 justify-center"
           :aria-label="t('mxCreate')"
@@ -827,12 +830,12 @@ function date(value: string) {
         ></template
       >
     </WorkspacePageHeader>
-    <UAlert v-if="error && !modalOpen" color="error" :title="error" /><UAlert
-      v-if="saved"
-      color="success"
-      variant="subtle"
-      :title="t('mmSaved')"
-    />
+    <p class="text-sm leading-6 text-muted">{{ t('mxUnifiedDescription') }}</p>
+    <UAlert
+      v-if="error && !modalOpen && section === 'records'"
+      color="error"
+      :title="error"
+    /><UAlert v-if="saved" color="success" variant="subtle" :title="t('mmSaved')" />
     <div v-if="recoveryRequired && !modalOpen" class="space-y-3 mb-4">
       <UAlert
         color="warning"
@@ -865,9 +868,10 @@ function date(value: string) {
           ref="recordsRegion"
           tabindex="-1"
           class="surface overflow-hidden focus:outline-none"
-          :aria-label="t('mxRecords')"
+          :aria-label="t('mxConclusions')"
         >
           <div class="p-3 border-b border-default space-y-3">
+            <p class="text-xs leading-5 text-muted">{{ t('mxConclusionsHelp') }}</p>
             <div class="flex flex-wrap items-center gap-2">
               <UInput
                 v-model="query"
@@ -1079,6 +1083,9 @@ function date(value: string) {
                   </button>
                   <div class="flex flex-wrap gap-x-3 gap-y-1 text-xs text-muted mt-1">
                     <span>{{ t(`memoryOrigin_${memory.origin}`) }}</span>
+                    <span v-if="memory.epistemicKind">{{
+                      t(`mpEpistemic_${memory.epistemicKind}`)
+                    }}</span>
                     <span
                       >{{ t('memoryConfidence') }} {{ Math.round(memory.confidence * 100) }}%</span
                     >
@@ -1160,6 +1167,12 @@ function date(value: string) {
           </template>
         </section>
       </template>
+      <template #evidence>
+        <MemoryWorkspace v-if="visited.has('evidence')" :scenes="scenes" />
+      </template>
+      <template #learning>
+        <MemoryLearningOverview v-if="visited.has('learning')" />
+      </template>
       <template #people
         ><div v-if="visited.has('people')" class="memory-tool-panel">
           <MemoryPeople :scenes="scenes" /></div
@@ -1192,7 +1205,6 @@ function date(value: string) {
             :items="[
               { label: t('cmTitle'), value: 'commitments', slot: 'commitments' },
               { label: t('exTitle'), value: 'experience', slot: 'experience' },
-              { label: t('wwTitle'), value: 'workspace', slot: 'workspace' },
             ]"
             :ui="{
               list: 'memory-tabs-list overflow-x-auto overflow-y-hidden flex-nowrap',
@@ -1202,7 +1214,6 @@ function date(value: string) {
           >
             <template #commitments><MemoryCommitments :scenes="scenes" /></template>
             <template #experience><MemoryExperience :scenes="scenes" /></template>
-            <template #workspace><MemoryWorkspace :scenes="scenes" /></template>
           </UTabs>
         </div>
       </template>
@@ -1251,8 +1262,11 @@ function date(value: string) {
           <div class="flex flex-wrap items-center gap-2">
             <UBadge color="neutral" variant="subtle">{{
               t(`memoryStatus_${selected.status}`)
-            }}</UBadge
-            ><UBadge
+            }}</UBadge>
+            <UBadge v-if="selected.epistemicKind" color="neutral" variant="outline">
+              {{ t(`mpEpistemic_${selected.epistemicKind}`) }}
+            </UBadge>
+            <UBadge
               v-if="selected.locked"
               color="neutral"
               variant="outline"

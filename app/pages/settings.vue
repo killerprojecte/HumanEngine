@@ -281,7 +281,7 @@ const timingFields = [
 <template>
   <div class="settings-page space-y-5 max-w-5xl">
     <WorkspacePageHeader :title="t('stTitle')" :description="t('stIntro')" />
-    <section class="settings-section">
+    <section class="settings-section" id="learning-status">
       <div class="settings-heading">
         <h2>{{ t('stLearningStatus') }}</h2>
         <UButton

@@ -95,6 +95,13 @@ func WithBudgetContext(ctx context.Context, turn, lane string) context.Context {
 	}
 	return context.WithValue(ctx, laneKey{}, laneContext{turn, lane})
 }
+
+// WithMaintenanceBudget keeps the existing batch identity for accounting while
+// using the maintenance share instead of ordinary learning's realtime share.
+func WithMaintenanceBudget(ctx context.Context) context.Context {
+	active, _ := ctx.Value(laneKey{}).(laneContext)
+	return WithBudgetContext(ctx, active.turn, "maintenance")
+}
 func uniqueSorted(v []string) []string {
 	m := map[string]bool{}
 	for _, s := range v {

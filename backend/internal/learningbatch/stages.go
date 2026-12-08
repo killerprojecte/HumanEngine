@@ -79,7 +79,10 @@ func (b *batch) eligible(m *Object) (bool, error) {
 		return false, nil
 	}
 	r, e := b.r.d.Reads.Recalled(b.ctx, b.scene, str(get(m, "id")))
-	return !r, e
+	if e != nil || r || get(m, "sourceEventRegistrationLimited") == true {
+		return false, e
+	}
+	return b.r.d.Reads.CurrentSource(b.ctx, m)
 }
 func firstEight(c []call) []call {
 	if len(c) > 8 {
@@ -87,71 +90,13 @@ func firstEight(c []call) []call {
 	}
 	return c
 }
-func (b *batch) extract() ([]call, bool, error) {
+func (b *batch) extract() ([]call, error) {
 	name := candidateName(b.settings)
-	calls, e := b.observedComplete("learning.extract", "learning", "learning_review", "candidateCount", map[string]int{"inputCount": len(b.messages)}, b.prompt("extraction0"), b.payload(b.messages), []map[string]any{tool("learning.propose", "Propose a sourced memory candidate", b.r.schemas.raw[name]), tool("habits.propose", "Propose sourced soft scene habits or structured bot expression feedback only", b.r.schemas.raw["habit"])})
-	if e != nil {
-		return nil, false, e
-	}
-	review := []*Object{}
-	for _, m := range b.messages {
-		ok, e := b.eligible(m)
-		if e != nil {
-			return nil, false, e
-		}
-		if ok && ExplicitDurableSignal(messageText(m, " ")) {
-			review = append(review, m)
-		}
-	}
-	extra := false
-	if len(calls) == 0 && len(review) > 0 {
-		extra = true
-		b.r.log("info", "learning_empty_extraction_review_started")
-		if len(review) > 8 {
-			review = review[:8]
-			b.r.log("warn", "learning_empty_extraction_review_capped")
-		}
-		payload := obj("now", b.now(), "purpose", "source-only-empty-extraction-review", "timezone", b.settings.Timezone, "messages", subjectMessages(review, b.settings.KnowledgeEnabled))
-		calls, e = b.observedComplete("learning.review", "", "learning_reconcile", "candidateCount", map[string]int{"inputCount": len(review)}, b.prompt("extraction1"), payload, []map[string]any{tool("learning.review_empty", "Review an omitted explicit durable correction or independent confirmation", b.r.schemas.raw[name])})
-		if e != nil {
-			return nil, true, e
-		}
-		if len(calls) > 8 {
-			b.r.log("warn", "learning_empty_extraction_review_capped")
-		}
-		filtered := []call{}
-		allowed := []any{}
-		for _, m := range review {
-			allowed = append(allowed, get(m, "id"))
-		}
-		for _, c := range firstEight(calls) {
-			v, e := b.r.schemas.parse(c.Arguments, name)
-			valid := e == nil && c.Name == "learning.review_empty"
-			if valid {
-				for _, id := range arr(get(v, "sourceMessageIds")) {
-					if !contains(allowed, id) {
-						valid = false
-					}
-				}
-			}
-			if valid {
-				filtered = append(filtered, call{"learning.propose", c.Arguments})
-			} else {
-				b.r.log("warn", "learning_empty_extraction_review_rejected")
-			}
-		}
-		calls = filtered
-		b.r.log("info", "learning_empty_extraction_review_completed")
-	} else {
-		reason := "no_durable_review_signal"
-		if len(calls) > 0 {
-			reason = "candidates_already_extracted"
-		}
-		b.skipped("learning.review", reason, "learning_repair")
-	}
-	return firstEight(calls), extra, nil
+	calls, err := b.observedComplete("learning.extract", "learning", "learning.judgment", "candidateCount", map[string]int{"inputCount": len(b.messages)}, b.prompt("extraction0"), b.payload(b.messages), []map[string]any{tool("learning.propose", "Propose a sourced memory candidate", b.r.schemas.raw[name]), tool("habits.propose", "Propose sourced soft scene habits or structured bot expression feedback only", b.r.schemas.raw["habit"])})
+	return firstEight(calls), err
 }
-func (b *batch) repair(calls []call, extra bool) error {
+
+func (b *batch) prepareRepairs(calls []call) ([]any, map[int]bool, error) {
 	rejected := []any{}
 	eligible := map[int]bool{}
 	for i, c := range calls {
@@ -164,7 +109,7 @@ func (b *batch) repair(calls []call, extra bool) error {
 		}
 		bad, e := b.r.d.Reads.UnsupportedPronouns(b.ctx, b.scene, v, b.evidence)
 		if e != nil {
-			return e
+			return nil, nil, e
 		}
 		if !bad {
 			continue
@@ -172,11 +117,14 @@ func (b *batch) repair(calls []call, extra bool) error {
 		sources := []*Object{}
 		ids := map[string]bool{}
 		for _, m := range b.messages {
+			if !contains(arr(get(v, "sourceMessageIds")), get(m, "id")) {
+				continue
+			}
 			ok, e := b.eligible(m)
 			if e != nil {
-				return e
+				return nil, nil, e
 			}
-			if ok && contains(arr(get(v, "sourceMessageIds")), get(m, "id")) {
+			if ok {
 				sources = append(sources, m)
 				ids[str(get(m, "id"))] = true
 			}
@@ -203,22 +151,12 @@ func (b *batch) repair(calls []call, extra bool) error {
 		_ = item.Set("messages", subjectMessages(sources, b.settings.KnowledgeEnabled))
 		rejected = append(rejected, item)
 	}
-	if extra || len(rejected) == 0 {
-		reason := "no_repair_candidates"
-		if extra {
-			reason = "extra_pass_already_used"
-		}
-		b.skipped("learning.repair", reason, "learning_reconcile")
-		return nil
-	}
-	b.r.log("info", "learning_source_repair_started")
-	schema := b.r.schemas.raw["learning.repair"]
-	response, e := b.observedComplete("learning.repair", "", "learning_reconcile", "resultCount", map[string]int{"candidateCount": len(rejected)}, b.prompt("repair0"), obj("now", b.now(), "timezone", b.settings.Timezone, "purpose", "source-only-neutral-repair", "candidates", rejected), []map[string]any{tool("learning.repair", "Re-extract neutral content from an immutable original source window", schema)})
-	if e != nil {
-		return e
-	}
+	return rejected, eligible, nil
+}
+
+func (b *batch) applyRepairs(calls, response []call, eligible map[int]bool) error {
 	selected := map[int]bool{}
-	for _, c := range firstEight(response) {
+	for _, c := range response {
 		i, ok := index(get(c.Arguments, "candidateIndex"))
 		content, has := get(c.Arguments, "content").(string)
 		if c.Name != "learning.repair" || !ok || !has || c.Arguments.Len() != 2 || !eligible[i] || selected[i] || trim(content) == "" {
@@ -237,7 +175,7 @@ func (b *batch) repair(calls []call, extra bool) error {
 			v.Delete("knowledge")
 		}
 		_ = v.Set("content", content)
-		v, e = b.r.schemas.parse(v, candidateName(b.settings))
+		v, e := b.r.schemas.parse(v, candidateName(b.settings))
 		if e != nil {
 			return e
 		}
@@ -255,71 +193,18 @@ func (b *batch) repair(calls []call, extra bool) error {
 			b.r.log("warn", "learning_source_repair_rejected")
 		}
 	}
-	b.r.log("info", "learning_source_repair_completed")
 	return nil
 }
 func index(v any) (int, bool) {
 	n, ok := v.(float64)
 	return int(n), ok && n >= 0 && n <= 7 && float64(int(n)) == n
 }
-func (b *batch) reconcile(calls []call, related []*Object) error {
-	candidates := []*Object{}
-	for i, c := range calls {
-		if c.Name != "learning.propose" {
-			continue
-		}
-		v, e := b.r.schemas.parse(c.Arguments, candidateName(b.settings))
-		if e != nil {
-			continue
-		}
-		bad, e := b.r.d.Reads.UnsupportedPronouns(b.ctx, b.scene, v, b.evidence)
-		if e != nil {
-			return e
-		}
-		if bad {
-			continue
-		}
-		_ = v.Set("candidateIndex", float64(i))
-		candidates = append(candidates, v)
-	}
-	scope, e := b.r.d.Reads.Targets(b.ctx, b.scene, candidates, related, b.evidence)
-	if e != nil {
-		return e
-	}
-	if scope.Coverage == "capped" {
-		b.r.log("warn", "learning_reconciliation_targets_capped")
-	}
-	if len(scope.Targets) == 0 || len(candidates) == 0 {
-		reason := "no_reconciliation_targets"
-		if len(scope.Targets) > 0 {
-			reason = "no_learning_candidates"
-		}
-		b.skipped("learning.reconcile", reason, "learning_persist")
-		return nil
-	}
-	wire := []any{}
-	for i, c := range calls {
-		var v any
-		if c.Name == "learning.propose" {
-			v = c.Arguments
-		}
-		wire = append(wire, obj("candidateIndex", float64(i), "candidate", v))
-	}
-	schema := b.r.schemas.raw["learning.reconcile"]
-	system := b.r.schemas.prompts["reconciliation0"]
-	if b.settings.KnowledgeEnabled {
-		system += " Never add or rewrite knowledge endpoints, spans or qualifiers. A matching entity title is not identity or merge authority; source-only structured knowledge cannot acquire existing graph endpoints from this reconciliation pass. Never convert scene-private knowledge to public review."
-	}
-	response, e := b.observedComplete("learning.reconcile", "", "learning_persist", "resultCount", map[string]int{"candidateCount": len(calls), "resultCount": len(scope.Targets)}, system, obj("candidates", wire, "relatedMemories", objects(scope.Targets), "now", b.now(), "timezone", b.settings.Timezone, "targetCoverage", scope.Coverage, "targetLimits", scope.Limits), []map[string]any{tool("learning.reconcile", "Choose a target without changing independent candidate content or evidence", schema)})
-	if e != nil {
-		b.r.log("warn", "learning_reconciliation_unavailable")
-		return nil
-	}
+func applyReconciliation(calls, response []call, scope TargetScope, allowed map[int]bool) {
 	selected := map[int]bool{}
-	for _, c := range firstEight(response) {
+	for _, c := range response {
 		i, ok := index(get(c.Arguments, "candidateIndex"))
 		action := str(get(c.Arguments, "action"))
-		if !ok || i >= len(calls) || selected[i] || c.Name != "learning.reconcile" || c.Arguments.Len() != 3 || calls[i].Name != "learning.propose" || (action != "merge" && action != "supersede") {
+		if !ok || i >= len(calls) || !allowed[i] || selected[i] || c.Name != "learning.reconcile" || c.Arguments.Len() != 3 || calls[i].Name != "learning.propose" || (action != "merge" && action != "supersede") {
 			continue
 		}
 		var target *Object
@@ -344,7 +229,6 @@ func (b *batch) reconcile(calls []call, related []*Object) error {
 		calls[i].Arguments = v
 		selected[i] = true
 	}
-	return nil
 }
 func normalized(s string) string { v, _ := jsstring.FingerprintText(s); return v }
 func withSources(v *Object, scene string, evidence []any) *Object {

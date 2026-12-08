@@ -80,27 +80,27 @@ onBeforeUnmount(() => {
       :disabled="!authenticated"
       :aria-expanded="expanded"
       @click="expanded = !expanded"
-      >{{ t('cmHistoryTitle') }}</UButton
+      >{{ t('mxRevisionHistory') }}</UButton
     >
     <div v-if="expanded" class="space-y-3">
       <p class="text-sm text-muted">{{ t('cmHistoryHelp') }}</p>
       <p class="text-xs text-muted">{{ t('cmSourceUnavailable') }}</p>
       <div class="grid sm:grid-cols-2 gap-2">
         <label class="text-sm"
-          >{{ t('cmAsOf')
+          >{{ t('mxRecordedBy')
           }}<input
             v-model="asOf"
             type="datetime-local"
-            class="block rounded border border-default bg-default p-2" /></label
+            class="block w-full min-w-0 rounded border border-default bg-default p-2" /></label
         ><label class="text-sm"
-          >{{ t('cmValidAt')
+          >{{ t('mxEffectiveOn')
           }}<input
             v-model="validAt"
             type="datetime-local"
-            class="block rounded border border-default bg-default p-2"
+            class="block w-full min-w-0 rounded border border-default bg-default p-2"
         /></label>
       </div>
-      <p class="text-xs text-muted">{{ t('cmDateInputHelp') }}</p>
+      <p class="text-xs text-muted">{{ t('mxTwoClocksHelp') }} {{ t('cmDateInputHelp') }}</p>
       <UButton :disabled="busy || !authenticated" @click="load">{{ t('cmQuery') }}</UButton>
       <p v-if="busy" role="status">{{ t('uxLoading') }}</p>
       <p v-if="error" role="alert" class="text-error">{{ t('cmHistoryUnavailable') }}</p>

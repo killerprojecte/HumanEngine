@@ -7,8 +7,8 @@ import (
 	"github.com/killerprojecte/HumanEngine/backend/internal/modelread"
 	"github.com/killerprojecte/HumanEngine/backend/internal/providertransport"
 	"github.com/killerprojecte/HumanEngine/backend/internal/replyplan"
+	"github.com/killerprojecte/HumanEngine/backend/internal/scheduler"
 	"github.com/killerprojecte/HumanEngine/backend/internal/sourceadmission"
-	"strings"
 )
 
 type call struct {
@@ -35,10 +35,13 @@ func (b *batch) assert() error {
 	return nil
 }
 func (b *batch) prompt(key string) string {
-	return b.r.schemas.prompts[key] + b.r.schemas.prompts[fmt.Sprintf("instructions%d", mode(b.settings))]
+	return b.r.schemas.prompts[key] + b.subjectPrompt()
+}
+func (b *batch) subjectPrompt() string {
+	return b.r.schemas.prompts[fmt.Sprintf("instructions%d", mode(b.settings))]
 }
 func (b *batch) now() string { return b.r.d.Now().UTC().Format("2006-01-02T15:04:05.000Z") }
-func (b *batch) complete(system string, payload *Object, tools []map[string]any) ([]call, error) {
+func (b *batch) complete(system string, payload *Object, tools []map[string]any, supplemental bool) ([]call, error) {
 	if e := b.assert(); e != nil {
 		return nil, e
 	}
@@ -52,7 +55,11 @@ func (b *batch) complete(system string, payload *Object, tools []map[string]any)
 		}
 		return nil
 	})
-	response, e := b.r.d.Models.Complete(ctx, providertransport.CompletionRequest{Role: "learning", Messages: []*providertransport.Message{{Visible: map[string]any{"role": "system", "content": system}}, {Visible: map[string]any{"role": "user", "content": text}}}, Tools: tools})
+	if supplemental {
+		ctx, _ = scheduler.WithModelPriority(scheduler.WithoutOverdueLearning(ctx), 2)
+		ctx = providertransport.WithMaintenanceBudget(ctx)
+	}
+	response, e := b.r.d.Models.Complete(ctx, providertransport.CompletionRequest{Role: "learning", SingleAttempt: supplemental, Messages: []*providertransport.Message{{Visible: map[string]any{"role": "system", "content": system}}, {Visible: map[string]any{"role": "user", "content": text}}}, Tools: tools})
 	if e != nil {
 		return nil, e
 	}
@@ -64,35 +71,70 @@ func (b *batch) complete(system string, payload *Object, tools []map[string]any)
 	}
 	out := []call{}
 	for _, raw := range response.ToolCalls {
-		v, e := toObject(raw)
-		if e != nil {
-			return nil, e
+		v, err := toObject(raw)
+		if err != nil {
+			return nil, err
 		}
 		a, _ := get(v, "arguments").(*Object)
-		if a == nil {
-			a = new(Object)
-		} else {
-			a = a.Clone()
-		}
 		name := str(get(v, "name"))
-		if name == "learning.propose" || name == "learning.review_empty" {
-			a.Delete("mergeIntoId")
-			a.Delete("supersedesId")
-		}
-		restored, e := b.projection.RestoreArguments(a)
-		if e != nil {
-			if e.Error() != "context_reference_unknown" && e.Error() != "context_reference_cross_scene" {
-				return nil, e
+		if supplemental {
+			if name != "learning.judgment" {
+				continue
 			}
-			b.r.log("warn", e.Error())
-			a = obj("invalidReference", true)
-		} else {
-			a, _ = restored.(*Object)
+			// Unpack before restoring model-facing IDs so a bad reference
+			// affects only its own decision, not valid siblings in this call.
+			props := tools[0]["inputSchema"].(map[string]any)["properties"].(map[string]any)
+			for _, group := range []struct{ field, tool string }{
+				{"reconciliations", "learning.reconcile"}, {"repairs", "learning.repair"}, {"reviews", "learning.review_empty"},
+			} {
+				_, ok := props[group.field]
+				if !ok {
+					continue
+				}
+				items := arr(get(a, group.field))
+				for _, item := range items[:min(len(items), 8)] {
+					args, _ := item.(*Object)
+					c, err := b.restoreCall(group.tool, args)
+					if err != nil {
+						return nil, err
+					}
+					out = append(out, c)
+				}
+			}
+			// There is exactly one result envelope. No follow-up or replay.
+			return out, nil
 		}
-		out = append(out, call{name, a})
+		c, err := b.restoreCall(name, a)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, c)
 	}
 	return out, nil
 }
+
+func (b *batch) restoreCall(name string, a *Object) (call, error) {
+	if a == nil {
+		a = new(Object)
+	} else {
+		a = a.Clone()
+	}
+	if name == "learning.propose" || name == "learning.review_empty" {
+		a.Delete("mergeIntoId")
+		a.Delete("supersedesId")
+	}
+	restored, err := b.projection.RestoreArguments(a)
+	if err != nil {
+		if err.Error() != "context_reference_unknown" && err.Error() != "context_reference_cross_scene" {
+			return call{}, err
+		}
+		b.r.log("warn", err.Error())
+		return call{name, obj("invalidReference", true)}, nil
+	}
+	a, _ = restored.(*Object)
+	return call{name, a}, nil
+}
+
 func tool(name, description string, schema map[string]any) map[string]any {
 	return map[string]any{"name": name, "description": description, "inputSchema": schema}
 }
@@ -119,43 +161,19 @@ func (r *Runner) Run(ctx context.Context, scene string, messages []*Object, prog
 	if e != nil {
 		return false, e
 	}
-	related := []*Object{}
-	if b.ticket != nil {
-		parts := []string{}
-		for _, m := range messages {
-			for _, p := range arr(get(m, "parts")) {
-				if get(p, "type") == "text" {
-					parts = append(parts, str(get(p, "text")))
-				}
-			}
-		}
-		related, e = r.d.Reads.Search(ctx, scene, sliceUTF16(strings.Join(parts, " "), 4000))
-		if e != nil {
-			return false, e
-		}
-	}
 	if e = b.assert(); e != nil {
 		return false, e
 	}
 	if ctx.Err() != nil {
 		return false, ctx.Err()
 	}
-	calls, extra, e := b.extract()
+	calls, e := b.extract()
 	if e != nil {
 		return false, e
 	}
-	if e = b.repair(calls, extra); e != nil {
+	calls, e = b.adjudicate(calls)
+	if e != nil {
 		return false, e
-	}
-	if e = b.assert(); e != nil {
-		return false, e
-	}
-	if b.ticket != nil {
-		if e = b.reconcile(calls, related); e != nil {
-			return false, e
-		}
-	} else {
-		r.log("info", "learning_reconciliation_read_disabled")
 	}
 	if e = b.assert(); e != nil {
 		return false, e

@@ -1,22 +1,38 @@
 # Native source-learning batch
 
-The batch captures source model-read permission, projects trusted identifiers,
-searches related memory, extracts candidates, reviews an explicit durable empty
-result, repairs unsupported pronouns, reconciles against authorized targets,
-and persists habits before memories through the actual domain writers.
+Each normal batch remains scoped to a scene and uses the configured learning
+model for source-only candidate extraction. Extraction runs once and never
+receives existing memory or grants revision authority.
 
-Extraction cannot grant merge/supersede authority. Unknown references invalidate
-one call without changing its position or budget. The source's one extra review
-or repair request, eight-candidate policy and 4000 UTF-16 search slice are
-preserved. JSON contracts retain pinned Zod codepoint lengths and JavaScript
-whitespace/date behavior.
+When eligible work exists, one optional second request handles independent jobs
+together: an omitted explicit correction/confirmation, neutral repair of a
+candidate with unsupported pronouns, or comparison of an eligible correction
+against current scene targets. None of these jobs is required to persist the
+already-valid extraction results. Ordinary new statements do not start a
+supplemental request simply because similar memories exist. Existing embedding
+search remains available for candidates whose sources signal a correction, but
+does not run speculatively before extraction on chatter or invalid candidates.
 
-The source proposal wrapper checks current feature settings and source snapshots,
-resolves attribution, validates pronouns, commits through MemoryService, then
-runs public review and embedding index outside that writer transaction. The
-learningowner package supplies concrete read/review/index adapters; no production
-fallback adapter returns success without doing work.
+A supplemental request uses a maintenance budget priority and no ordinary
+learning starvation deadline, provider retry, or model-route fallback. It
+keeps the same per-batch accounting identity, uses the existing learning route,
+and never blocks foreground on its result. Shared capacity may still affect
+foreground tail latency; a runner cannot establish production capacity by
+itself. The base learning coordinator's scheduling and retry policy are
+unchanged. Explicit public technical promotion remains a separate, opt-in
+post-write verification protocol.
 
-Actual-source contract and multi-stage request fixtures complement real SQLite
-persistence/recovery tests. Progress distinguishes applying intent, pending
-outcome and saved/rejected/ignored counts, including failures after durable commit.
+The model may only repair the content of the exact offered candidate, review
+an omission against its offered original messages, or select a current
+reconciliation target explicitly admitted for the specific unmodified
+candidate. Repairs and review output cannot expand the reconciliation
+authority of the same response. The existing eight-candidate policy and 4000
+UTF-16 search slice remain. The assertion writer still validates source
+authority, chronology/scope and source dependencies before committing. Logs
+report request/job counts without evidence text.
+
+The source wrapper writes habits and memories through the real domain owners;
+the learningowner package supplies concrete read/review/index adapters. Actual
+transport and SQLite tests cover the three kinds of work in one response,
+skipping unnecessary requests, rejecting cross-job evidence, and preserving
+valid extraction when optional model work fails.

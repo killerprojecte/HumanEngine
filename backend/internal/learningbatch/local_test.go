@@ -33,6 +33,25 @@ func TestLocalLearningCapturesAndCorrectsWithZeroGenerations(t *testing.T) {
 	integrity(t, f)
 }
 
+func TestLocalLearningQuestionCannotReplaceMemory(t *testing.T) {
+	b, _, f := judgmentFixture(t)
+	b.r.d.Models = syntheticModels(t, func(map[string]any) map[string]any { return responseCalls() })
+	prior := judgmentMessage(b, "prior", "我的默认编辑器是 VS Code。")
+	prompt := judgmentMessage(b, "question", "更正：我的默认编辑器是 Emacs 吗")
+	_ = prompt.Set("replyToId", "prior")
+	p := new(Progress)
+	ok, err := b.r.Run(context.Background(), b.scene, []*Object{prior, prompt}, p)
+	if !ok || err != nil || p.Totals.SavedCount != 1 {
+		t.Fatalf("ok=%v err=%v progress=%+v", ok, err, p)
+	}
+	var status string
+	err = f.main.QueryRow("SELECT json_extract(value,'$.status') FROM memories WHERE content=?", "我的默认编辑器是 VS Code。").Scan(&status)
+	if err != nil || status != "active" {
+		t.Fatalf("prior status=%q err=%v", status, err)
+	}
+	integrity(t, f)
+}
+
 func TestLocalLearningUsesResidualBatchForAmbiguity(t *testing.T) {
 	b, reads, f := judgmentFixture(t)
 	var requests atomic.Int32
@@ -69,6 +88,10 @@ func TestLocalAssertionDoesNotGuess(t *testing.T) {
 		{"我的默认编辑器是后天才开始用的那个。", false, false}, {"更正：我平时用 Emacs。", false, false},
 		{"我平时用 ‘Neovim’。", false, false}, {"My default editor is Vim, but actually I prefer Zed.", false, false},
 		{"我平时用那个。", false, false}, {"I usually use it.", false, false},
+		{"我的默认编辑器是什么", false, false}, {"我的默认编辑器是不是 Neovim", false, false}, {"我的默认编辑器是 Neovim 吗", false, false},
+		{"我的預設編輯器是 Neovim 嗎。", false, false}, {"我的常用输入法是 Rime 还是搜狗", false, false},
+		{"更正：我的默认编辑器是 Emacs 吗", false, false}, {"我通常用哪一款编辑器", false, false},
+		{"我的常用工具是源码编码。", true, false},
 	} {
 		content, _, corrected := localAssertion(tc.text)
 		if (content != "") != tc.accepted || corrected != tc.correction {

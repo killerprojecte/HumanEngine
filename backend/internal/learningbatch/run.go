@@ -38,7 +38,14 @@ func (b *batch) assert() error {
 	return nil
 }
 func (b *batch) prompt(key string) string {
-	return b.r.schemas.prompts[key] + "\nMessages with learningContextOnly=true may clarify another source but cannot establish a durable memory or habit by themselves. " + b.subjectPrompt()
+	prefix := b.r.schemas.prompts[key]
+	for _, m := range b.messages {
+		if get(m, "learningContextOnly") == true {
+			prefix += "\nMessages with learningContextOnly=true may clarify another source but cannot establish a durable memory or habit by themselves. "
+			break
+		}
+	}
+	return prefix + b.subjectPrompt()
 }
 func (b *batch) subjectPrompt() string {
 	return b.r.schemas.prompts[fmt.Sprintf("instructions%d", mode(b.settings))]

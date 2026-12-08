@@ -3,13 +3,17 @@ package learningbatch
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
+	"os"
 	"strings"
 	"sync/atomic"
 	"testing"
 
+	"github.com/killerprojecte/HumanEngine/backend/internal/memorylexical"
 	"github.com/killerprojecte/HumanEngine/backend/internal/memoryservice"
 	"github.com/killerprojecte/HumanEngine/backend/internal/modelread"
+	"github.com/killerprojecte/HumanEngine/backend/internal/nodeicu"
 	"github.com/killerprojecte/HumanEngine/backend/internal/sourceadmission"
 )
 
@@ -75,6 +79,12 @@ func proposal(name, content string, id any) map[string]any {
 }
 
 func TestRunCombinesThreeKindsOfWorkWithoutExtraModelRounds(t *testing.T) {
+	if _, err := memorylexical.Words("synthetic probe"); err != nil {
+		if errors.Is(err, nodeicu.ErrUnavailable) && os.Getenv("REQUIRE_ICU") == "" {
+			t.Skip("pinned native ICU required for real reconciliation targets")
+		}
+		t.Fatal(err)
+	}
 	b, reads, f := judgmentFixture(t)
 	old := judgmentMessage(b, "initial", "Friday group shoot meets on the second floor.")
 	b.messages = []*Object{old}

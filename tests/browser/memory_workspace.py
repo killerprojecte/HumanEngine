@@ -4,6 +4,7 @@ Generate with HUMANENGINE_BUILD_GO_PREVIEW_UI=1 npx nuxt generate, then run
 python tests/browser/memory_workspace.py .output/public --chromium /path/to/chrome.
 """
 import argparse
+import re
 from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
 
@@ -100,6 +101,18 @@ def check(browser, origin, ui, width, chinese, screenshots):
                     "messageCount": 1, "partial": False, "canRetry": True, "createdAt": NOW,
                 }],
             })
+        if url.path == "/api/logs":
+            assert not params, "browser-only filtering must not modify the log API"
+            return route.fulfill(json=[
+                {"id": "noise", "at": NOW, "level": "info", "module": "fixture", "code": "fixture.noise",
+                 "reason": "low_information", "message": "Synthetic low-information skip"},
+                {"id": "other", "at": NOW, "level": "info", "module": "fixture", "code": "fixture.other",
+                 "reason": "accepted", "message": "Synthetic unrelated log"},
+            ])
+        if url.path == "/api/diagnostics":
+            return route.fulfill(json=[])
+        if url.path == "/api/logs/status":
+            return route.fulfill(json={})
         raise AssertionError(url.path)
 
     page.route(f"{origin}/memories", lambda route: route.fulfill(path=ui / "200.html"))
@@ -196,6 +209,15 @@ def check(browser, origin, ui, width, chinese, screenshots):
     if screenshots:
         page.screenshot(path=screenshots / f"memory-learning-{width}.png", animations="disabled", timeout=90_000)
 
+    admission = queue.get_by_text(local("Which messages enter learning?", "哪些消息会进入学习？"), exact=True)
+    expect(admission).to_be_visible()
+    admission.click()
+    skipped = queue.get_by_role("link", name=local("View low-information skips", "查看低信息消息的跳过记录"))
+    expect(skipped).to_have_attribute("href", "/logs?q=low_information")
+    expect(skipped).to_be_visible()
+    if screenshots:
+        page.screenshot(path=screenshots / f"memory-admission-{width}.png", full_page=True, animations="disabled", timeout=90_000)
+
     refresh = queue.get_by_role("button", name=local("Refresh", "刷新"), exact=True)
     phase = "failure"
     refresh.click()
@@ -209,6 +231,15 @@ def check(browser, origin, ui, width, chinese, screenshots):
         "No messages are currently waiting or in progress.", "当前没有排队或处理中的消息。",
     ))).to_be_visible()
     assert sum(path == "/api/learning/status" for path, _ in calls) == 3
+    skipped.click()
+    expect(page).to_have_url(f"{origin}/logs?q=low_information")
+    console = page.locator(".workspace-console")
+    expect(console.get_by_role("button", name=re.compile(r"fixture\.noise"))).to_be_visible()
+    expect(console.get_by_role("button", name=re.compile(r"fixture\.other"))).to_have_count(0)
+    filter_input = page.get_by_placeholder(local('Search codes, modules or IDs…', '搜索代码、模块或 ID…'))
+    expect(filter_input).to_have_value("low_information")
+    filter_input.fill("")
+    expect(console.get_by_role("button", name=re.compile(r"fixture\.other"))).to_be_visible()
     assert not errors, errors
     page.close()
 

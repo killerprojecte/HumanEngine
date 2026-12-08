@@ -7,7 +7,17 @@ import (
 	"github.com/killerprojecte/HumanEngine/backend/internal/recovery"
 )
 
-func (o *Owner) Search(ctx context.Context, scene, query string) (out []*Object, err error) {
+func (o *Owner) Search(ctx context.Context, scene, query string) ([]*Object, error) {
+	return o.search(ctx, scene, query, false)
+}
+
+// SearchIndexed skips an already-completed lexical pass. It returns no
+// results if a current semantic index cannot service this optional lookup.
+func (o *Owner) SearchIndexed(ctx context.Context, scene, query string) ([]*Object, error) {
+	return o.search(ctx, scene, query, true)
+}
+
+func (o *Owner) search(ctx context.Context, scene, query string, indexedOnly bool) (out []*Object, err error) {
 	empty := []*Object{}
 	if ctx.Err() != nil {
 		return empty, nil
@@ -18,6 +28,9 @@ func (o *Owner) Search(ctx context.Context, scene, query string) (out []*Object,
 	}
 	guard := func() error { return o.d.Read.Assert(context.WithoutCancel(ctx), ticket) }
 	lexical := func() ([]*Object, error) {
+		if indexedOnly {
+			return empty, nil
+		}
 		if e := guard(); e != nil {
 			return nil, e
 		}
@@ -66,6 +79,9 @@ func (o *Owner) Search(ctx context.Context, scene, query string) (out []*Object,
 			} else {
 				vector = &memoryservice.SearchVector{SpaceID: str(active, "spaceId"), Vector: result.Vectors[0]}
 			}
+		}
+		if indexedOnly && vector == nil {
+			return nil
 		}
 		out, e = o.d.Memory.SearchInSession(ctx, ws, memoryservice.Context{SceneID: scene}, query, "", vector)
 		return e

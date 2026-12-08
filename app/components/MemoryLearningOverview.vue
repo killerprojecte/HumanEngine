@@ -126,6 +126,23 @@ onBeforeUnmount(() => {
         </details>
         <p class="text-xs leading-5 text-muted">{{ t('stLearningStatusHelp') }}</p>
       </template>
+      <details v-if="authenticated" class="border-t border-default pt-2 text-sm">
+        <summary
+          class="w-fit cursor-pointer rounded py-2 text-highlighted focus-visible:outline-2 focus-visible:outline-primary"
+        >
+          {{ t('mxLearningAdmissionTitle') }}
+        </summary>
+        <p class="mt-1 text-xs leading-5 text-muted">{{ t('mxLearningAdmissionHelp') }}</p>
+        <UButton
+          :to="{ path: '/logs', query: { q: 'low_information' } }"
+          variant="link"
+          color="neutral"
+          class="min-h-11 px-0 sm:min-h-0"
+          trailing-icon="i-lucide-arrow-right"
+        >
+          {{ t('mxLearningAdmissionLogs') }}
+        </UButton>
+      </details>
       <UButton
         v-if="authenticated"
         to="/settings#learning-status"

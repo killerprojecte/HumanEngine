@@ -63,3 +63,8 @@ and revision clocks near the record, and distinguish an unavailable or disabled
 view from a valid empty result. The learning queue is a timestamped snapshot;
 message counters are not model-call counters. On mobile, controls retain touch
 targets, wrap safely, and preserve visible keyboard focus.
+
+The learning queue uses a short disclosure for source admission. Its log link
+prefills the existing local search instead of adding a second status panel or
+exposing message bodies. Keep the default view focused on queue counts, and
+retain a textual explanation and full-sized touch target on mobile.

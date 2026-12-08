@@ -309,6 +309,10 @@ func (c *Coordinator) Enqueue(ctx context.Context, m *botruntime.Object) (string
 	if str(m, "status") != "available" {
 		return reject("source_unavailable")
 	}
+	signal := classifySource(m)
+	if signal.low {
+		return reject("low_information")
+	}
 	recalled, e := c.owner.Recalled(ctx, scene, id)
 	if e != nil {
 		return "", e
@@ -324,6 +328,11 @@ func (c *Coordinator) Enqueue(ctx context.Context, m *botruntime.Object) (string
 		return reject("source_unavailable")
 	}
 	copy := clone(m)
+	if signal.contextOnly {
+		_ = copy.Set("learningContextOnly", true)
+	} else {
+		copy.Delete("learningContextOnly")
+	}
 	c.mu.Lock()
 	if c.disposed {
 		c.mu.Unlock()
@@ -350,6 +359,16 @@ func (c *Coordinator) Enqueue(ctx context.Context, m *botruntime.Object) (string
 			event.NextStep = "existing_batch"
 			return reject("duplicate_source")
 		}
+	}
+	// Do not grow a separate replay store for repetition. Only consider
+	// the newest local queued item or the last one in the current batch.
+	neighbors := c.queued[scene]
+	if len(neighbors) == 0 && c.active[scene] != nil {
+		neighbors = c.active[scene].messages
+	}
+	if len(neighbors) > 0 && repeatsLearningSource(neighbors[len(neighbors)-1], m, signal) {
+		c.mu.Unlock()
+		return reject("repeated_learning_content")
 	}
 	depth := len(existing) - len(c.survivors[scene])
 	if a := c.active[scene]; a != nil {
@@ -382,6 +401,9 @@ func (c *Coordinator) Enqueue(ctx context.Context, m *botruntime.Object) (string
 	c.mu.Unlock()
 	event.Status = "completed"
 	event.NextStep = "learning_batch"
+	if signal.contextOnly {
+		event.Reason = "learning_context_only"
+	}
 	c.emit(event)
 	// Logging can synchronously recall the just-admitted source. Schedule from the
 	// current queue, never a retained payload list or a re-admission of this input.

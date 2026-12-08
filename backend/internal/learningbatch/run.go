@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"github.com/killerprojecte/HumanEngine/backend/internal/memoryservice"
 	"github.com/killerprojecte/HumanEngine/backend/internal/modelread"
 	"github.com/killerprojecte/HumanEngine/backend/internal/providertransport"
 	"github.com/killerprojecte/HumanEngine/backend/internal/replyplan"
@@ -16,14 +17,16 @@ type call struct {
 	Arguments *Object
 }
 type batch struct {
-	r          *Runner
-	ctx        context.Context
-	scene      string
-	messages   []*Object
-	settings   Settings
-	projection *replyplan.ContextProjection
-	ticket     *modelread.Ticket
-	evidence   []any
+	r            *Runner
+	ctx          context.Context
+	scene        string
+	messages     []*Object
+	settings     Settings
+	projection   *replyplan.ContextProjection
+	ticket       *modelread.Ticket
+	evidence     []any
+	localTarget  *memoryservice.LocalCorrection
+	localStopped bool
 }
 
 func (b *batch) assert() error {
@@ -35,7 +38,7 @@ func (b *batch) assert() error {
 	return nil
 }
 func (b *batch) prompt(key string) string {
-	return b.r.schemas.prompts[key] + b.subjectPrompt()
+	return b.r.schemas.prompts[key] + "\nMessages with learningContextOnly=true may clarify another source but cannot establish a durable memory or habit by themselves. " + b.subjectPrompt()
 }
 func (b *batch) subjectPrompt() string {
 	return b.r.schemas.prompts[fmt.Sprintf("instructions%d", mode(b.settings))]
@@ -167,6 +170,28 @@ func (r *Runner) Run(ctx context.Context, scene string, messages []*Object, prog
 	if ctx.Err() != nil {
 		return false, ctx.Err()
 	}
+	residual, e := b.captureLocally(progress)
+	if e != nil {
+		return false, e
+	}
+	if len(residual) == 0 {
+		if e = b.assert(); e != nil {
+			return false, e
+		}
+		return !b.localStopped && ctx.Err() == nil, ctx.Err()
+	}
+	b.messages = residual
+	exposed := make(map[string]bool, len(residual))
+	for _, m := range residual {
+		exposed[str(get(m, "id"))] = true
+	}
+	evidence := b.evidence[:0]
+	for _, ev := range b.evidence {
+		if exposed[str(get(ev, "messageId"))] {
+			evidence = append(evidence, ev)
+		}
+	}
+	b.evidence = evidence
 	calls, e := b.extract()
 	if e != nil {
 		return false, e

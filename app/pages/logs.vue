@@ -90,6 +90,7 @@ const logs = ref<Log[]>([]),
   diagnostics = ref<Diagnostic[]>([])
 const busy = ref(false),
   live = ref(true)
+const route = useRoute()
 const search = ref(''),
   level = ref('all'),
   moduleFilter = ref('*'),
@@ -327,6 +328,13 @@ const timestamp = (at: string) =>
     second: '2-digit',
     hour12: false,
   })
+watch(
+  () => route.query.q,
+  (query) => {
+    search.value = typeof query === 'string' ? query.trim() : ''
+  },
+  { immediate: true },
+)
 watch([search, level, moduleFilter, traceFilter, statusFilter], () => {
   if (live.value) void scrollToLatest()
 })

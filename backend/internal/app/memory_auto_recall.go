@@ -2,9 +2,11 @@ package app
 
 import (
 	"context"
-	"regexp"
+	"sort"
 	"strings"
 	"time"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/killerprojecte/HumanEngine/backend/internal/botruntime"
 	"github.com/killerprojecte/HumanEngine/backend/internal/jsjson"
@@ -13,53 +15,143 @@ import (
 	"github.com/killerprojecte/HumanEngine/backend/internal/observability"
 )
 
-// Historical and continuity language gates the automatic lookup. Ordinary
-// conversation must not scan ranked memories or send a query to a provider.
-var memoryLookback = regexp.MustCompile(`(?i)(上次|上回|上周|刚才说|剛才說|之前|以前|原本|原来定|原來定|最早|还是老|還是老|照旧|照舊|记得吗|記得嗎|还记得|還記得|后来改|後來改|改到哪|改在哪|定在哪|约在哪|約在哪|往哪走|\b(?:last time|last week|previously|originally|as before|do you remember|what did we decide)\b)`)
-
-func plannerRecallQuery(targets, quotes []*jsjson.Object) string {
-	if len(targets) == 0 {
-		return ""
-	}
-	var cues []string
-	lookback := false
-	linked := map[string]bool{}
-	for _, target := range targets {
+// Build recall from the latest real speaker and an exact linked quote, not from
+// phrases requesting history. Targets are already in transcript order.
+func plannerRecallQuery(targets, quotes []*jsjson.Object) (string, bool) {
+	for i := len(targets) - 1; i >= 0; i-- {
+		target := targets[i]
 		if recallField(target, "senderId") == "bot" {
 			continue
 		}
-		text := memoryMessageText(target)
-		if text == "" {
-			continue
+		query := memoryMessageText(target)
+		if query == "" {
+			return "", false
 		}
-		cues = append(cues, text)
-		lookback = lookback || memoryLookback.MatchString(text)
-		if id, ok := recallField(target, "replyToId").(string); ok && id != "" {
-			linked[id] = true
-		}
-	}
-	if !lookback {
-		return ""
-	}
-	for _, quote := range quotes {
-		id, _ := recallField(quote, "id").(string)
-		if linked[id] && recallField(quote, "senderId") != "bot" {
-			if text := memoryMessageText(quote); text != "" {
-				cues = append(cues, text)
+		linked := false
+		if id, _ := recallField(target, "replyToId").(string); id != "" {
+			for _, quote := range quotes {
+				if recallField(quote, "id") != id || recallField(quote, "senderId") == "bot" {
+					continue
+				}
+				if text := memoryMessageText(quote); text != "" {
+					query += "\n" + text
+					linked = true
+				}
+				break
 			}
 		}
-	}
-	// Match the public memory query's bounded input without splitting Unicode
-	// code points. The latest target statement appears before optional quotes.
-	units, _ := jsjson.UTF16(strings.Join(cues, "\n"))
-	if len(units) > 500 {
-		end := 500
-		if units[end-1] >= 0xD800 && units[end-1] <= 0xDBFF {
-			end--
+		// Match the public memory query's bounded input without splitting Unicode.
+		units, _ := jsjson.UTF16(query)
+		if len(units) > 500 {
+			end := 500
+			if units[end-1] >= 0xD800 && units[end-1] <= 0xDBFF {
+				end--
+			}
+			units = units[:end]
 		}
-		units = units[:end]
+		return jsjson.FromUTF16(units), linked
 	}
-	return jsjson.FromUTF16(units)
+	return "", false
+}
+
+// Restrict to substantive lexical anchors. This excludes function words and
+// common chat words, but contains no intent/recall-phrase table.
+const recallStopWords = " a an the and are as at be by can could did do does for from had has have how in into is it its may me my of on or our please should some than that their them there these they this those to up us was we were what when where which who will with would you your today hello okay thanks think really just 今天 明天 昨天 现在 目前 感觉 觉得 谢谢 哈哈 呵呵 可以 要不要 好像 是不是 这次 那次 "
+
+func plannerRecallAnchors(text string) ([]string, error) {
+	terms, err := memorylexical.Terms(text)
+	if err != nil {
+		return nil, err
+	}
+	anchors := make([]string, 0, len(terms))
+	for _, term := range terms {
+		if strings.Contains(recallStopWords, " "+term+" ") {
+			continue
+		}
+		han, letter := false, false
+		for _, r := range term {
+			han = han || unicode.Is(unicode.Han, r)
+			letter = letter || unicode.IsLetter(r)
+		}
+		if letter && (han || utf8.RuneCountInString(term) >= 4) {
+			anchors = append(anchors, term)
+		}
+	}
+	// A long ICU run and the words inside it are not independent support.
+	// Choose the more specific unit first when comparing actual matches.
+	sort.SliceStable(anchors, func(i, j int) bool { return len(anchors[i]) > len(anchors[j]) })
+	return anchors, nil
+}
+
+func plannerRecallOverlap(anchors []string, content string) int {
+	terms, err := memorylexical.Terms(content)
+	if err != nil {
+		return 0
+	}
+	available := make(map[string]bool, len(terms))
+	for _, term := range terms {
+		available[term] = true
+	}
+	var matched []string
+	for _, anchor := range anchors {
+		if !available[anchor] {
+			continue
+		}
+		independent := true
+		for _, term := range matched {
+			if strings.Contains(term, anchor) {
+				independent = false
+				break
+			}
+		}
+		if independent {
+			matched = append(matched, anchor)
+		}
+	}
+	return len(matched)
+}
+
+func rankPlannerRecall(scene string, candidates []*jsjson.Object, anchors []string, hybrid bool) (strong []*jsjson.Object, weak bool) {
+	type ranked struct {
+		record  *jsjson.Object
+		matches int
+		score   float64
+	}
+	var selected, semanticOnly []ranked
+	for _, record := range candidates {
+		if !eligiblePlannerRecallRecord(scene, record) {
+			continue
+		}
+		content, _ := recallField(record, "content").(string)
+		matches := plannerRecallOverlap(anchors, content)
+		weak = weak || matches > 0
+		score, _ := recallField(record, "score").(float64)
+		// Search utility can add at most .2 for a valid confidence and
+		// importance, so .8 requires substantial lexical/semantic relevance.
+		if matches >= 2 || hybrid && matches > 0 && score >= .8 {
+			selected = append(selected, ranked{record, matches, score})
+		} else if hybrid && matches == 0 {
+			semanticOnly = append(semanticOnly, ranked{record, 0, score})
+		}
+	}
+	sort.SliceStable(selected, func(i, j int) bool {
+		if selected[i].matches != selected[j].matches {
+			return selected[i].matches > selected[j].matches
+		}
+		return selected[i].score > selected[j].score
+	})
+	for _, item := range selected {
+		strong = append(strong, item.record)
+	}
+	if len(strong) == 0 && len(semanticOnly) != 0 {
+		sort.SliceStable(semanticOnly, func(i, j int) bool { return semanticOnly[i].score > semanticOnly[j].score })
+		// A zero-overlap paraphrase may be recalled, but not when two
+		// confusable episodes score nearly the same. Keep a single clear match.
+		if semanticOnly[0].score >= .82 && (len(semanticOnly) == 1 || semanticOnly[0].score-semanticOnly[1].score >= .06) {
+			strong = append(strong, semanticOnly[0].record)
+		}
+	}
+	return strong, weak
 }
 
 func memoryMessageText(row *jsjson.Object) string {
@@ -81,20 +173,20 @@ func (a *Application) recallForPlanner(ctx context.Context, c *botruntime.TurnCo
 	if c.Mode != "real" || c.Scene.Kind != "group" {
 		return botruntime.PreparedPlannerMemory{}, nil
 	}
-	query := plannerRecallQuery(targets, quotes)
+	query, linked := plannerRecallQuery(targets, quotes)
 	if query == "" {
 		return botruntime.PreparedPlannerMemory{}, nil
 	}
-	return a.readPlannerRecall(ctx, c, query)
+	return a.readPlannerRecall(ctx, c, query, linked)
 }
 
-func (a *Application) readPlannerRecall(ctx context.Context, c *botruntime.TurnContext, query string) (botruntime.PreparedPlannerMemory, error) {
+func (a *Application) readPlannerRecall(ctx context.Context, c *botruntime.TurnContext, query string, linked bool) (botruntime.PreparedPlannerMemory, error) {
 	allowed, err := a.Engine.TurnRead.PersonalizationAllowed(ctx, c.Scene.ID)
 	if err != nil || !allowed {
 		return botruntime.PreparedPlannerMemory{}, err
 	}
-	terms, err := memorylexical.Terms(query)
-	if err != nil || len(terms) == 0 {
+	anchors, err := plannerRecallAnchors(query)
+	if err != nil || len(anchors) < 2 {
 		return botruntime.PreparedPlannerMemory{}, err
 	}
 	// This is a discretionary read on the reply path, not a new model stage.
@@ -104,16 +196,23 @@ func (a *Application) readPlannerRecall(ctx context.Context, c *botruntime.TurnC
 	defer cancel()
 	start := time.Now()
 	route := "lexical"
-	records, err := a.Semantic.Memory.Search(lookup, memoryservice.Context{SceneID: c.Scene.ID}, query, "", nil)
+	candidates, err := a.Semantic.Memory.Search(lookup, memoryservice.Context{SceneID: c.Scene.ID}, query, "", nil)
+	var records []*jsjson.Object
 	if err == nil {
-		records = plannerRecallRecords(c.Scene.ID, records)
-	}
-	if err == nil && len(records) == 0 && lookup.Err() == nil {
-		route = "hybrid"
-		records, err = a.Learning.Owner.Search(lookup, c.Scene.ID, query)
-		if err == nil {
-			records = plannerRecallRecords(c.Scene.ID, records)
+		var weak bool
+		records, weak = rankPlannerRecall(c.Scene.ID, candidates, anchors, false)
+		// Concrete questions get one indexed attempt even when the wording
+		// has no lexical overlap. Don't embed casual statements or redo
+		// lexical retrieval just because the vector index is unavailable.
+		concrete := len(anchors) >= 3 && strings.ContainsAny(query, "?？")
+		if len(records) == 0 && (linked && weak || concrete) && lookup.Err() == nil {
+			route = "hybrid"
+			candidates, err = a.Learning.Owner.SearchIndexed(lookup, c.Scene.ID, query)
+			if err == nil {
+				records, _ = rankPlannerRecall(c.Scene.ID, candidates, anchors, true)
+			}
 		}
+		records = plannerRecallRecords(c.Scene.ID, records)
 	}
 	if err != nil || lookup.Err() != nil {
 		emit(a.options.Logs, observability.Event{Level: "info", Module: "memory", Code: "automatic_recall_unavailable", SceneID: c.Scene.ID, TurnID: c.TurnID,
@@ -158,8 +257,7 @@ func plannerRecallRecords(scene string, records []*jsjson.Object) []*jsjson.Obje
 	var out []*jsjson.Object
 	bytes := 0
 	for _, record := range records {
-		scope, _ := recallField(record, "scope").(*jsjson.Object)
-		if scope == nil || recallField(scope, "kind") != "scene" || recallField(scope, "sceneId") != scene || recallField(record, "status") != "active" {
+		if !eligiblePlannerRecallRecord(scene, record) {
 			continue
 		}
 		wire, err := jsjson.Stringify(record)
@@ -173,6 +271,11 @@ func plannerRecallRecords(scene string, records []*jsjson.Object) []*jsjson.Obje
 		}
 	}
 	return out
+}
+
+func eligiblePlannerRecallRecord(scene string, record *jsjson.Object) bool {
+	scope, _ := recallField(record, "scope").(*jsjson.Object)
+	return scope != nil && recallField(scope, "kind") == "scene" && recallField(scope, "sceneId") == scene && recallField(record, "status") == "active"
 }
 
 func recallField(row *jsjson.Object, key string) any {

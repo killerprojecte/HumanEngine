@@ -8,7 +8,7 @@ import (
 )
 
 func (b *batch) persist(calls []call, p *Progress) (bool, error) {
-	p.Totals.CandidateCount = len(calls)
+	p.Totals.CandidateCount += len(calls)
 	for _, name := range []string{"habits.propose", "learning.propose"} {
 		for _, c := range calls {
 			if b.ctx.Err() != nil || b.r.d.Disposed() {
@@ -32,6 +32,10 @@ func (b *batch) persist(calls []call, p *Progress) (bool, error) {
 			if e != nil {
 				p.Totals.RejectedCount++
 				b.r.log("warn", "learning_candidate_invalid")
+				continue
+			}
+			if b.onlyContextSources(v) {
+				p.Totals.RejectedCount++
 				continue
 			}
 			p.Applying = true
@@ -119,6 +123,7 @@ func (b *batch) proposeSource(v *Object) (proposalResult, error) {
 		return proposalResult{"rejected", "unsupported_personal_pronoun"}, nil
 	}
 	options := settings.Proposal
+	options.ExpectedLocalCorrection = b.localTarget
 	options.GraphEnabled = settings.GraphEnabled
 	options.KnowledgeEnabled = settings.KnowledgeEnabled
 	result, e := b.r.d.Memory.Propose(b.ctx, input, candidate, options)

@@ -1,4 +1,4 @@
-# Memory: first implementation slice
+# Memory: learning and recall
 
 HumanEngine uses one source-backed memory system. A remembered preference,
 event detail, correction, or nickname is a claim in the same system. Vectors
@@ -6,9 +6,17 @@ help find evidence; they do not establish identity or decide truth.
 
 ## Learning and correction
 
-- The existing scene-scoped learning coordinator still groups incoming messages.
-  The initial extraction is unchanged in purpose: propose claims with real
-  source references and keep casual messages from becoming permanent facts.
+- Clearly standalone noise and rapidly repeated identical messages from the
+  same author skip learning admission without changing retained chat history.
+  Short replies with citations, mentions, or useful structure are preserved;
+  unlinked ambiguous confirmations can supply context, but cannot become a
+  durable assertion on their own. The learning queue links to admission logs.
+- A direct, durable self-statement with a named value can be saved by the
+  existing source-backed writer before generation. A correction may replace a
+  uniquely grounded version locally only when it quotes the same speaker,
+  concerns the same named property, and passes a version/source check at
+  mutation. Unclear, future-effective, or third-party interpretations remain
+  in the single ordinary extraction of the remaining batch.
 - When there is enough evidence for discretionary judgment, the runner sends
   one supplemental request for all eligible omitted-source, neutral-language
   repair, and reconciliation jobs in that batch. Each job keeps its own source
@@ -25,22 +33,25 @@ help find evidence; they do not establish identity or decide truth.
 
 ## Automatic recall in replies
 
-When an addressed group turn has a lookback cue, try the existing local ranking
-with the target text and any directly linked supporting quote. If nothing
-qualifies, the existing hybrid retrieval path can use one query embedding when
-its index is available. This lookup has a short foreground time budget. There
-is no extra generation request just to look up memories. The evidence is
-packed after the stable conversation prefix, and the Planner can select it for
-the reply using the same checked memory evidence contract as a tool result.
-Simulation, disabled personalization, unrelated scopes and inactive assertions
-do not enter this automatic path.
+On a group reply, the Planner can use topical matches from the latest targeted
+human turn and directly linked supporting quote. A history phrase such as
+"last time" is not required. If lexical evidence is weak or absent, a concrete
+question or grounded quote may use one indexed lookup. A learned assertion with
+no overlapping words can qualify only as a strong, separated semantic match;
+close competitors are withheld. A lookup cannot turn similar text into proof
+that two events are the same, and does not add a generation request.
 
-The first trigger set is intentionally narrow. Broad semantic discovery from
-unprompted cues, an independent episode index, learned event segmentation and
-a non-generative general correction classifier are not part of this slice.
-The MVP still calls the configured learning model for ordinary extraction.
-Do not present it as a zero-model learning system or as a measured cost or
-accuracy improvement.
+Selected evidence fits after the stable conversation prefix and uses the same
+checked version and source delivery contract as a tool result. Simulation,
+disabled personalization, unrelated scopes and inactive assertions are not
+automatically exposed. Search has a short foreground time budget. No new
+retention or vector system is required; keep the current store authoritative.
+
+Local learning is conservative by design. Not all ordinary chat can be
+converted to accurate facts by syntax; unresolved text still uses the
+configured learning model. Topic segmentation and integration across multiple
+unspoken events are not proven by the first replay. Do not present this as a
+zero-model system or as a measured cost or accuracy improvement.
 
 ## Verification
 

@@ -40,7 +40,7 @@ func TestInstalledAutomaticRecallTracksScopeAndPolicy(t *testing.T) {
 	req("PUT", "/api/settings", settings)
 	req("PUT", "/api/models", json.RawMessage(`{"providers":[{"id":"p","name":"Synthetic","protocol":"runtime-fixture:deterministic","baseUrl":"https://synthetic.invalid","retryCount":0,"timeoutMs":10000}],"models":[{"id":"m","displayName":"Synthetic","providerId":"p","apiModelName":"synthetic","capabilities":["text","tools"]}],"routes":[{"role":"planner","orderedModelIds":["m"],"timeoutMs":10000},{"role":"replyer","orderedModelIds":["m"],"timeoutMs":10000}]}`))
 	const plugin = "/api/plugins/runtime-fixture/"
-	req("PUT", plugin+"config", map[string]any{"timestamp": time.Now().UTC().Format(time.RFC3339Nano), "automaticRecallMode": true, "followupText": "Do you remember the rehearsal location?"})
+	req("PUT", plugin+"config", map[string]any{"timestamp": time.Now().UTC().Format(time.RFC3339Nano), "automaticRecallMode": true, "followupText": "Please send the rehearsal location to the visitors."})
 	req("PUT", plugin+"enabled", map[string]bool{"enabled": true})
 	inspect := func() any { return req("POST", plugin+"actions/inspect", map[string]any{}) }
 	sceneID := field(field(inspect(), "scene"), "id").(string)
@@ -58,6 +58,7 @@ func TestInstalledAutomaticRecallTracksScopeAndPolicy(t *testing.T) {
 		req("POST", "/api/memories", map[string]any{"scope": map[string]any{"kind": "scene", "sceneId": scope}, "kind": "fact", "content": content})
 	}
 	create(sceneID, "The rehearsal location is the fourth floor.")
+	create(sceneID, "The rehearsal soundtrack was exported yesterday.")
 	create("unrelated-scene", "The rehearsal location is on the second floor.")
 	_ = scene.Set("participationEnabled", true)
 	_ = scene.Set("learningEnabled", false)
@@ -82,7 +83,7 @@ func TestInstalledAutomaticRecallTracksScopeAndPolicy(t *testing.T) {
 	recalls := field(out, "automaticRecallReads").([]any)
 	replyEvidence, _ := jsjson.Stringify(field(out, "automaticRecallReplies"))
 	if len(recalls) != 1 || len(recalls[0].([]any)) != 1 || field(recalls[0].([]any)[0], "content") != "The rehearsal location is the fourth floor." ||
-		!strings.Contains(replyEvidence, "fourth floor") || strings.Contains(replyEvidence, "second floor") || field(out, "modelCalls") != float64(3) {
+		!strings.Contains(replyEvidence, "fourth floor") || (strings.Contains(replyEvidence, "second floor") || strings.Contains(replyEvidence, "soundtrack")) || field(out, "modelCalls") != float64(3) {
 		t.Fatalf("expected one authorized record and decision/plan/reply, got %+v", out)
 	}
 	_ = scene.Set("personalizationEnabled", false)

@@ -76,7 +76,7 @@ func TestMemoryWorkingSetPinActualSource(t *testing.T) {
 		appRequest(t, app, http.MethodPut, "/api/settings", setting)
 	}
 	flags(true, false)
-	page := appRequest(t, app, http.MethodGet, "/api/memory-working-set?sceneId=scene&includeCold=true", nil).(*jsjson.Object)
+	page := appRequest(t, app, http.MethodPost, "/api/memory-working-set/rebuild", map[string]string{"sceneId": "scene"}).(*jsjson.Object)
 	rows := field(page, "items").([]any)
 	keys := map[string]string{}
 	for _, raw := range rows {

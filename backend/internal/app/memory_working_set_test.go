@@ -6,6 +6,7 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"reflect"
 	"strings"
@@ -40,7 +41,7 @@ func TestMemoryWorkingSetActualSource(t *testing.T) {
 	app, db := memoryDeleteApplication(t, "synthetic-token")
 	ctx := t.Context()
 	// Both oracles disable only the background timer to compare an identical
-	// starting metadata state. The actual HTTP enqueue/drain still runs.
+	// starting metadata state. Explicit rebuild now owns the HTTP enqueue/drain.
 	if err := app.Maintenance.CloseAndWait(ctx); err != nil {
 		t.Fatal(err)
 	}
@@ -147,6 +148,19 @@ func TestMemoryWorkingSetActualSource(t *testing.T) {
 			case "bounded-prefix":
 				add(fixture.Packed)
 			}
+			// The old implementation rebuilt metadata during reads. Exercise the
+			// same source projection after the explicit rebuild operation instead.
+			if expected, ok := c.Body.(map[string]any); c.Method == http.MethodGet && c.Path == "" && c.Status == 200 && ok && expected["enabled"] == true {
+				query, err := url.ParseQuery(strings.TrimPrefix(c.Query, "?"))
+				if err != nil {
+					t.Fatal(err)
+				}
+				rebuild := map[string]string{"sceneId": query.Get("sceneId")}
+				if person := query.Get("personId"); person != "" {
+					rebuild["personId"] = person
+				}
+				appRequest(t, app, http.MethodPost, "/api/memory-working-set/rebuild", rebuild)
+			}
 			req := httptest.NewRequest(c.Method, "/api/memory-working-set"+c.Path+c.Query, strings.NewReader(c.RequestBody)).WithContext(ctx)
 			const given = "12345678-1234-4123-8123-123456789012"
 			req.Header.Set("X-Request-ID", given)
@@ -247,13 +261,14 @@ func TestMemoryWorkingSetActualSource(t *testing.T) {
 			}
 		})
 	}
-	t.Run("proof-changes-during-sync-refresh", func(t *testing.T) {
+	t.Run("proof-changes-during-explicit-rebuild", func(t *testing.T) {
 		add([]json.RawMessage{json.RawMessage(`{"id":"fixture-late","scope":{"kind":"scene","sceneId":"scene","personId":"fixture-late"},"status":"active","kind":"experience","content":"STALE_BODY","learnedAt":"2025-01-01T00:00:00.000Z","sources":[]}`)})
 		// Synthetic interleave inside the final metadata write, after the
 		// detached page was built and before its publication is admitted.
 		exec(`CREATE TRIGGER fixture_working_set_late_source AFTER INSERT ON memory_working_set_items
 			WHEN new.entity_id='fixture-late' BEGIN UPDATE memories SET value=json_set(value,'$.content','CHANGED_BODY') WHERE id='fixture-late'; END`)
-		r := httptest.NewRequest(http.MethodGet, "/api/memory-working-set?sceneId=scene&personId=fixture-late&includeCold=true", nil).WithContext(ctx)
+		r := httptest.NewRequest(http.MethodPost, "/api/memory-working-set/rebuild", strings.NewReader(`{"sceneId":"scene","personId":"fixture-late"}`)).WithContext(ctx)
+		r.Header.Set("Content-Type", "application/json")
 		sourceFixtureAuth(r, true)
 		out := httptest.NewRecorder()
 		app.ServeHTTP(out, r)

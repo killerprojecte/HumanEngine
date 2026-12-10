@@ -17,6 +17,7 @@ import (
 type WorkingSetQuery struct {
 	EpisodesQuery
 	IncludeCold bool
+	Rebuild     bool
 }
 
 type WorkingSetAdminRead func(context.Context, *WorkingSetQuery, func(int, []byte) error) (bool, error)
@@ -43,12 +44,14 @@ func (s *Service) BindWorkingSetAdminRead(publisher *recovery.ReadPublisher, sch
 			if initial.real && initial.enabled {
 				open := "open"
 				var err error
-				candidates, err = s.prepareWorkspaceCandidates(ctx, q.EpisodesQuery, false, initial.commitments, &open)
+				candidates, err = s.prepareWorkspaceCandidates(ctx, q.EpisodesQuery, false, initial.commitments, &open, false)
 				if err != nil {
 					return true, err
 				}
-				if err := s.refreshWorkspaceMetadata(ctx, q.SceneID, candidates.selections); err != nil {
-					return true, err
+				if q.Rebuild {
+					if err := s.refreshWorkspaceMetadata(ctx, q.SceneID, candidates.selections); err != nil {
+						return true, err
+					}
 				}
 			}
 		}

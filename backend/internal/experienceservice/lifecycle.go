@@ -84,34 +84,36 @@ func (s *Service) AdminList(ctx context.Context, scope Context, options ListOpti
 		rows := c.list(scope, options)
 		out.Coverage = rows.Coverage
 		for _, p := range rows.Items {
-			item := AdminPolicy{Policy: p, Expired: expired(p.ExpiresAt, c.now()), Trial: c.trial(p.ID), TrialEligible: c.current(p) != nil, Sources: []Outcome{}, Uses: c.useCounts(scope.SceneID, p.ID)}
-			for _, id := range p.SupportIDs {
-				if o := c.outcome(id); o != nil && o.SceneID == scope.SceneID {
-					item.Sources = append(item.Sources, *o)
-				}
-			}
-			if p.ValidationID != "" {
-				raw, present := c.receiptRecord(p.ValidationID)
-				if present {
-					// Presentation and recovery consume source JSON without requiring
-					// mechanical receipt validity before the owner commits.
-					_ = guarded(func() { item.Validation = decode[Receipt](take(jsjson.Stringify(raw))) })
-					item.presentation = captureAdminPresentation(item)
-					item.presentation.validationPresent = true
-					if object, ok := raw.(*jsjson.Object); ok {
-						item.presentation.validation = selectedPresentation("receipt", object)
-					} else {
-						item.presentation.validation = cloneReferenceValue(raw)
-					}
-				}
-			}
-			if item.presentation == nil {
-				item.presentation = captureAdminPresentation(item)
-			}
-			out.Items = append(out.Items, item)
+			out.Items = append(out.Items, adminPolicyRow(p, c.now(), c.trial, c.current, c.outcome, c.useCounts, c.receiptRecord))
 		}
 	})
 	return
+}
+
+func adminPolicyRow(p Policy, now int64, trial func(string) *Trial, current func(Policy) *Trial, outcome func(string) *Outcome, counts func(string, string) map[string]int64, receipt func(string) (any, bool)) AdminPolicy {
+	item := AdminPolicy{Policy: p, Expired: expired(p.ExpiresAt, now), Trial: trial(p.ID), TrialEligible: current(p) != nil, Sources: []Outcome{}, Uses: counts(p.SceneID, p.ID)}
+	for _, id := range p.SupportIDs {
+		if o := outcome(id); o != nil && o.SceneID == p.SceneID {
+			item.Sources = append(item.Sources, *o)
+		}
+	}
+	if p.ValidationID != "" {
+		if raw, present := receipt(p.ValidationID); present {
+			// Presentation keeps source JSON, even for nonmechanical receipts.
+			_ = guarded(func() { item.Validation = decode[Receipt](take(jsjson.Stringify(raw))) })
+			item.presentation = captureAdminPresentation(item)
+			item.presentation.validationPresent = true
+			if o, ok := raw.(*jsjson.Object); ok {
+				item.presentation.validation = selectedPresentation("receipt", o)
+			} else {
+				item.presentation.validation = cloneReferenceValue(raw)
+			}
+		}
+	}
+	if item.presentation == nil {
+		item.presentation = captureAdminPresentation(item)
+	}
+	return item
 }
 
 // RuntimeRecallPreparation joins deletion to ingress's owned recall transaction.

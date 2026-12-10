@@ -5,11 +5,13 @@ import (
 	"database/sql"
 	"errors"
 	"github.com/killerprojecte/HumanEngine/backend/internal/contract"
+	"net/http"
 	"sync"
 
 	"github.com/killerprojecte/HumanEngine/backend/internal/jsjson"
 	"github.com/killerprojecte/HumanEngine/backend/internal/profileidentity"
 	"github.com/killerprojecte/HumanEngine/backend/internal/recovery"
+	"github.com/killerprojecte/HumanEngine/backend/internal/sourceevents"
 )
 
 // OwnedBy rejects borrowed scopes and services from another writer/database.
@@ -34,6 +36,100 @@ func httpFailure(err error) (int, []byte, bool) {
 		return 409, []byte(`{"error":"Experience changed or is not eligible; refresh before reviewing"}`), true
 	}
 	return 0, nil, false
+}
+
+// PublishCurrentHTTPList returns an authority-fenced native read when no
+// lifecycle transition is due. Expired trials and unsupported/expired active
+// policies still use the write owner, which rechecks before mutating.
+func (s *Service) PublishCurrentHTTPList(ctx context.Context, publisher *recovery.ReadPublisher, request HTTPRequest, emit func(int, []byte) error) (handled bool, err error) {
+	if !publisher.OwnedBy(s.main, s.authority) {
+		return false, errors.New("experience_publication_requires_root")
+	}
+	if !s.ports.nativeReads {
+		return false, nil
+	}
+	status := http.StatusOK
+	read := func(conn *sql.Conn) (body []byte, err error) {
+		status = http.StatusOK
+		query := func(q string, args ...any) (sourceevents.Rows, error) {
+			return conn.QueryContext(ctx, q, args...)
+		}
+		sources, err := sourceevents.BorrowReadScope(ctx.Err, query)
+		if err != nil {
+			return nil, err
+		}
+		c := &RuntimeView{owner: s, sources: sources, scope: sourceevents.RuntimeReadScope{Ready: ctx.Err, Query: query}}
+		err = guarded(func() {
+			scene := request.SceneID
+			k := prop(c.scene(scene), "kind")
+			if k != "group" && k != "private" {
+				status, body = http.StatusNotFound, []byte(`{"error":"Scene unavailable"}`)
+				return
+			}
+			settings := take(readHTTPSettings(c.values))
+			result := AdminResult{Items: []AdminPolicy{}, Coverage: "complete"}
+			if c.flags().Enabled {
+				now := c.now()
+				rows := c.values("SELECT value FROM memory_experience_policies WHERE scene=? ORDER BY id LIMIT ?", scene, 201)
+				if len(rows) > 200 {
+					rows = rows[:200]
+					result.Coverage = "limited"
+				}
+				policies := make([]Policy, 0, len(rows))
+				trials := make(map[string]*Trial, len(rows))
+				for _, raw := range rows {
+					p := *decode[Policy](raw)
+					trial := c.trial(p.ID)
+					if trial != nil && contains([]string{"trial", "promoted"}, trial.Phase) && expired(trial.ExpiresAt, now) {
+						return
+					}
+					if p.Status == "active" && (!c.supported(p, false) || expired(p.ExpiresAt, now)) {
+						return
+					}
+					trials[p.ID] = trial
+					if request.Options.Status == "" || p.Status == request.Options.Status {
+						policies = append(policies, p)
+					}
+				}
+				limit := 40
+				if request.Options.Limit != nil {
+					limit = *request.Options.Limit
+				}
+				if len(policies) > limit {
+					policies = policies[:limit]
+					result.Coverage = "limited"
+				}
+				lookupTrial := func(id string) *Trial { return trials[id] }
+				counts := func(scene, id string) map[string]int64 {
+					return collectUseCounts(take(query(adminUseCountsSQL, scene, id)))
+				}
+				receipt := func(id string) (any, bool) {
+					rows := c.values("SELECT value FROM memory_experience_validations WHERE id=?", id)
+					if len(rows) == 0 {
+						return nil, false
+					}
+					return take(jsjson.Parse(rows[0])), true
+				}
+				for _, p := range policies {
+					result.Items = append(result.Items, adminPolicyRow(p, now, lookupTrial, c.current, c.outcome, counts, receipt))
+				}
+			}
+			body = take(experienceHTTPView(c.values, settings, scene, result))
+		})
+		return
+	}
+	accept := func(body []byte) error {
+		if body == nil {
+			return nil
+		}
+		handled = true
+		return emit(status, body)
+	}
+	err = publisher.Publish(ctx, read, accept)
+	if err != nil && !handled && publisher.AwaitLocalIntent(ctx, err) {
+		err = publisher.Publish(ctx, read, accept)
+	}
+	return
 }
 
 // PublishHTTP commits a mutation once, then rechecks its exact witness before
@@ -110,10 +206,18 @@ func (s *Service) PublishHTTP(ctx context.Context, request HTTPRequest, emit fun
 	}, func(b []byte) error { return emit(status, b) })
 }
 
-func (s *Service) httpView(ws *recovery.WriteSession, scene string, result AdminResult) (body []byte, err error) {
+func (s *Service) httpView(ws *recovery.WriteSession, scene string, result AdminResult) ([]byte, error) {
+	settings, err := httpSettings(ws)
+	if err != nil {
+		return nil, err
+	}
+	return experienceHTTPView((store{ws}).values, settings, scene, result)
+}
+
+func experienceHTTPView(values func(string, ...any) []string, settings map[string]any, scene string, result AdminResult) (body []byte, err error) {
 	err = guarded(func() {
 		name := func(person string) (string, bool) {
-			rows := (store{ws}).values("SELECT value FROM config WHERE key=?", "identity:"+scene+":"+person)
+			rows := values("SELECT value FROM config WHERE key=?", "identity:"+scene+":"+person)
 			if len(rows) == 0 {
 				return "", false
 			}
@@ -179,7 +283,6 @@ func (s *Service) httpView(ws *recovery.WriteSession, scene string, result Admin
 			check(validateHTTPView(o))
 			items = append(items, o)
 		}
-		settings := take(httpSettings(ws))
 		body = take(jsjson.Marshal(object("enabled", settings["memoryExperienceEnabled"], "sceneId", scene, "items", items, "coverage", result.Coverage)))
 	})
 	return
@@ -189,18 +292,26 @@ var httpSchemasOnce sync.Once
 var httpSchemas *contract.Schemas
 var httpSchemasError error
 
-func httpSettings(ws *recovery.WriteSession) (settings map[string]any, err error) {
+func parseHTTPSettings(raw []byte) (map[string]any, error) {
 	httpSchemasOnce.Do(func() { httpSchemas, httpSchemasError = contract.SharedSchemas() })
 	if httpSchemasError != nil {
 		return nil, httpSchemasError
 	}
+	return httpSchemas.Parse("Settings", raw)
+}
+
+func httpSettings(ws *recovery.WriteSession) (map[string]any, error) {
+	return readHTTPSettings((store{ws}).values)
+}
+
+func readHTTPSettings(values func(string, ...any) []string) (settings map[string]any, err error) {
 	err = guarded(func() {
-		rows := (store{ws}).values("SELECT value FROM config WHERE key='settings'")
+		rows := values("SELECT value FROM config WHERE key='settings'")
 		raw := contract.DefaultSettingsInput()
 		if len(rows) > 0 {
 			raw = []byte(rows[0])
 		}
-		settings = take(httpSchemas.Parse("Settings", raw))
+		settings = take(parseHTTPSettings(raw))
 	})
 	return
 }

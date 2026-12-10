@@ -12,6 +12,8 @@ type ListRead struct {
 	Simulation bool
 	PersonID   string
 	IDs        []string
+	SceneOnly  bool
+	Kind       string
 }
 
 // MemoryListCandidates applies source SQLite filters without granting authority.
@@ -32,6 +34,12 @@ func (r *Reader) MemoryListCandidates(input ListRead) (out []*Object, err error)
 	} else if input.PersonID != "" {
 		scope = "scope_key=? AND person_id=?"
 		args = append(args, input.PersonID)
+	} else if input.SceneOnly {
+		scope = "scope_key=?"
+	}
+	if input.Kind != "" {
+		scope += " AND json_extract(memories.value,'$.kind')=?"
+		args = append(args, input.Kind)
 	}
 	from := "memories"
 	prefix := ""

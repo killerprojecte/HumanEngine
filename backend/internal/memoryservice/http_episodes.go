@@ -11,6 +11,7 @@ import (
 	"github.com/killerprojecte/HumanEngine/backend/internal/contract"
 	"github.com/killerprojecte/HumanEngine/backend/internal/experienceview"
 	"github.com/killerprojecte/HumanEngine/backend/internal/jsjson"
+	"github.com/killerprojecte/HumanEngine/backend/internal/memoryread"
 	"github.com/killerprojecte/HumanEngine/backend/internal/memoryworkspace"
 	"github.com/killerprojecte/HumanEngine/backend/internal/recovery"
 	"github.com/killerprojecte/HumanEngine/backend/internal/workingset"
@@ -43,9 +44,8 @@ func loadEpisodesFlags(r *assertions.Reader, schemas *contract.Schemas, scene, f
 	return flags, nil
 }
 
-// BindEpisodesAdminRead composes the source GET's legacy capture and synchronous
-// metadata refresh before a fresh, source-qualified publication. No model or
-// independent writer is introduced.
+// BindEpisodesAdminRead projects current evidence, independently of working-set
+// maintenance. Publication still verifies every selected revision.
 func (s *Service) BindEpisodesAdminRead(publisher *recovery.ReadPublisher, schemas *contract.Schemas) (EpisodesAdminRead, error) {
 	publish, err := s.d.Commitments.BindPublishedCurrent(publisher, s.d.Assertions, s.d.Authority)
 	if err != nil {
@@ -63,7 +63,7 @@ func (s *Service) BindEpisodesAdminRead(publisher *recovery.ReadPublisher, schem
 			}
 			if initial.real && initial.enabled {
 				var err error
-				page, err = s.prepareEpisodes(ctx, *q, initial.commitments)
+				page, err = s.prepareEpisodes(ctx, *q, initial.commitments, false)
 				if err != nil {
 					return true, err
 				}
@@ -121,22 +121,31 @@ type workspaceCandidates struct {
 	selections                        []workingset.Selection
 }
 
-func (s *Service) prepareEpisodes(ctx context.Context, q EpisodesQuery, allowPlans bool) (*Object, error) {
-	input, err := s.prepareWorkspaceCandidates(ctx, q, true, allowPlans, nil)
+func (s *Service) prepareEpisodes(ctx context.Context, q EpisodesQuery, allowPlans, maintain bool) (*Object, error) {
+	input, err := s.prepareWorkspaceCandidates(ctx, q, true, allowPlans, nil, maintain)
 	if err != nil {
 		return nil, err
 	}
 	page, err := experienceview.Project(epObj("sceneId", q.SceneID, "simulation", false, "assertions", input.assertions,
 		"commitments", input.plans, "upstreamCoverage", epObj("assertions", input.assertionsCoverage, "commitments", input.plansCoverage)))
-	if err != nil {
-		return nil, err
+	if err != nil || !maintain {
+		return page, err
 	}
 	return page, s.refreshWorkspaceMetadata(ctx, q.SceneID, input.selections)
 }
 
-func (s *Service) prepareWorkspaceCandidates(ctx context.Context, q EpisodesQuery, experienceOnly, allowPlans bool, lifecycle *string) (out workspaceCandidates, err error) {
+func (s *Service) prepareWorkspaceCandidates(ctx context.Context, q EpisodesQuery, experienceOnly, allowPlans bool, lifecycle *string, maintain bool) (out workspaceCandidates, err error) {
 	scene := Context{SceneID: q.SceneID}
-	candidates, err := s.List(ctx, scene, "")
+	input := memoryread.Input{SceneID: q.SceneID, PersonID: q.PersonID, SceneOnly: true}
+	if experienceOnly {
+		input.Kind = "experience"
+	}
+	if maintain {
+		if err := s.RefreshSupport(ctx); err != nil {
+			return out, err
+		}
+	}
+	candidates, err := s.read(ctx, s.d.Assertions, input)
 	if err != nil {
 		return out, err
 	}
@@ -210,6 +219,11 @@ func (s *Service) prepareWorkspaceCandidates(ctx context.Context, q EpisodesQuer
 				mutation, _ := value(v, "mutationVersion").(float64)
 				workingRefs = append(workingRefs, workingset.Reference{Kind: "commitment", ID: text(ref, "id"), Version: episodeNumber(ref, "version"), DeletionEpoch: episodeNumber(ref, "deletionEpoch"), MutationVersion: &mutation})
 			}
+		}
+		if experienceOnly && !maintain {
+			out.assertions, out.plans = assertionItems, planItems
+			out.assertionsCoverage, out.plansCoverage = asCoverage, planCoverage
+			return nil
 		}
 		snapshots, err := resolver.Resolve(workingset.Context{SceneID: q.SceneID}, workingRefs)
 		if err != nil {

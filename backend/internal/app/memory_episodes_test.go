@@ -27,7 +27,7 @@ func TestMemoryEpisodesActualSource(t *testing.T) {
 			Status              int
 			Body                map[string]any
 			Headers             map[string]string
-			Workspace           struct{ Items, Jobs, Legacy int }
+			Workspace           struct{ Legacy int }
 		}
 	}
 	raw, err := os.ReadFile("testdata/memory-episodes-source.json")
@@ -98,6 +98,21 @@ func TestMemoryEpisodesActualSource(t *testing.T) {
 		}
 		return out
 	}
+	workspaceCounts := func(t *testing.T) (out [2]int) {
+		t.Helper()
+		for i, table := range []string{"memory_working_set_items", "memory_working_set_jobs"} {
+			var present bool
+			if err := db.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE name=?)", table).Scan(&present); err != nil {
+				t.Fatal(err)
+			}
+			if present {
+				if err := db.QueryRowContext(ctx, "SELECT count(*) FROM "+table).Scan(&out[i]); err != nil {
+					t.Fatal(err)
+				}
+			}
+		}
+		return
+	}
 	for _, c := range fixture.Cases {
 		t.Run(c.Name, func(t *testing.T) {
 			switch c.Name {
@@ -115,6 +130,7 @@ func TestMemoryEpisodesActualSource(t *testing.T) {
 			case "bounded-prefix":
 				add(fixture.Packed)
 			}
+			before := workspaceCounts(t)
 			req := httptest.NewRequest(c.Method, "/api/memory-episodes"+c.Query, nil).WithContext(ctx)
 			const given = "12345678-1234-4123-8123-123456789012"
 			req.Header.Set("X-Request-ID", given)
@@ -168,42 +184,26 @@ func TestMemoryEpisodesActualSource(t *testing.T) {
 			if legacy != c.Workspace.Legacy {
 				t.Errorf("legacy state %d want %d", legacy, c.Workspace.Legacy)
 			}
-			for _, item := range []struct {
-				name string
-				want int
-			}{{"memory_working_set_items", c.Workspace.Items}, {"memory_working_set_jobs", c.Workspace.Jobs}} {
-				var present bool
-				if err := db.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE name=?)", item.name).Scan(&present); err != nil {
-					t.Fatal(err)
-				}
-				var n int
-				if present {
-					if err := db.QueryRowContext(ctx, "SELECT count(*) FROM "+item.name).Scan(&n); err != nil {
-						t.Fatal(err)
-					}
-				}
-				if n != item.want {
-					t.Errorf("%s=%d, want %d", item.name, n, item.want)
-				}
+			if after := workspaceCounts(t); after != before {
+				t.Errorf("episodes changed workspace counts: %v → %v", before, after)
 			}
 		})
 	}
-	t.Run("proof-changes-during-sync-refresh", func(t *testing.T) {
+	t.Run("does-not-run-workspace-refresh", func(t *testing.T) {
 		add([]json.RawMessage{json.RawMessage(`{"id":"fixture-late","scope":{"kind":"scene","sceneId":"scene","personId":"fixture-late"},"status":"active","kind":"experience","content":"STALE_BODY","learnedAt":"2025-01-01T00:00:00.000Z","sources":[]}`)})
-		// Synthetic interleave inside the final metadata write, after the
-		// detached page was built and before its publication is admitted.
+		// The former synchronous maintenance side effect must not execute.
 		exec(`CREATE TRIGGER fixture_episode_late_source AFTER INSERT ON memory_working_set_items
 			WHEN new.entity_id='fixture-late' BEGIN UPDATE memories SET value=json_set(value,'$.content','CHANGED_BODY') WHERE id='fixture-late'; END`)
 		r := httptest.NewRequest(http.MethodGet, "/api/memory-episodes?sceneId=scene&personId=fixture-late", nil).WithContext(ctx)
 		sourceFixtureAuth(r, true)
 		out := httptest.NewRecorder()
 		app.ServeHTTP(out, r)
-		if out.Code != http.StatusServiceUnavailable || strings.Contains(out.Body.String(), "STALE_BODY") || strings.Contains(out.Body.String(), "CHANGED_BODY") {
-			t.Fatalf("changed proof crossed publication: %d %s", out.Code, out.Body)
+		if out.Code != http.StatusOK || !strings.Contains(out.Body.String(), "STALE_BODY") || strings.Contains(out.Body.String(), "CHANGED_BODY") {
+			t.Fatalf("episode read ran workspace maintenance or hid the qualified row: %d %s", out.Code, out.Body)
 		}
 		var body string
-		if err := db.QueryRowContext(ctx, "SELECT json_extract(value,'$.content') FROM memories WHERE id='fixture-late'").Scan(&body); err != nil || body != "CHANGED_BODY" {
-			t.Fatalf("interleave did not occur: %q %v", body, err)
+		if err := db.QueryRowContext(ctx, "SELECT json_extract(value,'$.content') FROM memories WHERE id='fixture-late'").Scan(&body); err != nil || body != "STALE_BODY" {
+			t.Fatalf("workspace maintenance triggered during read: %q %v", body, err)
 		}
 	})
 

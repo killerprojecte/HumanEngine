@@ -6,10 +6,12 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"net/http"
 	"net/http/httptest"
 	"os"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/killerprojecte/HumanEngine/backend/internal/experienceservice"
 	"github.com/killerprojecte/HumanEngine/backend/internal/jsjson"
@@ -220,5 +222,73 @@ func TestExperienceConstructorIsolation(t *testing.T) {
 	preview.ServeHTTP(w, r)
 	if w.Code != 503 {
 		t.Fatal("preview enabled writes")
+	}
+}
+
+func TestPublishedExperienceReadReturnsPopulatedSceneWithoutWriter(t *testing.T) {
+	s, db, authority := experienceHTTP(t)
+	seedExperienceHTTP(t, db, experienceFixture(t).Initial)
+	get := func(ctx context.Context) *httptest.ResponseRecorder {
+		req := httptest.NewRequest("GET", experiencePrefix+"?sceneId=s&status=candidate", nil).WithContext(ctx)
+		req.Header.Set("Authorization", "Bearer "+fixtureToken)
+		w := httptest.NewRecorder()
+		s.ServeHTTP(w, req)
+		return w
+	}
+	want := get(t.Context())
+	if want.Code != http.StatusOK || !strings.Contains(want.Body.String(), `"id":"p"`) {
+		t.Fatalf("native writer control: %d %s", want.Code, want.Body)
+	}
+	publisher, err := recovery.NewReadPublisher(t.Context(), db, authority)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer publisher.CloseAndWait(context.Background())
+	if err := s.WithProjectionPublisher(publisher); err != nil {
+		t.Fatal(err)
+	}
+	conn, err := db.Conn(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	if _, err := conn.ExecContext(t.Context(), "BEGIN IMMEDIATE"); err != nil {
+		t.Fatal(err)
+	}
+	defer conn.ExecContext(context.Background(), "ROLLBACK")
+	ctx, cancel := context.WithTimeout(t.Context(), 900*time.Millisecond)
+	defer cancel()
+	got := get(ctx)
+	if got.Code != want.Code || got.Body.String() != want.Body.String() || ctx.Err() != nil {
+		t.Fatalf("published view: %d %s, error %v; want %d %s", got.Code, got.Body, ctx.Err(), want.Code, want.Body)
+	}
+}
+
+func TestPublishedExperienceReadDefersActualExpiryToWriter(t *testing.T) {
+	s, db, authority := experienceHTTP(t)
+	seedExperienceHTTP(t, db, experienceFixture(t).Initial)
+	if _, err := db.Exec(`UPDATE memory_experience_trials SET value=json_set(value,
+		'$.createdAt','2020-01-01T00:00:00.000Z','$.expiresAt','2020-01-07T00:00:00.000Z') WHERE policy='p'`); err != nil {
+		t.Fatal(err)
+	}
+	publisher, err := recovery.NewReadPublisher(t.Context(), db, authority)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer publisher.CloseAndWait(context.Background())
+	if err := s.WithProjectionPublisher(publisher); err != nil {
+		t.Fatal(err)
+	}
+	req := httptest.NewRequest("GET", experiencePrefix+"?sceneId=s", nil).WithContext(t.Context())
+	req.Header.Set("Authorization", "Bearer "+fixtureToken)
+	w := httptest.NewRecorder()
+	s.ServeHTTP(w, req)
+	if w.Code != http.StatusOK || !strings.Contains(w.Body.String(), `"phase":"expired"`) {
+		t.Fatalf("expiry owner not used: %d %s", w.Code, w.Body)
+	}
+	var phase string
+	var version int
+	if err := db.QueryRow(`SELECT json_extract(value,'$.phase'),version FROM memory_experience_trials WHERE policy='p'`).Scan(&phase, &version); err != nil || phase != "expired" || version != 2 {
+		t.Fatalf("expected one committed expiry, phase=%q version=%d err=%v", phase, version, err)
 	}
 }

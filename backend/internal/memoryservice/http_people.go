@@ -21,40 +21,21 @@ func realPeopleScene(r *assertions.Reader, sceneID string) (bool, error) {
 	return kind == "group" || kind == "private", err
 }
 
-// PublishPeople refreshes the existing support lifecycle only for a real scene,
-// then projects the scoped rows, evidence and names under one publication.
+// PublishPeople qualifies records and their proofs in the requested scene.
+// Refreshing the global support lifecycle is a separate writer operation.
 func (a *AdminRead) PublishPeople(ctx context.Context, q *PeopleQuery, emit func(int, []byte) error) (bool, error) {
 	status := http.StatusOK
-	if q != nil {
-		var real bool
-		if err := a.memory.readAssertions(ctx, a.memory.d.Assertions, func(r *assertions.Reader) (err error) {
-			real, err = realPeopleScene(r, q.SceneID)
-			return err
-		}); err != nil {
-			return false, err
-		}
-		if !real {
-			// No support refresh is needed for a missing or non-real scene.
-			status = http.StatusNotFound
-		} else if err := a.memory.RefreshSupport(ctx); err != nil {
-			return false, err
-		}
-	}
 	return a.publishBody(ctx, func(r *assertions.Reader) ([]byte, error) {
 		if q == nil {
 			status = http.StatusBadRequest
 			return []byte(`{"error":"Invalid request"}`), nil
 		}
-		if status == http.StatusOK {
-			real, err := realPeopleScene(r, q.SceneID)
-			if err != nil {
-				return nil, err
-			}
-			if !real {
-				status = http.StatusNotFound
-			}
+		real, err := realPeopleScene(r, q.SceneID)
+		if err != nil {
+			return nil, err
 		}
-		if status == http.StatusNotFound {
+		if !real {
+			status = http.StatusNotFound
 			return []byte(`{"error":"Scene unavailable"}`), nil
 		}
 
@@ -62,7 +43,7 @@ func (a *AdminRead) PublishPeople(ctx context.Context, q *PeopleQuery, emit func
 		if err != nil {
 			return nil, err
 		}
-		input := memoryread.Input{SceneID: q.SceneID, PersonID: q.PersonID}
+		input := memoryread.Input{SceneID: q.SceneID, PersonID: q.PersonID, SceneOnly: true}
 		names := peopleNames{r, q.SceneID, map[string]string{}}
 		compare := a.memory.d.Authority.Compare
 		if q.PersonID == "" {

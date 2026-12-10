@@ -35,6 +35,7 @@ type Ports struct {
 	BeforeTrialWrite         func(*recovery.WriteSession, recovery.ExperienceTrial) error
 	Now                      func() int64
 	ID                       func() string
+	nativeReads              bool
 }
 type Service struct {
 	main         *sql.DB

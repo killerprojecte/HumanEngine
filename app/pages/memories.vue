@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import MemoryRelations from '~/components/memory/MemoryRelations.vue'
 import type { components } from '~/types/api'
+import { memoryViewRequest } from '~/utils/memoryViewRequest'
 type Memory = components['schemas']['Memory']
 type Scene = components['schemas']['Scene']
 const { t, locale } = useI18n()
@@ -35,7 +36,11 @@ const section = ref('records'),
   knowledgeTab = ref('knowledge'),
   activityTab = ref('commitments')
 const visited = reactive(new Set(['records']))
-watch(section, (value) => visited.add(value))
+watch(section, (value) => {
+  visited.add(value)
+  if (value === 'records') loadVisiblePersonNames()
+  else labelQueue = []
+})
 const sections = computed(() => [
   { label: t('mxConclusions'), value: 'records', icon: 'i-lucide-notebook-text' },
   { label: t('mxEvidence'), value: 'evidence', icon: 'i-lucide-history' },
@@ -111,11 +116,11 @@ function readScenePeople(sceneId: string) {
   const existing = scenePeopleRequests.get(sceneId)
   if (existing) return existing
   const request = (async () => {
-    const response = await authenticatedFetch(
+    const data = await memoryViewRequest<{ sceneId: string; people: typeof people.value }>(
+      authenticatedFetch,
       `/api/memory-people?${new URLSearchParams({ sceneId })}`,
+      new AbortController(),
     )
-    if (!response.ok) throw new Error('read')
-    const data = (await response.json()) as { sceneId: string; people: typeof people.value }
     if (data.sceneId !== sceneId) throw new Error('scope')
     return data
   })()
@@ -128,6 +133,7 @@ function readScenePeople(sceneId: string) {
   return request
 }
 function loadVisiblePersonNames() {
+  if (section.value !== 'records') return
   labelQueue = [
     ...new Set(
       pageItems.value.flatMap((memory) =>
@@ -474,25 +480,26 @@ async function load(reconcile = false) {
   confirmationError.value = ''
   saved.value = false
   try {
-    const [recordsLoaded, places] = await Promise.all([
-      readPage(reconcile),
-      client.GET('/api/scenes'),
-    ])
+    const sceneRead = client.GET('/api/scenes').then((places) => {
+      if (!places.data || labelsDisposed) return places
+      labelEpoch++
+      labelQueue = []
+      labelRequests.clear()
+      scenePeopleRequests.clear()
+      peopleEpoch++
+      people.value = []
+      peopleBusy.value = false
+      for (const key of Object.keys(personLabels)) delete personLabels[key]
+      scenes.value = places.data
+      if (currentSceneId.value) void loadPeople()
+      void loadVisiblePersonNames()
+      return places
+    })
+    const [recordsLoaded, places] = await Promise.all([readPage(reconcile), sceneRead])
     if (!recordsLoaded || !places.data)
       throw new Error(places.error?.error ?? (error.value || t('networkError')))
     if (labelsDisposed) return
-    labelEpoch++
-    labelQueue = []
-    labelRequests.clear()
-    scenePeopleRequests.clear()
-    peopleEpoch++
-    people.value = []
-    peopleBusy.value = false
-    if (currentSceneId.value) void loadPeople()
-    for (const key of Object.keys(personLabels)) delete personLabels[key]
-    scenes.value = places.data
     if (JSON.stringify(pageQuery()) === appliedPageKey) recoveryRequired.value = false
-    void loadVisiblePersonNames()
   } catch (cause) {
     if (labelsDisposed) return
     error.value = cause instanceof Error ? cause.message : t('networkError')

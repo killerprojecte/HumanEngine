@@ -9,7 +9,7 @@ from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
 
 from logs_isolation import serve
-from playwright.sync_api import expect, sync_playwright
+from playwright.sync_api import Error, expect, sync_playwright
 
 
 SCENE = {"id": "memory-fixture", "kind": "group", "name": "Synthetic photo group / 示例拍摄群"}
@@ -244,11 +244,145 @@ def check(browser, origin, ui, width, chinese, screenshots):
     page.close()
 
 
+
+def check_pending_reads(browser, origin, ui, width, chinese):
+    page = browser.new_page(viewport={"width": width, "height": 850}, has_touch=width < 400)
+    page.context.add_cookies([{
+        "name": "i18n_redirected", "value": "zh-CN" if chinese else "en", "url": origin,
+    }])
+    page.clock.install()
+    local = lambda en, zh: zh if chinese else en
+    held = {"/api/memory-working-set", "/api/memory-people", "/api/memory-people/profile"}
+    pending = []
+    counts = {}
+    browser_errors = []
+    page.on("pageerror", lambda error: browser_errors.append(str(error)))
+    person = {"personId": "synthetic-person", "displayName": "Test Person", "recordCount": 1}
+    if chinese:
+        held.add("/api/memories/page")
+
+    def reply(route):
+        url = urlsplit(route.request.url)
+        path = url.path
+        counts[path] = counts.get(path, 0) + 1
+        if path in held:
+            pending.append(route)
+            return  # Leave the real browser fetch pending until it aborts.
+        if path == "/api/auth/session":
+            return route.fulfill(json={"ok": True})
+        if path == "/api/scenes":
+            return route.fulfill(json=[SCENE])
+        if path == "/api/embedding-index":
+            return route.fulfill(json={"schemaVersion": 1, "reason": "not_configured", "job": None})
+        if path == "/api/memories/page":
+            return route.fulfill(json={"items": [MEMORY], "total": 1, "matched": 1,
+                                       "page": 1, "limit": 20, "personIds": []})
+        if path == "/api/memory-working-set/rebuild":
+            assert route.request.method == "POST" and route.request.post_data_json["sceneId"] == SCENE["id"]
+        else:
+            assert parse_qs(url.query)["sceneId"] == [SCENE["id"]]
+        if path == "/api/memory-episodes":
+            return route.fulfill(json={"enabled": True, "coverage": {"status": "complete"}, "items": [{
+                "kind": "reported_experience",
+                "record": {"content": EPISODE, "kind": "experience", "epistemicKind": "reported",
+                           "status": "active", "learnedAt": NOW, "sources": [SOURCE]},
+            }]})
+        if path in {"/api/memory-working-set", "/api/memory-working-set/rebuild"}:
+            return route.fulfill(json={"enabled": True, "coverage": "complete", "items": [],
+                                       "omittedCold": 0, "policies": {"items": []}})
+        if path == "/api/memory-people":
+            return route.fulfill(json={"sceneId": SCENE["id"], "people": [person]})
+        if path == "/api/memory-people/profile":
+            assert parse_qs(url.query)["personId"] == [person["personId"]]
+            return route.fulfill(json={"sceneId": SCENE["id"], "personId": person["personId"],
+                                       "subjectEvidenceCoverage": "complete",
+                                       "records": [dict(MEMORY)]})
+        raise AssertionError(path)
+
+    def tab(en, zh):
+        return page.get_by_role("tab", name=local(en, zh), exact=True)
+
+    def tick():
+        page.clock.fast_forward(10_500)
+
+    page.route(f"{origin}/memories", lambda route: route.fulfill(path=ui / "200.html"))
+    page.route(f"{origin}/api/**", reply)
+    page.goto(f"{origin}/memories")
+    if not chinese:
+        expect(page.get_by_role("button", name=CONTENT)).to_be_visible()
+    tab("Experience & evidence", "经历与依据").click()
+    page.get_by_role("combobox", name=local("Scene", "所属场景"), exact=True).click()
+    page.get_by_role("option", name=SCENE["name"]).click()
+    expect(page.get_by_text(EPISODE, exact=True)).to_be_visible(timeout=4000)
+    assert counts.get("/api/memory-working-set", 0) == 0
+    with page.expect_request("**/api/memory-working-set?*"):
+        tab("Recall candidates", "召回候选").click()
+    expect(page.get_by_role("region", name=local("Experience & evidence", "经历与依据")).get_by_role("status")).to_be_visible()
+    tick()
+    expect(page.get_by_text(local("Recall candidates are unavailable. Refresh to try again.",
+                                  "暂时无法读取召回候选，请刷新重试。"), exact=True)).to_be_visible()
+    tab("Experiences", "经历").click()
+    expect(page.get_by_text(EPISODE, exact=True)).to_be_visible()
+    assert counts["/api/memory-episodes"] == 1
+    workspace = page.get_by_role("region", name=local("Experience & evidence", "经历与依据"))
+    held.add("/api/memory-episodes")
+    with page.expect_request("**/api/memory-episodes?*"):
+        workspace.get_by_role("button", name=local("Refresh", "刷新"), exact=True).click()
+    tick()
+    expect(workspace.get_by_role("alert")).to_contain_text(local(
+        "Experiences are unavailable. Refresh to try again.", "暂时无法读取经历，请刷新重试。"))
+    held.remove("/api/memory-episodes")
+    workspace.get_by_role("button", name=local("Refresh", "刷新"), exact=True).click()
+    expect(page.get_by_text(EPISODE, exact=True)).to_be_visible()
+
+    held.remove("/api/memory-working-set")
+    tab("Recall candidates", "召回候选").click()
+    empty = workspace.get_by_text(local(
+        "No currently authorized items in this bounded view; this does not prove absence.",
+        "此有界视图暂无当前获授权条目，不证明记录不存在。"), exact=True)
+    workspace.get_by_role("button", name=local("Refresh", "刷新"), exact=True).click()
+    expect(empty).to_be_visible()
+    workspace.get_by_role("button", name=local("Actions", "操作"), exact=True).click()
+    with page.expect_request("**/api/memory-working-set/rebuild"):
+        page.get_by_role("menuitem", name=local("Refresh current candidates", "刷新当前候选")).click()
+    expect(empty).to_be_visible()
+    assert counts["/api/memory-working-set"] == 3
+    assert counts["/api/memory-episodes"] == 3
+
+    tab("People", "人物档案").click()
+    people = page.get_by_role("region", name=local("People and memories", "人物记忆"))
+    with page.expect_request("**/api/memory-people?*"):
+        people.get_by_role("combobox").select_option(SCENE["id"])
+    expect(people.get_by_role("status")).to_be_visible()
+    tick()
+    retry = people.get_by_role("button", name=local("Reload", "重新加载"), exact=True)
+    expect(retry).to_be_visible()
+    held.remove("/api/memory-people")
+    retry.click()
+    person_button = people.get_by_role("button", name="Test Person", exact=False)
+    with page.expect_request("**/api/memory-people/profile?*"):
+        person_button.click()
+    expect(people.get_by_role("status")).to_be_visible()
+    tick()
+    expect(retry).to_be_visible()
+    expect(person_button).to_be_visible()
+    held.remove("/api/memory-people/profile")
+    retry.click()
+    expect(people.get_by_text(CONTENT, exact=True)).to_be_visible()
+    assert not browser_errors, browser_errors
+    for route in pending:
+        try:
+            route.abort()
+        except Error:
+            pass  # Chromium may already have removed a timed-out request.
+    page.close()
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("ui", type=Path)
     parser.add_argument("--chromium")
     parser.add_argument("--screenshots", type=Path)
+    parser.add_argument("--pending-only", action="store_true")
     args = parser.parse_args()
     assert (args.ui / "200.html").is_file(), "generate the static frontend first"
     if args.screenshots:
@@ -256,6 +390,9 @@ if __name__ == "__main__":
     with serve(args.ui) as url, sync_playwright() as driver:
         browser = driver.chromium.launch(executable_path=args.chromium)
         for width, chinese in ((1440, False), (375, True)):
-            check(browser, url, args.ui, width, chinese, args.screenshots)
-            print(f"PASS: {width}px scoped evidence, revision clocks, and learning queue")
+            check_pending_reads(browser, url, args.ui, width, chinese)
+            print(f"PASS: {width}px isolated and retryable evidence and people reads")
+            if not args.pending_only:
+                check(browser, url, args.ui, width, chinese, args.screenshots)
+                print(f"PASS: {width}px scoped evidence, revision clocks, and learning queue")
         browser.close()

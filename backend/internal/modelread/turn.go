@@ -22,13 +22,17 @@ type RuntimePolicy struct {
 }
 
 func NewRuntime(store *assertions.Store, sources *sourceevents.Store, main *sql.DB, a *recovery.Authority) (*RuntimePolicy, error) {
+	return NewRuntimePublished(store, sources, main, a, nil)
+}
+
+func NewRuntimePublished(store *assertions.Store, sources *sourceevents.Store, main *sql.DB, a *recovery.Authority, publisher *recovery.ReadPublisher) (*RuntimePolicy, error) {
 	if sources == nil {
 		return nil, errors.New("model_read_runtime_sources_required")
 	}
 	if e := store.CheckReadBinding(a, main, nil); e != nil {
 		return nil, e
 	}
-	p, e := New(store)
+	p, e := NewPublished(store, publisher)
 	if e != nil {
 		return nil, e
 	}

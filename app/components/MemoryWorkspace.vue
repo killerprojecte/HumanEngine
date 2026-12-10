@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import type { components } from '~/types/api'
+import { memoryViewRequest } from '~/utils/memoryViewRequest'
 type RecordView = {
   content: string
   kind: string
@@ -80,7 +81,8 @@ const selectedScene = ref(''),
   working = ref<Entry[]>([]),
   episodes = ref<Entry[]>([]),
   policies = ref<PinPolicy[]>([]),
-  busy = ref(false),
+  loadingView = ref<'episodes' | 'working'>(),
+  mutationBusy = ref(false),
   error = ref(''),
   workingState = ref<'disabled' | 'ready' | 'unavailable'>(),
   episodesState = ref<'disabled' | 'ready' | 'unavailable'>(),
@@ -90,6 +92,9 @@ const selectedScene = ref(''),
 const scene = computed(() => props.sceneId ?? selectedScene.value),
   scenes = computed(() => props.scenes.filter((s) => ['group', 'private'].includes(s.kind)))
 const isWorking = computed(() => view.value === 'working')
+const busy = computed(
+  () => loadingView.value === view.value || (isWorking.value && mutationBusy.value),
+)
 const cards = computed(() => (isWorking.value ? working.value : episodes.value))
 const state = computed(() => (isWorking.value ? workingState.value : episodesState.value))
 const views = computed(() => [
@@ -102,69 +107,123 @@ const sceneOptions = computed(() =>
     value: item.id,
   })),
 )
-let controller: AbortController | undefined,
-  epoch = 0,
-  disposed = false
+let reading: AbortController | undefined
+let mutating: AbortController | undefined
 const date = (value?: string | number | null) =>
   value !== undefined && value !== null && Number.isFinite(new Date(value).getTime())
     ? new Date(value).toLocaleString(locale.value)
     : t('mpUnknownTime')
-function clear() {
-  epoch++
-  controller?.abort()
+function cancelRead() {
+  reading?.abort()
+  reading = undefined
+  loadingView.value = undefined
+}
+function clearWorking() {
   working.value = []
-  episodes.value = []
   policies.value = []
-  busy.value = false
-  error.value = ''
-  workingLimited.value = false
-  episodesLimited.value = false
   workingState.value = undefined
-  episodesState.value = undefined
+  workingLimited.value = false
   omittedCold.value = 0
+  error.value = ''
+}
+function clear() {
+  cancelRead()
+  mutating?.abort()
+  mutating = undefined
+  mutationBusy.value = false
+  clearWorking()
+  episodes.value = []
+  episodesState.value = undefined
+  episodesLimited.value = false
+}
+type EpisodesResult = {
+  enabled: boolean
+  items: Entry[]
+  coverage: { status: string }
+}
+type WorkingResult = {
+  enabled: boolean
+  items: Entry[]
+  policies?: { items: PinPolicy[]; coverage: string }
+  omittedCold: number
+  coverage: string
 }
 async function load() {
-  clear()
-  if (disposed || !authenticated.value || !scene.value) return
-  const current = epoch
-  controller = new AbortController()
-  busy.value = true
+  cancelRead()
+  if (!authenticated.value || !scene.value) return
+  const target = view.value
+  if (target === 'working') {
+    clearWorking()
+  } else {
+    episodes.value = []
+    episodesState.value = undefined
+    episodesLimited.value = false
+  }
+  const controller = new AbortController()
+  reading = controller
+  loadingView.value = target
+  const base = new URLSearchParams({
+    sceneId: scene.value,
+    ...(props.personId ? { personId: props.personId } : {}),
+  })
   try {
-    const base = new URLSearchParams({
-      sceneId: scene.value,
-      ...(props.personId ? { personId: props.personId } : {}),
-    })
-    const signal = controller.signal
-    const read = async (url: string) => {
-      const response = await authenticatedFetch(url, { signal })
-      if (!response.ok) throw Error('request')
-      return response.json()
-    }
-    const [workingResult, episodeResult] = await Promise.allSettled([
-      read(`/api/memory-working-set?${base}&includeCold=${includeCold.value}`),
-      read(`/api/memory-episodes?${base}`),
-    ])
-    if (disposed || current !== epoch || !authenticated.value) return
-    if (workingResult.status === 'fulfilled') {
-      const ws = workingResult.value
+    if (target === 'working') {
+      const ws = await memoryViewRequest<WorkingResult>(
+        authenticatedFetch,
+        `/api/memory-working-set?${base}&includeCold=${includeCold.value}`,
+        controller,
+      )
+      if (reading !== controller || !authenticated.value) return
       working.value = ws.items
       policies.value = ws.policies?.items ?? []
       workingState.value = ws.enabled ? 'ready' : 'disabled'
       omittedCold.value = ws.omittedCold
       workingLimited.value = ws.coverage === 'limited' || ws.policies?.coverage === 'limited'
     } else {
-      workingState.value = 'unavailable'
-    }
-    if (episodeResult.status === 'fulfilled') {
-      const ep = episodeResult.value
+      const ep = await memoryViewRequest<EpisodesResult>(
+        authenticatedFetch,
+        `/api/memory-episodes?${base}`,
+        controller,
+      )
+      if (reading !== controller || !authenticated.value) return
+      episodesLimited.value = ep.coverage.status === 'limited'
       episodes.value = ep.items
       episodesState.value = ep.enabled ? 'ready' : 'disabled'
-      episodesLimited.value = ep.coverage.status === 'limited'
-    } else {
-      episodesState.value = 'unavailable'
     }
+  } catch {
+    if (reading !== controller || !authenticated.value) return
+    if (target === 'working') workingState.value = 'unavailable'
+    else episodesState.value = 'unavailable'
   } finally {
-    if (current === epoch) busy.value = false
+    if (reading === controller) {
+      reading = undefined
+      loadingView.value = undefined
+    }
+  }
+}
+async function mutateWorking(url: string, payload: object) {
+  const controller = new AbortController()
+  mutating = controller
+  mutationBusy.value = true
+  error.value = ''
+  try {
+    const response = await authenticatedFetch(url, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+      signal: controller.signal,
+    })
+    if (!response.ok) throw Error('request')
+    if (mutating !== controller || !authenticated.value) return
+    clearWorking()
+    if (isWorking.value) await load()
+  } catch {
+    if (mutating === controller && authenticated.value) error.value = t('wwMutationError')
+  } finally {
+    if (mutating === controller) {
+      mutating = undefined
+      mutationBusy.value = false
+    }
   }
 }
 async function pin(selection: Selection, expectedRevision: number, pinned: boolean) {
@@ -174,60 +233,41 @@ async function pin(selection: Selection, expectedRevision: number, pinned: boole
     !window.confirm(t(pinned ? 'wwPinConfirm' : 'wwUnpinConfirm'))
   )
     return
-  const current = epoch
-  controller?.abort()
-  controller = new AbortController()
-  busy.value = true
-  try {
-    const response = await authenticatedFetch('/api/memory-working-set/pin', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ sceneId: scene.value, selection, expectedRevision, pinned }),
-      signal: controller.signal,
-    })
-    if (!response.ok) throw Error('request')
-    if (current === epoch && authenticated.value) await load()
-  } catch {
-    if (current === epoch && authenticated.value) error.value = t('wwMutationError')
-  } finally {
-    if (current === epoch) busy.value = false
-  }
+  await mutateWorking('/api/memory-working-set/pin', {
+    sceneId: scene.value,
+    selection,
+    expectedRevision,
+    pinned,
+  })
 }
 async function rebuild() {
   if (busy.value || !authenticated.value) return
-  const current = epoch
-  controller?.abort()
-  controller = new AbortController()
-  busy.value = true
-  try {
-    const response = await authenticatedFetch('/api/memory-working-set/rebuild', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        sceneId: scene.value,
-        ...(props.personId ? { personId: props.personId } : {}),
-      }),
-      signal: controller.signal,
-    })
-    if (!response.ok) throw Error('request')
-    if (current === epoch && authenticated.value) await load()
-  } catch {
-    if (current === epoch && authenticated.value) error.value = t('wwMutationError')
-  } finally {
-    if (current === epoch) busy.value = false
-  }
+  await mutateWorking('/api/memory-working-set/rebuild', {
+    sceneId: scene.value,
+    ...(props.personId ? { personId: props.personId } : {}),
+  })
 }
-watch([scene, () => props.personId, includeCold, authenticated], () => void load(), {
-  immediate: true,
+watch(
+  [scene, () => props.personId, authenticated],
+  () => {
+    clear()
+    void load()
+  },
+  { immediate: true },
+)
+watch(view, () => {
+  cancelRead()
+  if (!state.value) void load()
+})
+watch(includeCold, () => {
+  clearWorking()
+  if (isWorking.value) void load()
 })
 watch(scenes, (rows) => {
   if (selectedScene.value && !rows.some((s) => s.id === selectedScene.value))
     selectedScene.value = ''
 })
-onBeforeUnmount(() => {
-  disposed = true
-  clear()
-})
+onBeforeUnmount(clear)
 </script>
 <template>
   <section class="surface min-w-0 space-y-4 p-4" aria-labelledby="memory-evidence-title">
@@ -297,7 +337,7 @@ onBeforeUnmount(() => {
         <USkeleton aria-hidden="true" class="h-16 w-full" />
       </div>
       <UAlert
-        v-if="error"
+        v-if="isWorking && error"
         role="alert"
         color="error"
         variant="subtle"

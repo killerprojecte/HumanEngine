@@ -109,7 +109,7 @@ func (a *Application) composeMemory(ctx context.Context, o Owners, settings map[
 	semanticOptions := semantic.DefaultCoordinatorOptions()
 	semanticOptions.Collator = collator
 	a.Semantic, err = memoryservice.NewSemanticRuntime(memoryservice.SemanticRuntimeDependencies{
-		Memory:  memoryservice.Dependencies{Assertions: o.Assertions, Commitments: plans, Relations: relations, Projections: projection, WorkingSet: workspace, Knowledge: knowledgeOwner, Semantic: semanticStore, CommitmentsEnabled: commitmentsEnabled, Authority: options},
+		Memory:  memoryservice.Dependencies{Assertions: o.Assertions, ReadPublisher: a.readPublisher, Commitments: plans, Relations: relations, Projections: projection, WorkingSet: workspace, Knowledge: knowledgeOwner, Semantic: semanticStore, CommitmentsEnabled: commitmentsEnabled, Authority: options},
 		Sources: o.Sources, Main: o.Main, Authority: o.Authority, Models: a.models, Read: a.Engine.Read, Foreground: a.Engine.Runtime, Logs: a.options.Logs, Maintenance: a.Maintenance, Options: semanticOptions,
 	})
 	if err != nil {

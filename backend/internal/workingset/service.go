@@ -645,6 +645,40 @@ type EnqueueResult struct {
 	Coverage string `json:"coverage"`
 }
 
+// NeedsRefresh reads only persisted metadata for already-qualified selections.
+// Any missing, changed, or queued item falls through to the existing writer,
+// which resolves eligibility again. A read shortcut never creates an item.
+func (s *Service) NeedsRefresh(ctx context.Context, c Context, input []Selection) (needed bool, err error) {
+	err = s.Read(ctx, func(b *Service) error {
+		enabled, err := b.enabled(c)
+		if err != nil || !enabled {
+			return err
+		}
+		batch, _, err := b.bounded(input)
+		if err != nil {
+			return err
+		}
+		store := b.Storage()
+		pending, err := store.Pending(c.SceneID)
+		if err != nil || pending != 0 {
+			needed = pending != 0
+			return err
+		}
+		for _, selected := range batch {
+			item, err := store.Item(c.SceneID, selected.Ref)
+			if err != nil {
+				return err
+			}
+			if item == nil || !SameSelection(item.Snapshot.Selection(), selected) {
+				needed = true
+				return nil
+			}
+		}
+		return nil
+	})
+	return
+}
+
 func (s *Service) Enqueue(ctx context.Context, c Context, input []Selection) (out EnqueueResult, err error) {
 	out.Coverage = "disabled"
 	err = s.Transaction(ctx, func(b *Service) error {

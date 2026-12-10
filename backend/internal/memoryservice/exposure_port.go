@@ -110,7 +110,7 @@ func (p *ExposurePort) Bindings(ctx context.Context, ids []string) (out map[stri
 	if len(ids) == 0 {
 		return out, nil
 	}
-	err = p.memory.d.Assertions.Read(ctx, func(r *assertions.Reader) error {
+	err = p.memory.readAssertions(ctx, p.memory.d.Assertions, func(r *assertions.Reader) error {
 		for _, id := range ids {
 			binding, e := parentBinding(r, id)
 			if e != nil {

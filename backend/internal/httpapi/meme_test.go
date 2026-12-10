@@ -79,7 +79,7 @@ func memeHTTP(t *testing.T) (*Server, *sql.DB, *memeengine.Service) {
 	if e != nil {
 		t.Fatal(e)
 	}
-	engine, e := memeengine.NewRuntime(db, a, owner, habits, store, sources, codec, &providertransport.NativeModels{Policy: policy, Client: &providertransport.Client{}}, authority, botruntime.DefaultSettings(), dates, collator.Compare, botruntime.Extension{})
+	engine, e := memeengine.NewRuntime(db, a, owner, habits, store, sources, codec, &providertransport.NativeModels{Policy: policy, Client: &providertransport.Client{}}, authority, botruntime.DefaultSettings(), dates, collator.Compare, botruntime.Extension{}, nil)
 	if e != nil {
 		t.Fatal(e)
 	}

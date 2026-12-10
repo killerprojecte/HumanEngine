@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import type { components } from '~/types/api'
+import { memoryViewRequest } from '~/utils/memoryViewRequest'
 type Scene = components['schemas']['Scene']
 type Person = { personId: string; displayName?: string; recordCount: number }
 type PersonRecord = {
@@ -93,14 +94,13 @@ async function loadPeople() {
   listController = new AbortController()
   listBusy.value = true
   try {
-    const response = await authenticatedFetch(
+    const value = await memoryViewRequest<{ sceneId: string; people: Person[] }>(
+      authenticatedFetch,
       `/api/memory-people?${new URLSearchParams({ sceneId: currentScene })}`,
-      { signal: listController.signal },
+      listController,
     )
-    if (!response.ok) throw new Error('request_failed')
-    const value = (await response.json()) as { sceneId: string; people: Person[] }
-    if (disposed || epoch !== listEpoch || !authenticated.value || value.sceneId !== currentScene)
-      return
+    if (disposed || epoch !== listEpoch || !authenticated.value) return
+    if (value.sceneId !== currentScene) throw new Error('memory_people_scope_mismatch')
     people.value = value.people
   } catch {
     if (!disposed && epoch === listEpoch && authenticated.value) listError.value = true
@@ -117,20 +117,14 @@ async function loadProfile() {
   detailController = new AbortController()
   detailBusy.value = true
   try {
-    const response = await authenticatedFetch(
+    const value = await memoryViewRequest<Profile>(
+      authenticatedFetch,
       `/api/memory-people/profile?${new URLSearchParams({ sceneId: currentScene, personId: currentPerson })}`,
-      { signal: detailController.signal },
+      detailController,
     )
-    if (!response.ok) throw new Error('request_failed')
-    const value = (await response.json()) as Profile
-    if (
-      disposed ||
-      epoch !== detailEpoch ||
-      !authenticated.value ||
-      value.sceneId !== currentScene ||
-      value.personId !== currentPerson
-    )
-      return
+    if (disposed || epoch !== detailEpoch || !authenticated.value) return
+    if (value.sceneId !== currentScene || value.personId !== currentPerson)
+      throw new Error('memory_profile_scope_mismatch')
     profile.value = value
   } catch {
     if (!disposed && epoch === detailEpoch && authenticated.value) detailError.value = true

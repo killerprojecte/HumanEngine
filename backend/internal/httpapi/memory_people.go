@@ -1,9 +1,12 @@
 package httpapi
 
 import (
+	"context"
 	"errors"
 	"net/http"
 	"net/url"
+	"strings"
+	"time"
 
 	"github.com/killerprojecte/HumanEngine/backend/internal/jsjson"
 	"github.com/killerprojecte/HumanEngine/backend/internal/memoryservice"
@@ -60,6 +63,7 @@ func (s *Server) serveMemoryPeople(w http.ResponseWriter, r *http.Request, avail
 
 func (s *Server) serveMemoryScopedRead(w http.ResponseWriter, r *http.Request, available bool, requestID, code string, read func(func(int, []byte) error) (bool, error)) {
 	ctx := r.Context()
+	begin := time.Now()
 	response := newPublicationResponse(w.Header(), r.Method == http.MethodHead)
 	applyReadHeaders := func(h http.Header) {
 		h.Set("Cache-Control", "no-store")
@@ -81,7 +85,25 @@ func (s *Server) serveMemoryScopedRead(w http.ResponseWriter, r *http.Request, a
 		}
 	}
 	if s.logs != nil {
-		_ = s.logs.Emit(observability.Event{Level: "error", Module: "http", Code: code, Diagnostic: observability.Failed("Scoped memory read failed", "memory.people.read", code, err), RequestID: requestID})
+		operation := strings.TrimSuffix(code, ".failed") + ".read"
+		if code == "memory_people.failed" {
+			operation = "memory.people.list"
+			if r.URL.Path == memoryPeoplePath+"/profile" {
+				operation = "memory.people.profile"
+			}
+		}
+		event := observability.Event{
+			Level: "error", Module: "http", Code: code, RequestID: requestID,
+			DurationMS: float64(time.Since(begin)) / float64(time.Millisecond),
+			Diagnostic: observability.Failed("Scoped memory read failed", operation, code, err),
+		}
+		if errors.Is(ctx.Err(), context.Canceled) && errors.Is(err, context.Canceled) {
+			event.Level = "info"
+			event.Code = strings.TrimSuffix(code, ".failed") + ".cancelled"
+			event.Diagnostic.Summary = "Scoped memory read cancelled"
+			event.Diagnostic.Status = "cancelled"
+		}
+		_ = s.logs.Emit(event)
 	}
 	if !response.accepted && ctx.Err() == nil {
 		if started {

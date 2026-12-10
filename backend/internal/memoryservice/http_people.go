@@ -27,7 +27,7 @@ func (a *AdminRead) PublishPeople(ctx context.Context, q *PeopleQuery, emit func
 	status := http.StatusOK
 	if q != nil {
 		var real bool
-		if err := a.memory.d.Assertions.Read(ctx, func(r *assertions.Reader) (err error) {
+		if err := a.memory.readAssertions(ctx, a.memory.d.Assertions, func(r *assertions.Reader) (err error) {
 			real, err = realPeopleScene(r, q.SceneID)
 			return err
 		}); err != nil {

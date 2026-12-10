@@ -22,11 +22,11 @@ func (o *Owner) search(ctx context.Context, scene, query string, indexedOnly boo
 	if ctx.Err() != nil {
 		return empty, nil
 	}
-	ticket, e := o.d.Read.Require(context.WithoutCancel(ctx), scene)
+	ticket, e := o.d.Read.Require(ctx, scene)
 	if e != nil {
 		return nil, e
 	}
-	guard := func() error { return o.d.Read.Assert(context.WithoutCancel(ctx), ticket) }
+	guard := func() error { return o.d.Read.Assert(ctx, ticket) }
 	lexical := func() ([]*Object, error) {
 		if indexedOnly {
 			return empty, nil
@@ -48,7 +48,7 @@ func (o *Owner) search(ctx context.Context, scene, query string, indexedOnly boo
 	result, e := o.d.Models.Embeddings(o.readGuard(ctx, ticket), state.selected.model, []string{query})
 	if e != nil {
 		if e.Error() == "embedding_dimensions_mismatch" {
-			_ = o.markIndexIncompatible(context.WithoutCancel(ctx), str(active, "generationId"))
+			_ = o.markIndexIncompatible(ctx, str(active, "generationId"))
 		}
 		if ctx.Err() != nil {
 			return empty, nil
@@ -63,7 +63,7 @@ func (o *Owner) search(ctx context.Context, scene, query string, indexedOnly boo
 		return nil, e
 	}
 	err = o.d.Authority.WithWriteSession(ctx, o.d.Main, func(ws *recovery.WriteSession) error {
-		if !o.d.Read.ValidInSession(context.WithoutCancel(ctx), ticket, ws) {
+		if !o.d.Read.ValidInSession(ctx, ticket, ws) {
 			return errors.New("memory_read_revoked")
 		}
 		current, e := readIndexState(func(q string, a ...any) (indexRows, error) { return ws.Query(q, a...) }, false)

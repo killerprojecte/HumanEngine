@@ -175,7 +175,11 @@ func assemble(ctx context.Context, owners Owners, options Options, collator *top
 	}).WithRecallCompletion(func(ctx context.Context) error {
 		return app.Semantic.Memory.CompleteRuntimeRecall(ctx)
 	})
-	app.Engine, err = memeengine.NewRuntime(owners.Main, owners.Authority, owners.Memes, owners.Habits, owners.Assertions, owners.Sources, owners.Codec, app.models, runtimeAuthority, runtimeSettings(config.settings), owners.Dates, owners.Compare, botruntime.Extension{})
+	app.readPublisher, err = recovery.NewReadPublisherWithInitializer(ctx, owners.Main, owners.Authority, installation.UsageReadInitializer(owners.Dates))
+	if err != nil {
+		return app, err
+	}
+	app.Engine, err = memeengine.NewRuntime(owners.Main, owners.Authority, owners.Memes, owners.Habits, owners.Assertions, owners.Sources, owners.Codec, app.models, runtimeAuthority, runtimeSettings(config.settings), owners.Dates, owners.Compare, botruntime.Extension{}, app.readPublisher)
 	if err != nil {
 		return app, err
 	}
@@ -284,10 +288,6 @@ func assemble(ctx context.Context, owners Owners, options Options, collator *top
 		return app, err
 	}
 	if err = app.bindBuiltins(ctx, owners, options.Builtins); err != nil {
-		return app, err
-	}
-	app.readPublisher, err = recovery.NewReadPublisherWithInitializer(ctx, owners.Main, owners.Authority, installation.UsageReadInitializer(owners.Dates))
-	if err != nil {
 		return app, err
 	}
 	app.HTTP, err = httpapi.NewWithMemoryAdministration(owners.Main, owners.Authority, owners.Habits, app.Experience, options.AdminToken, options.Logs)

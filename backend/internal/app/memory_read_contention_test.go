@@ -122,6 +122,15 @@ func TestScopedAdminMemoryReadsDoNotWaitForMaintenance(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	// Trigger real Experience lifecycle work while the other five views use
+	// the same installation; their read paths must not join the writer queue.
+	if _, err := db.Exec(`INSERT INTO memory_experience_policies VALUES('due-experience','fresh-scope',1,'{
+		"id":"due-experience","version":1,"sceneId":"fresh-scope",
+		"action":"exact_person_before_semantic","condition":{"kind":"person_question","personId":"fixture-person"},
+		"status":"active","supportIds":[],"counterexampleIds":[],"generationRoots":[],"generationFamilies":[],
+		"createdAt":"2020-01-01T00:00:00.000Z","expiresAt":"2020-01-07T00:00:00.000Z"}')`); err != nil {
+		t.Fatal(err)
+	}
 	conn, err := db.Conn(t.Context())
 	if err != nil {
 		t.Fatal(err)
@@ -137,13 +146,13 @@ func TestScopedAdminMemoryReadsDoNotWaitForMaintenance(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, p := range []struct{ path, want string }{
+		{"/api/memory-experience?sceneId=fresh-scope&status=suspended", `"id":"due-experience"`},
 		{"/api/memory-people?sceneId=fresh-scope", "fixture-person"},
 		{"/api/memory-people/profile?sceneId=fresh-scope&personId=fixture-person", text},
 		{"/api/memory-episodes?sceneId=fresh-scope", text},
 		{"/api/memory-working-set?sceneId=fresh-scope", text},
 		{"/api/memory-relations?sceneId=fresh-scope", `"enabled":true`},
 		{"/api/memory-semantics?sceneId=fresh-scope", `"enabled":true`},
-		{"/api/memory-experience?sceneId=fresh-scope", `"enabled":true`},
 	} {
 		t.Run(p.path, func(t *testing.T) {
 			ctx, cancel := context.WithTimeout(t.Context(), 900*time.Millisecond)

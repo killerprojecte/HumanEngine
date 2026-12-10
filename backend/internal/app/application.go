@@ -56,6 +56,7 @@ type Application struct {
 	Experience          *experienceservice.Service
 	ExperienceHints     *experienceservice.RuntimeHints
 	ExperienceBinding   *experienceservice.RuntimeBinding
+	experienceHTTPList  *experienceservice.HTTPListLifecycle
 	Engine              *memeengine.Service
 	HTTP                *httpapi.Server
 	Plugins             *pluginmanager.Manager
@@ -206,6 +207,10 @@ func assemble(ctx context.Context, owners Owners, options Options, collator *top
 	if e != nil {
 		return app, e
 	}
+	app.experienceHTTPList = app.Experience.StartHTTPListLifecycle(func(err error) {
+		emit(options.Logs, observability.Event{Level: "warn", Module: "memory", Code: "experience_lifecycle_write_failed",
+			Diagnostic: observability.Failed("Experience lifecycle update failed", "memory.experience.lifecycle", "experience_lifecycle_write_failed", err)})
+	})
 	app.ExperienceHints, e = experienceservice.NewRuntimeHints(app.Experience, owners.Sources, app.Engine.Runtime.PreviewMessage)
 	if e != nil {
 		return app, e
@@ -433,6 +438,12 @@ func (a *Application) drainProducers(ctx context.Context) error {
 			name  string
 			close func(context.Context) error
 		}{"proactive", a.proactive.CloseAndWait})
+	}
+	if a.experienceHTTPList != nil {
+		stages = append(stages, struct {
+			name  string
+			close func(context.Context) error
+		}{"experience_http_list", a.experienceHTTPList.CloseAndWait})
 	}
 	if a.ExperienceBinding != nil {
 		stages = append(stages, struct {

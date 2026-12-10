@@ -4,10 +4,10 @@ import (
 	"context"
 	"database/sql"
 	"errors"
-	"github.com/killerprojecte/HumanEngine/backend/internal/contract"
 	"net/http"
 	"sync"
 
+	"github.com/killerprojecte/HumanEngine/backend/internal/contract"
 	"github.com/killerprojecte/HumanEngine/backend/internal/jsjson"
 	"github.com/killerprojecte/HumanEngine/backend/internal/profileidentity"
 	"github.com/killerprojecte/HumanEngine/backend/internal/recovery"
@@ -38,9 +38,8 @@ func httpFailure(err error) (int, []byte, bool) {
 	return 0, nil, false
 }
 
-// PublishCurrentHTTPList returns an authority-fenced native read when no
-// lifecycle transition is due. Expired trials and unsupported/expired active
-// policies still use the write owner, which rechecks before mutating.
+// PublishCurrentHTTPList projects effective status from an authority-fenced
+// snapshot. Response versions always identify stored rows, not future writes.
 func (s *Service) PublishCurrentHTTPList(ctx context.Context, publisher *recovery.ReadPublisher, request HTTPRequest, emit func(int, []byte) error) (handled bool, err error) {
 	if !publisher.OwnedBy(s.main, s.authority) {
 		return false, errors.New("experience_publication_requires_root")
@@ -49,8 +48,10 @@ func (s *Service) PublishCurrentHTTPList(ctx context.Context, publisher *recover
 		return false, nil
 	}
 	status := http.StatusOK
+	var due []experienceTransition
 	read := func(conn *sql.Conn) (body []byte, err error) {
 		status = http.StatusOK
+		due = due[:0]
 		query := func(q string, args ...any) (sourceevents.Rows, error) {
 			return conn.QueryContext(ctx, q, args...)
 		}
@@ -80,11 +81,17 @@ func (s *Service) PublishCurrentHTTPList(ctx context.Context, publisher *recover
 				for _, raw := range rows {
 					p := *decode[Policy](raw)
 					trial := c.trial(p.ID)
-					if trial != nil && contains([]string{"trial", "promoted"}, trial.Phase) && expired(trial.ExpiresAt, now) {
-						return
+					expireTrial := trial != nil && contains([]string{"trial", "promoted"}, trial.Phase) && expired(trial.ExpiresAt, now)
+					suspendPolicy := p.Status == "active" && (expired(p.ExpiresAt, now) || !c.supported(p, false))
+					if expireTrial || suspendPolicy {
+						due = append(due, experienceTransition{scene: scene, id: p.ID})
 					}
-					if p.Status == "active" && (!c.supported(p, false) || expired(p.ExpiresAt, now)) {
-						return
+					if expireTrial {
+						trial.Phase, trial.Reason = "expired", "expiry"
+					}
+					if suspendPolicy {
+						p.Status = "suspended"
+						p = applyPolicyPresentationPatch(p, "status")
 					}
 					trials[p.ID] = trial
 					if request.Options.Status == "" || p.Status == request.Options.Status {
@@ -119,15 +126,17 @@ func (s *Service) PublishCurrentHTTPList(ctx context.Context, publisher *recover
 		return
 	}
 	accept := func(body []byte) error {
-		if body == nil {
-			return nil
-		}
 		handled = true
 		return emit(status, body)
 	}
 	err = publisher.Publish(ctx, read, accept)
 	if err != nil && !handled && publisher.AwaitLocalIntent(ctx, err) {
 		err = publisher.Publish(ctx, read, accept)
+	}
+	// Never publish work from a rejected/retried snapshot or hold the
+	// publisher fence while scheduling background work.
+	if err == nil && len(due) != 0 && s.lifecycle != nil {
+		s.lifecycle.enqueue(due)
 	}
 	return
 }

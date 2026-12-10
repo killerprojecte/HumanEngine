@@ -15,6 +15,22 @@ All dependent proof/config reads and SQL writes use one root owned writer. Neste
 
 Source product bounds (20 outcomes, 40 policy page, first 200/201 stored policies, 3 hints, 20 target uses, two positive reports and 4096 trial tombstones) are retained. No additional admission/resource caps were added.
 
+## Native administration read path
+
+The list route publishes a verified WAL snapshot without checking out the main
+writer. It filters by effective status: a due trial is expired and an active
+policy without current support (or past expiry) is suspended. While those
+updates are pending, the response still carries the **stored** policy and trial
+versions. A concurrent committed transition may make an admin action conflict,
+as with other concurrent reviews.
+
+Only successfully published lists hand discovered transitions to the application
+lifecycle worker. It rechecks scene, settings, expiry and support in the
+existing recovery writer, and stops with the application. A restart before the
+transition commits leaves the stored records unchanged; the next list can
+rediscover them. No idle polling or main-database scan is needed, and the
+existing runtime admission and recovery paths are unchanged.
+
 ## Required production composition and remaining work
 
 1. Provide `topiccollation.Collator.Compare` using the deployment's actual resolved source locale. `Compare` is required; no lexical or host-locale fallback exists. Legacy unknown JSON properties participate in qualification with this comparator.

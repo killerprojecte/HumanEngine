@@ -6,10 +6,14 @@ import (
 	"context"
 	"errors"
 	"github.com/killerprojecte/HumanEngine/backend/internal/assertions"
+	"github.com/killerprojecte/HumanEngine/backend/internal/recovery"
 	"math"
 )
 
-type Policy struct{ store *assertions.Store }
+type Policy struct {
+	store *assertions.Store
+	read  func(context.Context, func(*assertions.Reader) error) error
+}
 type Ticket struct {
 	self            *Ticket
 	owner           *Policy
@@ -22,8 +26,25 @@ func New(store *assertions.Store) (*Policy, error) {
 	if store == nil {
 		return nil, errors.New("model_read_store_required")
 	}
-	return &Policy{store}, nil
+	return &Policy{store: store, read: store.Read}, nil
 }
+func NewPublished(store *assertions.Store, publisher *recovery.ReadPublisher) (*Policy, error) {
+	p, err := New(store)
+	if err != nil || publisher == nil {
+		return p, err
+	}
+	publish, err := store.BindPublishedRead(publisher)
+	if err != nil {
+		return nil, err
+	}
+	p.read = func(ctx context.Context, read func(*assertions.Reader) error) error {
+		return publish(ctx, func(r *assertions.Reader) ([]byte, error) {
+			return nil, read(r)
+		}, func([]byte) error { return nil })
+	}
+	return p, nil
+}
+
 func (t *Ticket) PersonalizationEnabled() bool { return t != nil && t.self == t && t.personalization }
 func prop(o *assertions.Object, k string) (any, bool) {
 	if o == nil {
@@ -33,7 +54,7 @@ func prop(o *assertions.Object, k string) (any, bool) {
 }
 func (p *Policy) state(ctx context.Context, scene string) (enabled bool, revision float64, personal bool, err error) {
 	personal = true
-	err = p.store.Read(ctx, func(r *assertions.Reader) error {
+	err = p.read(ctx, func(r *assertions.Reader) error {
 		row, e := r.Scene(scene)
 		if e != nil {
 			return e

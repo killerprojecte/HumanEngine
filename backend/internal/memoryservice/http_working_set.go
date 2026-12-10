@@ -34,7 +34,7 @@ func (s *Service) BindWorkingSetAdminRead(publisher *recovery.ReadPublisher, sch
 		var initial episodesFlags
 		var candidates workspaceCandidates
 		if q != nil {
-			if err := s.d.Assertions.Read(ctx, func(r *assertions.Reader) (err error) {
+			if err := s.readAssertions(ctx, s.d.Assertions, func(r *assertions.Reader) (err error) {
 				initial, err = loadEpisodesFlags(r, schemas, q.SceneID, workingSetFeature)
 				return err
 			}); err != nil {

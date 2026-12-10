@@ -20,14 +20,14 @@ import (
 // NewRuntime installs concrete native provider/model-read, Meme tools and recall
 // owners. Caller can register transports and compose additional Engine extensions
 // before ingress. Existing authority preparation is retained in order.
-func NewRuntime(main *sql.DB, a *recovery.Authority, memes *memeservice.Service, habits *habitservice.Service, store *assertions.Store, sources *sourceevents.Store, codec *imagecodec.Compressor, models *providertransport.NativeModels, authority *sourceevents.RuntimeAuthority, settings botruntime.Settings, dates *jsdate.Parser, compare func(string, string) (int, error), base botruntime.Extension) (*Service, error) {
+func NewRuntime(main *sql.DB, a *recovery.Authority, memes *memeservice.Service, habits *habitservice.Service, store *assertions.Store, sources *sourceevents.Store, codec *imagecodec.Compressor, models *providertransport.NativeModels, authority *sourceevents.RuntimeAuthority, settings botruntime.Settings, dates *jsdate.Parser, compare func(string, string) (int, error), base botruntime.Extension, publisher *recovery.ReadPublisher) (*Service, error) {
 	if authority == nil || models == nil || models.Policy == nil || models.Client == nil {
 		return nil, errors.New("meme_runtime_dependencies_required")
 	}
 	if e := sources.UseRuntimeReadScope(authority, func(scope sourceevents.RuntimeReadScope) error { return scope.CheckBinding(main, a) }); e != nil {
 		return nil, e
 	}
-	read, e := modelread.NewRuntime(store, sources, main, a)
+	read, e := modelread.NewRuntimePublished(store, sources, main, a, publisher)
 	if e != nil {
 		return nil, e
 	}

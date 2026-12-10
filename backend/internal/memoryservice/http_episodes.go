@@ -55,7 +55,7 @@ func (s *Service) BindEpisodesAdminRead(publisher *recovery.ReadPublisher, schem
 		var initial episodesFlags
 		var page *Object
 		if q != nil {
-			if err := s.d.Assertions.Read(ctx, func(r *assertions.Reader) (err error) {
+			if err := s.readAssertions(ctx, s.d.Assertions, func(r *assertions.Reader) (err error) {
 				initial, err = loadEpisodesFlags(r, schemas, q.SceneID, "memoryEpisodesEnabled")
 				return err
 			}); err != nil {
@@ -159,7 +159,7 @@ func (s *Service) prepareWorkspaceCandidates(ctx context.Context, q EpisodesQuer
 	}
 	limited := len(candidates) > 28
 	candidates = candidates[:min(len(candidates), 28)]
-	refs, err := s.CaptureParentReferences(ctx, scene, candidates)
+	refs, err := s.capture(ctx, scene, candidates, false)
 	if err != nil {
 		return out, err
 	}
@@ -168,7 +168,13 @@ func (s *Service) prepareWorkspaceCandidates(ctx context.Context, q EpisodesQuer
 		byID[text(record, "id")] = record
 	}
 	c := commitments.Context{SceneID: q.SceneID}
-	err = s.d.Commitments.ReadCurrent(ctx, s.d.Assertions, s.d.CommitmentsEnabled, s.d.Authority, func(read *commitments.ReadService) error {
+	currentPlans := func(ctx context.Context, read func(*commitments.ReadService) error) error {
+		if s.d.Assertions == s.publishedStore {
+			return s.readCurrentPlans(ctx, read)
+		}
+		return s.d.Commitments.ReadCurrent(ctx, s.d.Assertions, s.d.CommitmentsEnabled, s.d.Authority, read)
+	}
+	err = currentPlans(ctx, func(read *commitments.ReadService) error {
 		resolver, err := memoryworkspace.NewResolver(read, s.d.Authority.DateParser)
 		if err != nil {
 			return err
@@ -225,6 +231,17 @@ func (s *Service) refreshWorkspaceMetadata(ctx context.Context, sceneID string, 
 		return nil
 	}
 	scope := workingset.Context{SceneID: sceneID}
+	if s.d.Assertions == s.publishedStore {
+		var needed bool
+		err := s.publishWorkspace(ctx, func(ws *workingset.Service) ([]byte, error) {
+			var err error
+			needed, err = ws.NeedsRefresh(ctx, scope, selections)
+			return nil, err
+		}, func([]byte) error { return nil })
+		if err != nil || !needed {
+			return err
+		}
+	}
 	if _, err := s.d.WorkingSet.Enqueue(ctx, scope, selections); err != nil {
 		return err
 	}

@@ -40,6 +40,7 @@ type Reference struct {
 type Notifications interface{ AssertionCommitted(string, Reference) error }
 type Dependencies struct {
 	Assertions    *assertions.Store
+	ReadPublisher *recovery.ReadPublisher
 	Commitments   *commitments.Store
 	Relations     *relationstorage.Store
 	Projections   *projections.Coordinator
@@ -59,8 +60,12 @@ type Dependencies struct {
 	Authority          assertionauthority.Options
 }
 type Service struct {
-	d         Dependencies
-	revisions *assertions.Coordinator
+	d                Dependencies
+	revisions        *assertions.Coordinator
+	publishedStore   *assertions.Store
+	publish          func(context.Context, func(*assertions.Reader) ([]byte, error), func([]byte) error) error
+	publishWorkspace func(context.Context, func(*workingset.Service) ([]byte, error), func([]byte) error) error
+	readCurrentPlans func(context.Context, func(*commitments.ReadService) error) error
 }
 
 func New(d Dependencies) (*Service, error) {
@@ -68,6 +73,29 @@ func New(d Dependencies) (*Service, error) {
 		return nil, errors.New("memory_service_dependencies_required")
 	}
 	s := &Service{d: d}
+	if d.ReadPublisher != nil {
+		var err error
+		s.publish, err = d.Assertions.BindPublishedRead(d.ReadPublisher)
+		if err != nil {
+			return nil, err
+		}
+		s.publishWorkspace, err = d.WorkingSet.BindPublishedRead(d.ReadPublisher)
+		if err != nil {
+			return nil, err
+		}
+		plans, err := d.Commitments.BindPublishedCurrent(d.ReadPublisher, d.Assertions, d.Authority)
+		if err != nil {
+			return nil, err
+		}
+		s.readCurrentPlans = func(ctx context.Context, read func(*commitments.ReadService) error) error {
+			return plans(ctx, func(_ *assertions.Reader, c commitments.Context) (bool, error) {
+				return d.CommitmentsEnabled(c)
+			}, func(_ *assertions.Reader, r *commitments.ReadService, _ commitments.PublicationQuery) ([]byte, error) {
+				return nil, read(r)
+			}, func([]byte) error { return nil })
+		}
+		s.publishedStore = d.Assertions
+	}
 	c, e := assertions.NewCoordinator(d.Assertions, assertions.CoordinatorOptions{
 		HistorySupports: s.historySupports, Retain: s.retain,
 		RemoveProjection: func(st *assertions.Store, id string) error {
@@ -261,13 +289,36 @@ func (s *Service) refresh(tx *assertions.RevisionTxn) error {
 	return e
 }
 func (s *Service) RefreshSupport(ctx context.Context) error {
+	if s.d.Assertions == s.publishedStore {
+		var stale bool
+		err := s.readAssertions(ctx, s.d.Assertions, func(r *assertions.Reader) error {
+			rows, err := assertionlifecycle.Unsupported(r, s.d.Authority)
+			stale = len(rows) != 0
+			return err
+		})
+		if err != nil || !stale {
+			return err
+		}
+	}
 	return s.revisions.Transaction(ctx, s.refresh)
 }
+
+// Session copies must see their uncommitted changes, never a different WAL
+// snapshot. Only the installation's original store uses the read pool.
+func (s *Service) readAssertions(ctx context.Context, st *assertions.Store, read func(*assertions.Reader) error) error {
+	if st != s.publishedStore {
+		return st.Read(ctx, read)
+	}
+	return s.publish(ctx, func(r *assertions.Reader) ([]byte, error) {
+		return nil, read(r)
+	}, func([]byte) error { return nil })
+}
+
 func ready(ctx context.Context, st *assertions.Store) error {
 	return st.Read(ctx, func(r *assertions.Reader) error { return r.AssertReady() })
 }
 func (s *Service) read(ctx context.Context, st *assertions.Store, input memoryread.Input) (out []*Object, err error) {
-	err = st.Read(ctx, func(r *assertions.Reader) error {
+	err = s.readAssertions(ctx, st, func(r *assertions.Reader) error {
 		read, e := memoryread.New(r, s.d.Authority)
 		if e != nil {
 			return e
@@ -299,7 +350,7 @@ func (s *Service) CurrentModelSourceRecord(ctx context.Context, c Context, id st
 }
 
 func (s *Service) list(ctx context.Context, c Context, input memoryread.Input) ([]*Object, error) {
-	if e := ready(ctx, s.d.Assertions); e != nil {
+	if e := s.readAssertions(ctx, s.d.Assertions, func(r *assertions.Reader) error { return r.AssertReady() }); e != nil {
 		return nil, e
 	}
 	if !c.Simulation {
@@ -316,84 +367,118 @@ func (s *Service) CaptureParentReferences(ctx context.Context, c Context, return
 	if len(returned) > 40 {
 		return nil, errors.New("workspace_candidate_limit")
 	}
-	return s.capture(ctx, c, returned)
+	return s.capture(ctx, c, returned, true)
 }
 func (s *Service) CaptureExposedReferences(ctx context.Context, c Context, returned []*Object) ([]Reference, error) {
 	if c.Simulation {
 		return []Reference{}, nil
 	}
-	return s.capture(ctx, c, returned)
+	return s.capture(ctx, c, returned, true)
 }
-func (s *Service) capture(ctx context.Context, c Context, returned []*Object) ([]Reference, error) {
+func (s *Service) capture(ctx context.Context, c Context, returned []*Object, refresh bool) ([]Reference, error) {
+	if s.d.Assertions == s.publishedStore {
+		if refresh {
+			if err := s.RefreshSupport(ctx); err != nil {
+				return nil, err
+			}
+		}
+		if len(returned) == 0 {
+			return []Reference{}, nil
+		}
+		out := []Reference{}
+		var legacy bool
+		err := s.readAssertions(ctx, s.d.Assertions, func(r *assertions.Reader) error {
+			var err error
+			out, legacy, err = s.captureCurrent(r, c.SceneID, returned, nil)
+			return err
+		})
+		if err != nil || !legacy {
+			return out, err
+		}
+	}
 	out := []Reference{}
 	err := s.revisions.Transaction(ctx, func(tx *assertions.RevisionTxn) error {
-		// Source listByIds enters a nested revision transaction. Never flush/checkpoint
-		// that child: legacy import below occurs before the outer final revision flush.
+		// Recheck a legacy import inside the real writer, after any intervening
+		// recall or revision. The read-only probe never authorizes a write.
 		if e := ready(ctx, tx.Store); e != nil {
 			return e
 		}
 		if e := tx.Transaction(ctx, s.refresh); e != nil {
 			return e
 		}
-		ids := make([]string, len(returned))
-		for i, r := range returned {
-			if r == nil {
-				return errors.New("memory_record_required")
-			}
-			ids[i] = text(r, "id")
-		}
-		records, e := s.read(ctx, tx.Store, memoryread.Input{SceneID: c.SceneID, IDs: ids})
-		if e != nil {
-			return e
-		}
-		current := map[string]*Object{}
-		for _, r := range records {
-			current[text(r, "id")] = r
-		}
 		return tx.Store.Read(ctx, func(r *assertions.Reader) error {
-			a, e := assertionauthority.New(r, s.d.Authority)
-			if e != nil {
-				return e
-			}
-			for _, record := range returned {
-				body := record.Clone()
-				body.Delete("score")
-				authorized := current[text(record, "id")]
-				if authorized == nil || !deepEqual(authorized, body) {
-					continue
-				}
-				id := text(record, "id")
-				state, e := r.State(id)
-				if e != nil {
-					return e
-				}
-				if state.Deleted {
-					continue
-				}
-				if state.Version == 0 && state.DeletionEpoch == 0 {
-					proofs, e := a.HistorySupports(id)
-					if e != nil {
-						return e
-					}
-					if _, e = tx.Store.ImportLegacy(authorized, proofs); e != nil {
-						return e
-					}
-					state, e = r.State(id)
-					if e != nil {
-						return e
-					}
-				}
-				if state.Version > 0 {
-					out = append(out, Reference{id, state.Version, state.DeletionEpoch})
-				}
-			}
-			return nil
+			var err error
+			out, _, err = s.captureCurrent(r, c.SceneID, returned, tx.Store.ImportLegacy)
+			return err
 		})
 	})
 	if err != nil {
 		return nil, err
 	}
 	return out, nil
+}
+
+func (s *Service) captureCurrent(r *assertions.Reader, scene string, returned []*Object, importLegacy func(*Object, []any) (assertions.State, error)) ([]Reference, bool, error) {
+	ids := make([]string, len(returned))
+	for i, record := range returned {
+		if record == nil {
+			return nil, false, errors.New("memory_record_required")
+		}
+		ids[i] = text(record, "id")
+	}
+	read, err := memoryread.New(r, s.d.Authority)
+	if err != nil {
+		return nil, false, err
+	}
+	records, err := read.List(memoryread.Input{SceneID: scene, IDs: ids})
+	if err != nil {
+		return nil, false, err
+	}
+	current := make(map[string]*Object, len(records))
+	for _, record := range records {
+		current[text(record, "id")] = record
+	}
+	out := []Reference{}
+	for _, record := range returned {
+		body := record.Clone()
+		body.Delete("score")
+		id := text(record, "id")
+		authorized := current[id]
+		if authorized == nil || !deepEqual(authorized, body) {
+			continue
+		}
+		state, err := r.State(id)
+		if err != nil {
+			return nil, false, err
+		}
+		if state.Deleted {
+			continue
+		}
+		if state.Version == 0 && state.DeletionEpoch == 0 {
+			if importLegacy == nil {
+				return nil, true, nil
+			}
+			authority, err := assertionauthority.New(r, s.d.Authority)
+			if err != nil {
+				return nil, false, err
+			}
+			proofs, err := authority.HistorySupports(id)
+			if err != nil {
+				return nil, false, err
+			}
+			if _, err = importLegacy(authorized, proofs); err != nil {
+				return nil, false, err
+			}
+			state, err = r.State(id)
+			if err != nil {
+				return nil, false, err
+			}
+		}
+		if state.Version > 0 {
+			out = append(out, Reference{id, state.Version, state.DeletionEpoch})
+		}
+	}
+	return out, false, nil
 }
 
 // Node isDeepStrictEqual on the JSON-shaped record domain ignores object key

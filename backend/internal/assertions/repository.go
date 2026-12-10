@@ -73,6 +73,38 @@ func (r *Reader) All() (out []any, err error) {
 	return
 }
 
+// SupportRefreshCandidates avoids transferring ordinary manual, inactive, and
+// superseded rows into Go. Keep corrupt roots visible to the integrity check.
+func (r *Reader) SupportRefreshCandidates() (out []*Object, err error) {
+	if err = r.ready(); err != nil {
+		return nil, err
+	}
+	rows, err := r.query(`SELECT value FROM memories WHERE CASE
+		WHEN json_valid(value)=0 THEN 1 WHEN json_type(value)<>'object' THEN 1
+		ELSE json_extract(value,'$.lineageStatus')='verified'
+			AND json_extract(value,'$.status') IN ('active','disputed') END ORDER BY rowid DESC`)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { err = errors.Join(err, rows.Close()) }()
+	for rows.Next() {
+		var raw string
+		if err = rows.Scan(&raw); err != nil {
+			return nil, err
+		}
+		v, e := jsjson.Parse(raw)
+		if e != nil {
+			return nil, e
+		}
+		record, ok := v.(*Object)
+		if !ok || record == nil {
+			return nil, errors.New("assertion_record_object_required")
+		}
+		out = append(out, record)
+	}
+	return out, rows.Err()
+}
+
 // Record and Proofs are explicitly typed consumer adapters, not raw storage
 // reads. Falsy preimages behave as absent for revision coordination, allowing
 // the source's null/false/zero/empty-string row repair path.

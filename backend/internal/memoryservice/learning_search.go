@@ -37,7 +37,13 @@ func (s *Service) Search(ctx context.Context, c Context, query, person string, v
 		return nil, e
 	}
 	out = []*Object{}
-	err = s.d.Assertions.Read(ctx, func(r *assertions.Reader) error {
+	read := func(fn func(*assertions.Reader) error) error {
+		if vector != nil {
+			return s.d.Assertions.Read(ctx, fn)
+		}
+		return s.readAssertions(ctx, s.d.Assertions, fn)
+	}
+	err = read(func(r *assertions.Reader) error {
 		var bytes []byte
 		space := ""
 		limit := 20

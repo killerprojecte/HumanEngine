@@ -294,6 +294,32 @@ func (p *ProofInvalidation) InvalidateLegacyDependents(id string) error {
 	})
 }
 
+// Unsupported checks one borrowed authority snapshot without writing. The
+// caller must re-run this analysis in the writer before applying any cleanup.
+func Unsupported(r *assertions.Reader, options assertionauthority.Options) (out []*Object, err error) {
+	err = r.WithSupportReadStatements(func(r *assertions.Reader) error {
+		candidates, e := r.SupportRefreshCandidates()
+		if e != nil || len(candidates) == 0 {
+			return e
+		}
+		authority, e := assertionauthority.New(r, options)
+		if e != nil {
+			return e
+		}
+		available, e := authority.AnalyzeSupported(candidates)
+		if e != nil {
+			return e
+		}
+		for i, record := range candidates {
+			if !available[i] {
+				out = append(out, record)
+			}
+		}
+		return nil
+	})
+	return
+}
+
 // RefreshSupport must run inside the caller's revision transaction. Complete
 // all provenance analysis and the current graph before the first irreversible
 // intent. A read/budget failure therefore cannot apply only a prefix of the plan.
@@ -301,33 +327,13 @@ func (p *ProofInvalidation) RefreshSupport() (invalidated []string, err error) {
 	invalidated = []string{}
 	err = p.tx.Store.Read(context.Background(), func(reader *assertions.Reader) error {
 		return reader.WithSupportReadStatements(func(r *assertions.Reader) error {
+			unsupported, e := Unsupported(r, p.authority)
+			if e != nil || len(unsupported) == 0 {
+				return e
+			}
 			records, e := allRecords(r)
 			if e != nil {
 				return e
-			}
-			candidates := []*Object{}
-			for _, record := range records {
-				status := text(record, "status")
-				if text(record, "lineageStatus") == "verified" && (status == "active" || status == "disputed") {
-					candidates = append(candidates, record)
-				}
-			}
-			authority, e := assertionauthority.New(r, p.authority)
-			if e != nil {
-				return e
-			}
-			available, e := authority.AnalyzeSupported(candidates)
-			if e != nil {
-				return e
-			}
-			unsupported := []*Object{}
-			for i, record := range candidates {
-				if !available[i] {
-					unsupported = append(unsupported, record)
-				}
-			}
-			if len(unsupported) == 0 {
-				return nil
 			}
 			graph, e := currentDependents(r, records)
 			if e != nil {

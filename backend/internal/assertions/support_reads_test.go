@@ -475,3 +475,64 @@ func TestSupportReadsClosedConnectionAndLocalReadiness(t *testing.T) {
 		t.Fatal(reopenedCounts)
 	}
 }
+
+func TestRankStatementRebindsScopeRowAndVisibilityAcrossLookups(t *testing.T) {
+	r, conn, _, _, blocked := supportReadFixture(t)
+	ctx := t.Context()
+	_, err := conn.ExecContext(ctx, `ALTER TABLE memories ADD COLUMN scope_key TEXT;
+		ALTER TABLE memories ADD COLUMN person_id TEXT;
+		UPDATE memories SET value='{"id":"a","status":"active","kind":"experience"}',scope_key='scene:a',person_id='p';
+		INSERT INTO memories VALUES('b','{"id":"b","status":"active","kind":"fact"}','scene:b','q')`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var prepares int
+	prepare := r.prepare
+	r.prepare = func(q string) (preparedRead, error) {
+		prepares++
+		return prepare(q)
+	}
+	a := ListRead{SceneID: "a", PersonID: "p", Kind: "experience"}
+	b := ListRead{SceneID: "b", PersonID: "q", Kind: "fact"}
+	var escaped *Reader
+	err = r.WithSupportReadStatements(func(child *Reader) error {
+		escaped = child
+		check := func(input ListRead, row int64, want string) {
+			t.Helper()
+			o, e := child.WorkspaceRankedRecord(input, row)
+			if e != nil || (o == nil) != (want == "") || (o != nil && get(o, "id") != want) {
+				t.Fatalf("lookup %+v row %d returned %v, %v", input, row, o, e)
+			}
+		}
+		for range 14 {
+			check(a, 1, "a")
+			check(b, 2, "b")
+		}
+		check(a, 2, "")
+		check(b, 1, "")
+		if prepares != 1 {
+			t.Fatalf("same query shape prepared %d times", prepares)
+		}
+		_, e := conn.ExecContext(ctx, `UPDATE memories SET value=json_set(value,'$.validUntil','2000-01-01') WHERE id='a'`)
+		if e != nil {
+			return e
+		}
+		check(a, 1, "")
+		check(ListRead{SceneID: "b", SceneOnly: true}, 2, "b")
+		if prepares != 2 {
+			t.Fatalf("different query shape not isolated, prepares=%d", prepares)
+		}
+		*blocked = true
+		if _, e := child.WorkspaceRankedRecord(b, 2); e == nil {
+			t.Fatal("cached statement bypassed readiness")
+		}
+		*blocked = false
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, e := escaped.WorkspaceRankedRecord(b, 2); !errors.Is(e, sql.ErrTxDone) {
+		t.Fatalf("escaped reader: %v", e)
+	}
+}

@@ -291,12 +291,24 @@ func (s *Service) prepareWorkspaceCandidates(ctx context.Context, q EpisodesQuer
 // its exact read is active. The later plan resolver and response gate still
 // revalidate reference state, complete record equality and current proof.
 func workspaceRankedReferences(r *assertions.Reader, candidates []*Object) ([]Reference, bool, error) {
-	out := make([]Reference, 0, len(candidates))
-	for _, record := range candidates {
-		id := text(record, "id")
-		state, err := r.State(id)
-		if err != nil {
-			return nil, false, err
+	ids := make([]string, len(candidates))
+	for i, record := range candidates {
+		ids[i] = text(record, "id")
+	}
+	states, batchErr := r.AdminStates(ids)
+	out := make([]Reference, 0, len(ids))
+	for i, id := range ids {
+		var state assertions.State
+		if batchErr == nil {
+			state = states[i]
+		} else {
+			// A legacy row may have ended the original scan before a
+			// later corrupt value. Preserve that order on a batch error.
+			var err error
+			state, err = r.State(id)
+			if err != nil {
+				return nil, false, err
+			}
 		}
 		if state.Deleted {
 			continue
@@ -307,6 +319,11 @@ func workspaceRankedReferences(r *assertions.Reader, candidates []*Object) ([]Re
 		if state.Version > 0 {
 			out = append(out, Reference{ID: id, Version: state.Version, DeletionEpoch: state.DeletionEpoch})
 		}
+	}
+	if batchErr != nil {
+		// No legacy cutoff explained the error. Do not hide a failed
+		// SQL operation even if every subsequent scalar read succeeded.
+		return nil, false, batchErr
 	}
 	return out, true, nil
 }

@@ -66,7 +66,9 @@ func (r *Reader) WorkspaceRankedRecord(input ListRead, rowID int64) (*Object, er
 		return nil, err
 	}
 	var raw string
-	found, err := r.one("SELECT memories.value FROM "+from+" AND memories.rowid=?", append(args, rowID), &raw)
+	// Rebind and re-run the same SQL predicates (including SQLite's current
+	// clock) on every lookup. Only compilation is shared within the page.
+	found, err := r.preparedOne("SELECT memories.value FROM "+from+" AND memories.rowid=?", append(args, rowID), &raw)
 	if err != nil || !found {
 		return nil, err
 	}

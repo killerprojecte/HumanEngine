@@ -144,6 +144,11 @@ func TestCanonicalWorkspaceSeeksPastRejectedRows(t *testing.T) {
 }
 
 func TestPinnedWorkspaceRanksDoNotPublishPrefetchedOrWithdrawnRows(t *testing.T) {
+	t.Run("canonical", func(t *testing.T) { testPinnedWorkspace(t, false) })
+	t.Run("mixed", func(t *testing.T) { testPinnedWorkspace(t, true) })
+}
+
+func testPinnedWorkspace(t *testing.T, mixed bool) {
 	f := scopedSetup(t)
 	ctx := t.Context()
 	_, err := f.main.ExecContext(ctx, `WITH RECURSIVE seq(n) AS (VALUES(1) UNION ALL SELECT n+1 FROM seq WHERE n<64),
@@ -158,6 +163,14 @@ func TestPinnedWorkspaceRanksDoNotPublishPrefetchedOrWithdrawnRows(t *testing.T)
 	UPDATE memory_supports SET value='null' WHERE memory_id='00000000-0000-4000-8000-000000000036';`)
 	if err != nil {
 		t.Fatal(err)
+	}
+	if mixed {
+		// An older import must not hide the corrupt proof or revive the
+		// revoked row when the optimistic read is retried.
+		if _, err := f.main.ExecContext(ctx, `UPDATE memories SET value=json_set(value,'$.learnedAt','2024-01-01')
+ WHERE rowid=64`); err != nil {
+			t.Fatal(err)
+		}
 	}
 	pub, err := recovery.NewReadPublisher(ctx, f.main, f.recovery)
 	if err != nil {

@@ -23,11 +23,12 @@ func (q *workspaceOrder) Pop() any {
 	q.rows = q.rows[:n]
 	return v
 }
-func (q *workspaceOrder) Less(i, j int) bool {
+func (q *workspaceOrder) Less(i, j int) bool { return q.before(q.rows[i], q.rows[j]) }
+
+func (q *workspaceOrder) before(a, b assertions.WorkspaceRank) bool {
 	if q.err != nil {
 		return false
 	}
-	a, b := q.rows[i], q.rows[j]
 	order := 0
 	if a.LearnedAt != b.LearnedAt {
 		order, q.err = q.compare(b.LearnedAt, a.LearnedAt)
@@ -105,24 +106,55 @@ type nextWorkspaceRank func(*assertionauthority.Authority) (assertions.Workspace
 
 func (s *Service) workspaceNext(input Input) (nextWorkspaceRank, error) {
 	if s.options.CanonicalWorkspaceOrder {
-		legacy, err := s.reader.HasNonCanonicalWorkspaceRanks(input)
+		ranks, seek, err := s.reader.WorkspaceRankPlan(input)
 		if err != nil {
 			return nil, err
 		}
-		if !legacy {
-			return s.workspaceCanonicalNext(input), nil
+		if !seek {
+			return s.workspaceHeap(ranks, nil)
 		}
+		next := s.workspaceCanonicalNext(input)
+		if len(ranks) == 0 {
+			return next, nil
+		}
+		return s.workspaceHeap(ranks, next)
 	}
 	ranks, err := s.reader.WorkspaceRanks(input)
 	if err != nil {
 		return nil, err
 	}
+	return s.workspaceHeap(ranks, nil)
+}
+
+// Merge the next indexed rank with the locale-aware heap. A single legacy
+// import must not turn the entire scene into decoded ICU sort inputs.
+// The stream is unbounded: rejected candidates never consume the page.
+func (s *Service) workspaceHeap(ranks []assertions.WorkspaceRank, next nextWorkspaceRank) (nextWorkspaceRank, error) {
 	queue := &workspaceOrder{rows: ranks, compare: s.options.Compare}
 	heap.Init(queue)
 	if queue.err != nil {
 		return nil, queue.err
 	}
-	return func(*assertionauthority.Authority) (assertions.WorkspaceRank, bool, error) {
+	var current assertions.WorkspaceRank
+	var ready bool
+	return func(a *assertionauthority.Authority) (assertions.WorkspaceRank, bool, error) {
+		if !ready && next != nil {
+			var err error
+			current, ready, err = next(a)
+			if err != nil {
+				return assertions.WorkspaceRank{}, false, err
+			}
+			if !ready {
+				next = nil
+			}
+		}
+		if ready && (queue.Len() == 0 || queue.before(current, queue.rows[0])) {
+			ready = false
+			return current, true, queue.err
+		}
+		if queue.err != nil {
+			return assertions.WorkspaceRank{}, false, queue.err
+		}
 		if queue.Len() == 0 {
 			return assertions.WorkspaceRank{}, false, nil
 		}

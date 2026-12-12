@@ -45,6 +45,7 @@ type Reader struct {
 	prepare      func(string) (preparedRead, error)
 	supportReads *supportReadScope
 	pinnedRead   bool
+	splitRanks   bool
 }
 
 func New(main *sql.DB, authority *recovery.Authority, options Options) (*Store, error) {
@@ -218,6 +219,7 @@ func (s *Store) BorrowPinnedReader(scope *recovery.WorkingSetReadSession) (*Read
 	})
 	if err == nil {
 		r.pinnedRead = true
+		r.splitRanks = s.options.AssertReady == nil
 	}
 	return r, err
 }

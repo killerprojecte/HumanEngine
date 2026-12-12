@@ -104,4 +104,12 @@ func TestFreshBudgetSettingsCreateSecurityState(t *testing.T) {
 	if _, err := a.models.Client.Budgets.Current(ctx); err == nil || err.Error() != "budget_restore_accounting_hold" {
 		t.Fatalf("settings write altered provider admission: %v", err)
 	}
+	router, release, err := a.models.AcquireRouter(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer release()
+	if _, err = router.Client.Budgets.Current(ctx); err == nil || err.Error() != "budget_restore_accounting_hold" {
+		t.Fatalf("router snapshot ignored restoration hold: %v", err)
+	}
 }

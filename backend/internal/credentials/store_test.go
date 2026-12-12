@@ -359,3 +359,22 @@ func TestSecretSchemaAndKeySideEffects(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestPublishedCredentialReadsFollowRotationAndRemoval(t *testing.T) {
+	s := secretFixtureStore(t, true)
+	reader, err := recovery.NewReadPublisher(t.Context(), s.main, s.authority)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer reader.CloseAndWait(context.Background())
+	for _, change := range []Mutation{{Action: "set", Value: "synthetic-first"}, {Action: "set", Value: "synthetic-second"}, {Action: "clear"}} {
+		if _, err = s.Apply(t.Context(), "model", "test", &change); err != nil {
+			t.Fatal(err)
+		}
+		value, found, err := s.GetPublished(t.Context(), reader, "model", "test")
+		want, _ := change.Value.(string)
+		if err != nil || found != (change.Action == "set") || value != want {
+			t.Fatal("published lookup did not follow committed credential mutation", err)
+		}
+	}
+}

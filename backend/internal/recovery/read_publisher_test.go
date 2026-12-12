@@ -91,3 +91,59 @@ func TestReadPublisherCloseWaitsActualAcceptedProjection(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestPublishSnapshotRequiresBoundCurrentAuthority(t *testing.T) {
+	f, other := newWriterFixture(t), newWriterFixture(t)
+	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+	defer cancel()
+	reader, err := NewReadPublisher(ctx, f.main, f.authority)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer reader.CloseAndWait(context.Background())
+	var reads, emits int
+	project := func(c *sql.Conn) ([]byte, error) {
+		reads++
+		var value string
+		err := c.QueryRowContext(ctx, "SELECT value FROM data").Scan(&value)
+		return []byte(value), err
+	}
+	emit := func(raw []byte) error {
+		emits++
+		if string(raw) != "committed" {
+			t.Fatal("stale projection")
+		}
+		return nil
+	}
+	if err := other.authority.PublishSnapshot(ctx, other.main, reader, project, emit); err == nil || reads != 0 || emits != 0 {
+		t.Fatal("foreign reader accepted", err)
+	}
+	// An intent persisted in the ledger but not yet acknowledged in main
+	// must never admit the old WAL snapshot, even if the read is canceled.
+	err = f.authority.WithWriteSession(ctx, f.main, func(tx *WriteSession) error {
+		if _, e := tx.AppendIntent(Source{"scene", "message"}); e != nil {
+			return e
+		}
+		if _, e := tx.Exec("UPDATE data SET value='committed'"); e != nil {
+			return e
+		}
+		short, stop := context.WithTimeout(ctx, 100*time.Millisecond)
+		defer stop()
+		if e := f.authority.PublishSnapshot(short, f.main, reader, project, emit); e == nil || reads != 0 || emits != 0 {
+			t.Fatal("unfinished intent admitted", e)
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = f.authority.PublishSnapshot(ctx, f.main, reader, project, emit); err != nil || reads != 1 || emits != 1 {
+		t.Fatal("committed read not published once", err)
+	}
+	if _, err = f.main.ExecContext(ctx, "UPDATE recovery_gate SET value=json_set(value,'$.state','quarantine')"); err != nil {
+		t.Fatal(err)
+	}
+	if err = f.authority.PublishSnapshot(ctx, f.main, reader, project, emit); err == nil || reads != 1 || emits != 1 {
+		t.Fatal("quarantined snapshot accepted", err)
+	}
+}

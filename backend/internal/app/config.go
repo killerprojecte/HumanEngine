@@ -24,8 +24,12 @@ type configuration struct {
 
 // Read one admitted snapshot. No provider credentials are included in this value.
 func readConfiguration(ctx context.Context, db *sql.DB, a *recovery.Authority) (configuration, error) {
+	return readConfigurationSnapshot(ctx, db, a, nil)
+}
+
+func readConfigurationSnapshot(ctx context.Context, db *sql.DB, a *recovery.Authority, reader *recovery.ReadPublisher) (configuration, error) {
 	var result configuration
-	err := a.Publish(ctx, db, func(c *sql.Conn) ([]byte, error) {
+	err := a.PublishSnapshot(ctx, db, reader, func(c *sql.Conn) ([]byte, error) {
 		values := map[string]json.RawMessage{}
 		for _, key := range []string{"settings", "models"} {
 			var raw string
@@ -74,6 +78,27 @@ func readConfiguration(ctx context.Context, db *sql.DB, a *recovery.Authority) (
 		return nil
 	})
 	return result, err
+}
+
+// Read the current restoration hold and budget settings without reserving
+// the ledger writer. Actual reservations and settlement still use the ledger.
+type modelBudgetRead struct {
+	service   *providertransport.BudgetService
+	authority *recovery.Authority
+	reader    *recovery.ReadPublisher
+}
+
+func (b modelBudgetRead) Current(ctx context.Context) (providertransport.BudgetGate, error) {
+	var result providertransport.BudgetGate
+	err := b.authority.PublishSnapshot(ctx, b.service.DB, b.reader, func(conn *sql.Conn) ([]byte, error) {
+		var err error
+		result, err = b.service.CurrentOnSnapshot(ctx, conn)
+		return nil, err
+	}, func([]byte) error { return nil })
+	if err != nil {
+		return nil, err
+	}
+	return result, nil
 }
 
 func runtimeSettings(v map[string]any) botruntime.Settings {

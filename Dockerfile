@@ -52,6 +52,6 @@ USER node
 EXPOSE 3000
 STOPSIGNAL SIGTERM
 HEALTHCHECK --interval=15s --timeout=5s --start-period=45s --retries=4 \
-  CMD node --input-type=module -e "const token=process.env.HUMANENGINE_ADMIN_TOKEN;if(!token)process.exit(1);try{const r=await fetch('http://127.0.0.1:3000/api/status',{headers:{Authorization:'Bearer '+token},signal:AbortSignal.timeout(4000)});if(!r.ok)process.exit(1)}catch{process.exit(1)}"
+  CMD ["/opt/humanengine/humanengine", "--healthcheck"]
 ENTRYPOINT ["/opt/humanengine/humanengine"]
 CMD ["--runtime", "--database", "/app/data/humanengine.sqlite", "--authority", "/app/authority", "--listen", "0.0.0.0:3000", "--plugin-root", "/app/plugins", "--packaged-plugin-root", "/opt/humanengine/plugins", "--ui-root", "/opt/humanengine/ui", "--image-library", "/opt/humanengine/lib/libvips-cpp.so.8.18.7"]

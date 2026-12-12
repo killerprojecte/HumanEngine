@@ -21,7 +21,7 @@ func TestAdapterStatusOrderedSnapshot(t *testing.T) {
 	r.adapters.Store("b", getter("b", "disposed"))
 	got, err := r.AdapterStatuses(context.Background())
 	want := []AdapterStatus{{"a", "connecting"}, {"c", "unknown"}, {"b", "disposed"}}
-	if err != nil || !reflect.DeepEqual(got, want) || !reflect.DeepEqual(seen, []string{"a", "a", "c", "b", "b"}) {
+	if err != nil || !reflect.DeepEqual(got, want) || !reflect.DeepEqual(seen, []string{"a", "c", "b"}) {
 		t.Fatalf("%v %v %v", got, err, seen)
 	}
 }
@@ -40,7 +40,7 @@ func TestAdapterStatusGetterMutationKeepsSnapshot(t *testing.T) {
 	}})
 	r.adapters.Store("b", old)
 	got, err := r.AdapterStatuses(context.Background())
-	if err != nil || !reflect.DeepEqual(got, []AdapterStatus{{"a", "changed-after-membership"}, {"b", "disconnected"}}) {
+	if err != nil || reads != 1 || !reflect.DeepEqual(got, []AdapterStatus{{"a", "connected"}, {"b", "disconnected"}}) {
 		t.Fatalf("%v %v", got, err)
 	}
 }

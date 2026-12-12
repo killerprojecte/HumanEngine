@@ -55,6 +55,16 @@ func decodeRevision(id string, version int64, key, raw string) *Object {
 	return o
 }
 func (r *Reader) Revision(id string, version float64, key string) (*Object, error) {
+	return r.revisionSized(id, version, key, nil)
+}
+
+// SupportRevision is Revision plus the read size, never an eligibility result.
+func (r *Reader) SupportRevision(id string, version float64, key string) (*Object, int, error) {
+	var n int
+	v, e := r.revisionSized(id, version, key, &n)
+	return v, n, e
+}
+func (r *Reader) revisionSized(id string, version float64, key string, size *int) (*Object, error) {
 	if !safe(version, 1) {
 		return nil, nil
 	}
@@ -66,6 +76,9 @@ func (r *Reader) Revision(id string, version float64, key string) (*Object, erro
 	found, e := r.one("SELECT value FROM memory_assertion_revisions WHERE assertion_id=? AND version=? AND scope_key=? AND value IS NOT NULL", []any{id, int64(version), key}, &raw)
 	if e != nil || !found {
 		return nil, e
+	}
+	if size != nil {
+		*size = len(raw)
 	}
 	return decodeRevision(id, int64(version), key, raw), nil
 }

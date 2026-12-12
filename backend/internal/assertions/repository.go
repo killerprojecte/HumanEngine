@@ -27,6 +27,9 @@ func NewRepository(store *Store, mutations Mutations) (*Repository, error) {
 
 // Get preserves the raw JSON root. found distinguishes an absent row from JSON null.
 func (r *Reader) Get(id string) (value any, found bool, err error) {
+	return r.getSized(id, nil)
+}
+func (r *Reader) getSized(id string, size *int) (value any, found bool, err error) {
 	if err = r.ready(); err != nil {
 		return
 	}
@@ -34,6 +37,9 @@ func (r *Reader) Get(id string) (value any, found bool, err error) {
 	found, err = r.supportOne(supportRecordSQL, id, &raw)
 	if err != nil || !found {
 		return
+	}
+	if size != nil {
+		*size = len(raw)
 	}
 	value, err = jsjson.Parse(raw)
 	return
@@ -107,7 +113,18 @@ func (r *Reader) SupportRefreshCandidates() (out []*Object, err error) {
 // reads. Falsy preimages behave as absent for revision coordination, allowing
 // the source's null/false/zero/empty-string row repair path.
 func (r *Reader) Record(id string) (*Object, error) {
-	v, _, e := r.Get(id)
+	return r.recordSized(id, nil)
+}
+
+// SupportRecord is Record plus a retention hint for the private synchronous
+// support analysis. The byte count is never an input to qualification.
+func (r *Reader) SupportRecord(id string) (*Object, int, error) {
+	var n int
+	v, e := r.recordSized(id, &n)
+	return v, n, e
+}
+func (r *Reader) recordSized(id string, size *int) (*Object, error) {
+	v, _, e := r.getSized(id, size)
 	if e != nil {
 		return nil, e
 	}

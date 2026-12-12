@@ -16,6 +16,23 @@ func (r *Reader) DirectoryProofBodies(ids []string) (bodies map[string]string, e
 	if !r.pinnedRead || len(ids) == 0 || len(ids) > 96 {
 		return nil, errors.New("directory_proof_batch_scope")
 	}
+	return r.rawProofBodies(ids)
+}
+
+// SupportProofBodies is available only to the synchronous support analysis
+// reader. It returns no verdict, and its caller must retry ordinary reads on
+// overflow or error so the original first-error order is preserved.
+func (r *Reader) SupportProofBodies(ids []string) (map[string]string, error) {
+	if err := r.check(); err != nil {
+		return nil, err
+	}
+	if r.supportReads == nil || len(ids) == 0 || len(ids) > 96 {
+		return nil, nil
+	}
+	return r.rawProofBodies(ids)
+}
+
+func (r *Reader) rawProofBodies(ids []string) (bodies map[string]string, err error) {
 	args := make([]any, len(ids))
 	for i, id := range ids {
 		args[i] = id
@@ -52,6 +69,32 @@ func (r *Reader) DirectoryRecallSnapshot(pairs []sourceevents.SnapshotPair) (_ m
 	if !r.pinnedRead || len(pairs) == 0 || len(pairs) > 192 {
 		return nil, nil
 	}
+	return r.rawRecallPairs(pairs)
+}
+
+// SupportRecalls consumes precisely one actual Recalled check, for pairs[0].
+// Further hits must invoke AssertReady on their own, just like Recalled.
+// If speculative SQL fails, read only the requested pair here (already ready).
+func (r *Reader) SupportRecalls(pairs []sourceevents.SnapshotPair) (map[sourceevents.SnapshotPair]bool, error) {
+	if e := r.ready(); e != nil {
+		return nil, e
+	}
+	if r.supportReads == nil || len(pairs) == 0 || len(pairs) > 192 {
+		return nil, errors.New("support_recall_batch_scope")
+	}
+	if v, e := r.rawRecallPairs(pairs); e == nil {
+		return v, nil
+	}
+	first := pairs[0]
+	var one int
+	hit, e := r.one("SELECT 1 FROM recall_tombstones WHERE scene_id=? AND message_id=?", []any{first.SceneID, first.MessageID}, &one)
+	if e != nil {
+		return nil, e
+	}
+	return map[sourceevents.SnapshotPair]bool{first: hit}, nil
+}
+
+func (r *Reader) rawRecallPairs(pairs []sourceevents.SnapshotPair) (_ map[sourceevents.SnapshotPair]bool, err error) {
 	args := make([]any, 0, 2*len(pairs))
 	out := make(map[sourceevents.SnapshotPair]bool, len(pairs))
 	for _, p := range pairs {

@@ -167,9 +167,13 @@ func assemble(ctx context.Context, owners Owners, options Options, collator *top
 	app.models.Calls = calls
 	usage := usageview.NewWriter(owners.Main)
 	app.models.Usage = usage
+	app.replyTraces, err = replytrace.OpenManaged(ctx, owners.Main, func() { app.usageRetention.Request() })
+	if err != nil {
+		return app, err
+	}
 	app.usageRetention = usage.StartRetention(calls.PruneBatch, func(err error) {
 		emit(options.Logs, observability.Event{Level: "warn", Module: "models", Code: "usage.maintenance_failed", Diagnostic: observability.Failed("Usage maintenance failed", "usage.maintenance", "usage.maintenance_failed", err)})
-	})
+	}, app.replyTraces.PruneBatch)
 	// The concrete recall owners are installed below before ingress starts.
 	// Apply Experience, then memory, in the existing root writer. NewRuntime
 	// appends Meme, then habits; memory flushes its projection only after commit.
@@ -194,10 +198,6 @@ func assemble(ctx context.Context, owners Owners, options Options, collator *top
 	}
 
 	// Managed and native inline sources share the scene-bound runtime owner.
-	app.replyTraces, err = replytrace.Open(ctx, owners.Main)
-	if err != nil {
-		return app, err
-	}
 	app.Engine.Runtime.Observe(app.observeRuntime)
 	app.composeRules(owners)
 	app.composeHabitFeedback(owners)

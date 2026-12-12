@@ -48,7 +48,7 @@ func (s *Writer) compact(ctx context.Context) (bool, error) {
 
 // StartRetention is installed once before admission. Work is resumable
 // after shutdown, with no uncommitted event buffered in this goroutine.
-func (s *Writer) StartRetention(prune func(context.Context) (bool, error), report func(error)) *Retention {
+func (s *Writer) StartRetention(prune func(context.Context) (bool, error), report func(error), extra ...func(context.Context) (bool, error)) *Retention {
 	ctx, cancel := context.WithCancel(context.Background())
 	owner := &Retention{cancel: cancel, done: make(chan struct{}), wake: make(chan struct{}, 1)}
 	s.retention = owner
@@ -56,6 +56,8 @@ func (s *Writer) StartRetention(prune func(context.Context) (bool, error), repor
 	backfill := func(ctx context.Context) (bool, error) {
 		return usagehours.Backfill(ctx, s.db, measures, 256)
 	}
+	work := append([]func(context.Context) (bool, error){}, extra...)
+	work = append(work, s.compact, prune, backfill)
 	go func() {
 		defer close(owner.done)
 		for {
@@ -65,7 +67,7 @@ func (s *Writer) StartRetention(prune func(context.Context) (bool, error), repor
 			case <-owner.wake:
 			}
 			waits := s.db.Stats().WaitCount
-			for _, batch := range []func(context.Context) (bool, error){s.compact, prune, backfill} {
+			for _, batch := range work {
 				for {
 					more, err := batch(ctx)
 					if ctx.Err() != nil {

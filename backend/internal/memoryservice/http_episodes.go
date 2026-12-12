@@ -178,14 +178,21 @@ func (s *Service) prepareWorkspaceCandidates(ctx context.Context, q EpisodesQuer
 			candidates, err = selectRows(candidates)
 		}
 	} else {
-		err = s.readAssertions(ctx, s.d.Assertions, func(r *assertions.Reader) error {
+		rank := func(r *assertions.Reader) error {
 			read, e := memoryread.New(r, s.d.Authority)
 			if e != nil {
 				return e
 			}
-			candidates, e = read.ListSelected(input, selectRows)
+			candidates, limited, e = read.WorkspacePage(input, 28, func(record *Object) bool {
+				return workspaceRecordMatches(record, q, experienceOnly)
+			})
 			return e
-		})
+		}
+		if s.d.Assertions != s.publishedStore {
+			err = s.readAssertions(ctx, s.d.Assertions, rank)
+		} else {
+			err = s.publishPrepared(ctx, func(r *assertions.Reader) ([]byte, error) { return nil, rank(r) }, func([]byte) error { return nil })
+		}
 	}
 	if err != nil {
 		return out, err
@@ -288,14 +295,18 @@ func (s *Service) refreshWorkspaceMetadata(ctx context.Context, sceneID string, 
 func episodeCandidates(records []*Object, q EpisodesQuery, experienceOnly bool) []*Object {
 	out := records[:0]
 	for _, record := range records {
-		scope := object(value(record, "scope"))
-		if (!experienceOnly || text(record, "kind") == "experience") && !truthy(value(record, "internalUse")) &&
-			text(scope, "kind") == "scene" && text(scope, "sceneId") == q.SceneID &&
-			(q.PersonID == "" || text(scope, "personId") == q.PersonID) {
+		if workspaceRecordMatches(record, q, experienceOnly) {
 			out = append(out, record)
 		}
 	}
 	return out
+}
+
+func workspaceRecordMatches(record *Object, q EpisodesQuery, experienceOnly bool) bool {
+	scope := object(value(record, "scope"))
+	return (!experienceOnly || text(record, "kind") == "experience") && !truthy(value(record, "internalUse")) &&
+		text(scope, "kind") == "scene" && text(scope, "sceneId") == q.SceneID &&
+		(q.PersonID == "" || text(scope, "personId") == q.PersonID)
 }
 
 func episodeNumber(o *Object, name string) float64 { n, _ := value(o, name).(float64); return n }

@@ -62,7 +62,7 @@ func readAdminPage(o PageOptions, queryRows pageQuery) (out Page, e error) {
 		}
 		args = append(args, value)
 	} else if strings.HasPrefix(o.Scope, "scene:") {
-		clauses = append(clauses, "EXISTS (SELECT 1 FROM main.meme_sources s WHERE s.asset_id=a.id AND s.scene_id=?)")
+		clauses = append(clauses, "a.id IN (SELECT s.asset_id FROM main.meme_sources s WHERE s.scene_id=?)")
 		args = append(args, strings.TrimPrefix(o.Scope, "scene:"))
 	}
 	states := map[string]string{"favorite": "json_extract(value,'$.favorite')=1", "disabled": "json_extract(value,'$.disabled')=1", "unanalyzed": "json_extract(value,'$.analyzed')=0", "known": "json_extract(value,'$.knownOnly')=1 AND json_extract(value,'$.disabled')=0", "available": "json_extract(value,'$.available')=1 AND COALESCE(json_extract(value,'$.knownOnly'),0)=0 AND json_extract(value,'$.disabled')=0 AND json_extract(value,'$.analyzed')=1 AND EXISTS (SELECT 1 FROM main.meme_sources s WHERE s.asset_id=a.id)"}

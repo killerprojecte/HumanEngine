@@ -40,6 +40,23 @@ func usageBucket(parser *jsdate.Parser, at, zone, bucket string) (string, error)
 	if err != nil {
 		return "", err
 	}
+	if bucket == "whole-day" || bucket == "whole-hour" {
+		// A UTC slot is safe only if both endpoints share the same offset
+		// and calendar bucket. A cut or transition requests exact events.
+		end, e := parts(ms+time.Hour.Milliseconds()-1, zone)
+		if e != nil {
+			return "", e
+		}
+		if p.offset != end.offset || p.year != end.year || p.month != end.month || p.day != end.day {
+			return "", nil
+		}
+		if bucket == "whole-hour" {
+			if p.hour != end.hour {
+				return "", nil
+			}
+			return at, nil
+		}
+	}
 	if bucket != "hour" {
 		return fmt.Sprintf("%d-%02d-%02d", p.year, p.month, p.day), nil
 	}

@@ -257,7 +257,8 @@ def check_pending_reads(browser, origin, ui, width, chinese):
     counts = {}
     browser_errors = []
     page.on("pageerror", lambda error: browser_errors.append(str(error)))
-    person = {"personId": "synthetic-person", "displayName": "Test Person", "recordCount": 1}
+    person = {"personId": "synthetic-person", "displayName": "Test Person", "recordCount": 21}
+    profile_pages = []
     if chinese:
         held.add("/api/memories/page")
 
@@ -293,10 +294,15 @@ def check_pending_reads(browser, origin, ui, width, chinese):
         if path == "/api/memory-people":
             return route.fulfill(json={"sceneId": SCENE["id"], "people": [person]})
         if path == "/api/memory-people/profile":
-            assert parse_qs(url.query)["personId"] == [person["personId"]]
+            query = parse_qs(url.query)
+            assert query["personId"] == [person["personId"]] and query["limit"] == ["20"]
+            number = int(query["page"][0])
+            profile_pages.append(number)
+            rows = [dict(MEMORY, id=f"row-{i}", content=CONTENT if i == 1 else f"Scoped row {i}")
+                    for i in range((number - 1) * 20 + 1, min(21, number * 20) + 1)]
             return route.fulfill(json={"sceneId": SCENE["id"], "personId": person["personId"],
-                                       "subjectEvidenceCoverage": "complete",
-                                       "records": [dict(MEMORY)]})
+                                       "page": number, "limit": 20, "total": 21,
+                                       "subjectEvidenceCoverage": "complete", "records": rows})
         raise AssertionError(path)
 
     def tab(en, zh):
@@ -369,6 +375,15 @@ def check_pending_reads(browser, origin, ui, width, chinese):
     held.remove("/api/memory-people/profile")
     retry.click()
     expect(people.get_by_text(CONTENT, exact=True)).to_be_visible()
+    expect(people.locator("article")).to_have_count(20)
+    expect(people.get_by_text("Scoped row 21", exact=True)).to_have_count(0)
+    with page.expect_request("**/api/memory-people/profile?*"):
+        people.locator('button[data-slot="next"]').click()
+    expect(people.get_by_text("Scoped row 21", exact=True)).to_be_visible()
+    expect(people.get_by_text(CONTENT, exact=True)).to_have_count(0)
+    expect(people.locator("article")).to_have_count(1)
+    expect(people.get_by_text(local("21–21 of 21", "第 21–21 条，共 21 条"), exact=True)).to_be_visible()
+    assert profile_pages == [1, 2], profile_pages
     assert not browser_errors, browser_errors
     for route in pending:
         try:

@@ -240,7 +240,12 @@ func (l *StoreLogger) Retention() RetentionStatus {
 	return l.retained.status()
 }
 func (l *StoreLogger) RetainedJSON() []byte {
+	return l.RecentJSON(0)
+}
+
+func (l *StoreLogger) RecentJSON(limit int) []byte {
 	l.mu.Lock()
-	defer l.mu.Unlock()
-	return l.retained.snapshotJSON()
+	rows := l.retained.snapshot(limit)
+	l.mu.Unlock()
+	return retainedJSON(rows)
 }

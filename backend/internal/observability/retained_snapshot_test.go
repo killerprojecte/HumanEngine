@@ -76,3 +76,36 @@ func TestRetainedSnapshotDoesNotGenerateNotice(t *testing.T) {
 		t.Fatal(rows, err)
 	}
 }
+
+func TestRetainedRecentSnapshotSurvivesEviction(t *testing.T) {
+	for _, logger := range []LogOwner{New(nil, nil), NewStoreLogger(StoreLoggerOptions{Database: ":memory:"})} {
+		defer logger.Close(context.Background())
+		for i := 0; i < 7; i++ {
+			if err := logger.Emit(Event{ID: fmt.Sprint(i), Level: "info", Code: "synthetic"}); err != nil {
+				t.Fatal(err)
+			}
+		}
+		var expected []json.RawMessage
+		if err := json.Unmarshal(logger.RetainedJSON(), &expected); err != nil || len(expected) != 7 {
+			t.Fatal(err, len(expected))
+		}
+		want, _ := json.Marshal(expected[:5])
+		got := logger.RecentJSON(5)
+		if string(got) != string(want) {
+			t.Fatalf("wrong five-row snapshot for %T", logger)
+		}
+		got[0] = 'x'
+		if string(logger.RecentJSON(5)) != string(want) {
+			t.Fatalf("mutable %T", logger)
+		}
+	}
+	var retained retainedLogs
+	retained.add([]byte("1"), "info")
+	first := retained.snapshot(1)
+	for i := 0; i <= retainedRecordLimit; i++ {
+		retained.add([]byte("2"), "info")
+	}
+	if string(retainedJSON(first)) != "[1]" {
+		t.Fatal("snapshot lost an evicted payload")
+	}
+}

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"github.com/killerprojecte/HumanEngine/backend/internal/assertionauthority"
+	"github.com/killerprojecte/HumanEngine/backend/internal/assertionlifecycle"
 	"github.com/killerprojecte/HumanEngine/backend/internal/assertions"
 	"github.com/killerprojecte/HumanEngine/backend/internal/memorymanual"
 	"github.com/killerprojecte/HumanEngine/backend/internal/recovery"
@@ -12,7 +13,7 @@ import (
 // LearningRecord is an exact administrative lookup for the engine wrapper. It
 // does not export a general administrative enumeration to model callers.
 func (s *Service) LearningRecord(ctx context.Context, id string) (out *Object, err error) {
-	err = s.d.Assertions.Read(ctx, func(r *assertions.Reader) error { var e error; out, e = r.Record(id); return e })
+	err = s.readAssertions(ctx, s.d.Assertions, func(r *assertions.Reader) error { var e error; out, e = r.Record(id); return e })
 	return
 }
 func (s *Service) IndexableByIDs(ctx context.Context, ids []string) (out []*Object, err error) {
@@ -22,16 +23,14 @@ func (s *Service) IndexableByIDs(ctx context.Context, ids []string) (out []*Obje
 	return s.indexableByIDs(ctx, s.d.Assertions, ids)
 }
 func (s *Service) IndexableByIDsInSession(ctx context.Context, ws *recovery.WriteSession, ids []string) ([]*Object, error) {
-	scoped := *s
-	scoped.revisions = s.revisions.WithSession(ws)
-	if e := scoped.RefreshSupport(ctx); e != nil {
+	if e := s.RefreshIndexSupportInSession(ctx, ws); e != nil {
 		return nil, e
 	}
 	return s.indexableByIDs(ctx, s.d.Assertions.WithSession(ws), ids)
 }
 func (s *Service) indexableByIDs(ctx context.Context, st *assertions.Store, ids []string) (out []*Object, err error) {
 	out = []*Object{}
-	err = st.Read(ctx, func(r *assertions.Reader) error {
+	err = s.readAssertions(ctx, st, func(r *assertions.Reader) error {
 		a, e := assertionauthority.New(r, s.d.Authority)
 		if e != nil {
 			return e
@@ -59,31 +58,16 @@ func (s *Service) indexableByIDs(ctx context.Context, st *assertions.Store, ids 
 	return
 }
 
-// IndexCoverage classifies the current records inside the caller's published
-// snapshot. Index membership never changes which records are eligible.
-func (s *Service) IndexCoverage(r *assertions.Reader, indexedIDs map[string]struct{}) (eligible, indexed int, err error) {
-	a, err := assertionauthority.New(r, s.d.Authority)
-	if err != nil {
-		return 0, 0, err
+// IndexCoverage tests provenance once inside the published snapshot. Like
+// rebuild, coverage is about support, not time-dependent search applicability.
+// Unsupported verified rows request lifecycle maintenance, never publication.
+func (s *Service) IndexCoverage(r *assertions.Reader, space string) (eligible, indexed int, stale bool, err error) {
+	unsupported, err := assertionlifecycle.Unsupported(r, s.d.Authority)
+	if err != nil || len(unsupported) > 0 {
+		return 0, 0, len(unsupported) > 0, err
 	}
-	records, err := r.All()
-	if err != nil {
-		return 0, 0, err
-	}
-	for _, raw := range records {
-		record := object(raw)
-		ok, err := indexable(record, a)
-		if err != nil {
-			return 0, 0, err
-		}
-		if ok {
-			eligible++
-			if _, found := indexedIDs[text(record, "id")]; found {
-				indexed++
-			}
-		}
-	}
-	return eligible, indexed, nil
+	eligible, indexed, err = r.IndexCoverageAfterRefresh(space)
+	return
 }
 
 func indexable(record *Object, authority *assertionauthority.Authority) (bool, error) {
@@ -158,34 +142,13 @@ func (s *Service) PromotePublicGuarded(ctx context.Context, input Context, id st
 	return
 }
 
-// IndexableInSession evaluates the rebuild's complete, ordered population in
-// the caller's existing writer, after the normal support refresh.
-func (s *Service) IndexableInSession(ctx context.Context, ws *recovery.WriteSession) (out []*Object, err error) {
-	scoped := *s
-	scoped.revisions = s.revisions.WithSession(ws)
-	if err := scoped.RefreshSupport(ctx); err != nil {
-		return nil, err
-	}
-	err = s.d.Assertions.WithSession(ws).Read(ctx, func(r *assertions.Reader) error {
-		rows, err := r.All()
-		if err != nil {
-			return err
-		}
-		a, err := assertionauthority.New(r, s.d.Authority)
-		if err != nil {
-			return err
-		}
-		for _, raw := range rows {
-			row := object(raw)
-			ok, err := indexable(row, a)
-			if err != nil {
-				return err
-			}
-			if ok {
-				out = append(out, row)
-			}
-		}
-		return nil
-	})
-	return
+// RebuildBatchInSession reads only the worker's bounded candidate IDs. Every
+// row is independently support-checked at selection, reservation and commit.
+// Full lifecycle cleanup happens at the admission and publication fences.
+func (s *Service) RebuildBatchInSession(ctx context.Context, ws *recovery.WriteSession, ids []string) ([]*Object, error) {
+	return s.indexableByIDs(ctx, s.d.Assertions.WithSession(ws), ids)
+}
+
+func (s *Service) RefreshIndexSupportInSession(ctx context.Context, ws *recovery.WriteSession) error {
+	return s.revisions.WithSession(ws).Transaction(ctx, s.refresh)
 }

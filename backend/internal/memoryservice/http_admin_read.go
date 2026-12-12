@@ -10,8 +10,9 @@ import (
 )
 
 type AdminRead struct {
-	memory  *Service
-	publish func(context.Context, func(*assertions.Reader) ([]byte, error), func([]byte) error) error
+	memory   *Service
+	prepared func(context.Context, func(*assertions.Reader) ([]byte, error), func([]byte) error) error
+	publish  func(context.Context, func(*assertions.Reader) ([]byte, error), func([]byte) error) error
 }
 
 func (s *Service) BindAdminRead(publisher *recovery.ReadPublisher) (*AdminRead, error) {
@@ -19,7 +20,11 @@ func (s *Service) BindAdminRead(publisher *recovery.ReadPublisher) (*AdminRead, 
 	if err != nil {
 		return nil, err
 	}
-	return &AdminRead{memory: s, publish: publish}, nil
+	prepared, err := s.d.Assertions.BindPreparedRead(publisher)
+	if err != nil {
+		return nil, err
+	}
+	return &AdminRead{memory: s, publish: publish, prepared: prepared}, nil
 }
 
 // adminRecords preserves storage order and the source's eager map: all rows
@@ -30,6 +35,7 @@ func adminRecords(r *assertions.Reader) ([]any, error) {
 		return nil, err
 	}
 	out := rows[:0]
+	ids := make([]string, 0, len(rows))
 	for _, row := range rows {
 		record, ok := row.(*Object)
 		if !ok {
@@ -42,10 +48,19 @@ func adminRecords(r *assertions.Reader) ([]any, error) {
 		if !ok {
 			return nil, errors.New("assertion_record_id_required")
 		}
-		if err := presentAdminRevision(r, record, id); err != nil {
+		ids = append(ids, id)
+		out = append(out, record)
+	}
+	// Keep eager validation for every non-internal row, including those
+	// outside the selected page. Use the same verified read publication.
+	states, err := r.AdminStates(ids)
+	if err != nil {
+		return nil, err
+	}
+	for i, row := range out {
+		if err := setAdminRevision(row.(*Object), states[i]); err != nil {
 			return nil, err
 		}
-		out = append(out, record)
 	}
 	return out, nil
 }

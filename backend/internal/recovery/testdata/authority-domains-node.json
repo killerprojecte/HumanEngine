@@ -13,7 +13,7 @@
     "src/memory/recovery/commitment-contract.ts": "36c838359dc4ed99d8b44527e1ee51c26dfd748e95b8c601639ddff84836235d",
     "src/memory/commitments/temporal-contracts.ts": "82b3a1d13d5d83effcb322972b738f88aa91459f8eeb653cc3377fbe601aa360",
     "src/memory/commitments/storage.ts": "f4873055d4084a3b2c145b91af6f43bde853140b7ba4a26be05b95c527cb8892",
-    "package-lock.json": "c91aa97fcae8b66a305958ef5b7df9ff86fcbc2a6df1ec491fb4715de01875c4",
+    "package-lock.json": "f71c2a831327715df3081eeae1b3d65aea471822d49b3be7cdc90a9f1c774ba0",
     "node_modules/zod/package.json": "c2d190d9ee4e0bdb60332aaa2130a6a98d65ddb903fe1d29248b15de57832c45",
     "node_modules/zod/v4/core/checks.js": "bc42543274218aa7ef72192b3218d2a4a399e53df8de240a04d9ff275096f563",
     "node_modules/zod/v4/core/schemas.js": "0ee56e8afbae28eeb1060a162ad7e56f0675ee6fb83f0ae56bea2e088f6cdbc0",

@@ -2,7 +2,7 @@
   "node": "v24.22.1",
   "sourceHashes": {
     "src/embedding-index.ts": "78f460b094f84bef9b484df9e14307b33652e02ac2551ae0acd770bfc4eb2deb",
-    "src/admin.ts": "1c0075c91a98be05189c36c347f16bcd3f285d8ebc2afb50c2b6af7628a5969c"
+    "src/admin.ts": "834fb166e1917531c0952f2c516e1388dfb472b0f7aad07cab5346b43af11257"
   },
   "results": [
     {

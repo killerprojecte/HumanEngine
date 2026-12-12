@@ -13,7 +13,11 @@ import (
 	"github.com/killerprojecte/HumanEngine/backend/internal/profileidentity"
 )
 
-type PeopleQuery struct{ SceneID, PersonID string }
+type PeopleQuery struct {
+	SceneID, PersonID string
+	Page              int64
+	Limit             int
+}
 
 func realPeopleScene(r *assertions.Reader, sceneID string) (bool, error) {
 	scene, err := r.Scene(sceneID)
@@ -25,7 +29,10 @@ func realPeopleScene(r *assertions.Reader, sceneID string) (bool, error) {
 // Refreshing the global support lifecycle is a separate writer operation.
 func (a *AdminRead) PublishPeople(ctx context.Context, q *PeopleQuery, emit func(int, []byte) error) (bool, error) {
 	status := http.StatusOK
-	return a.publishBody(ctx, func(r *assertions.Reader) ([]byte, error) {
+	started := false
+	err := a.prepared(ctx, func(r *assertions.Reader) ([]byte, error) {
+		started = true
+		status = http.StatusOK
 		if q == nil {
 			status = http.StatusBadRequest
 			return []byte(`{"error":"Invalid request"}`), nil
@@ -47,23 +54,22 @@ func (a *AdminRead) PublishPeople(ctx context.Context, q *PeopleQuery, emit func
 		names := peopleNames{r, q.SceneID, map[string]string{}}
 		compare := a.memory.d.Authority.Compare
 		if q.PersonID == "" {
-			ids, err := read.ScenePersonIDs(q.SceneID)
+			counts, err := read.ScenePersonCounts(q.SceneID)
 			if err != nil {
 				return nil, err
 			}
-			return peopleDirectory(q.SceneID, ids, &names, compare)
+			return peopleDirectory(q.SceneID, counts, &names, compare)
 		}
-		evidence := map[*Object][]any{}
-		records, err := read.ListWithProofs(input, func(record *Object, proofs []any) {
-			if len(evidence) < 200 && text(peopleScope(record, q.SceneID), "personId") == q.PersonID {
-				evidence[record] = proofs
-			}
-		})
+		if q.Limit != 0 {
+			return readPeopleProfilePage(r, read, *q, input, &names, compare)
+		}
+		records, evidence, err := readPeopleProfileRecords(read, *q, input, 0)
 		if err != nil {
 			return nil, err
 		}
-		return peopleProfile(*q, records, evidence, &names, compare)
+		return peopleProfile(*q, records, evidence, &names, compare, nil)
 	}, func(body []byte) error { return emit(status, body) })
+	return started, err
 }
 
 type peopleNames struct {
@@ -99,31 +105,23 @@ func peopleScope(record *Object, scene string) *Object {
 	return nil
 }
 
-func peopleDirectory(scene string, personIDs []string, names *peopleNames, compare func(string, string) (int, error)) ([]byte, error) {
-	ids := []string{}
-	counts := map[string]int{}
-	for _, id := range personIDs {
-		if counts[id] == 0 {
-			ids = append(ids, id)
-		}
-		counts[id]++
-	}
+func peopleDirectory(scene string, counts []assertions.PersonMemoryCount, names *peopleNames, compare func(string, string) (int, error)) ([]byte, error) {
 	var orderErr error
-	slices.SortStableFunc(ids, func(a, b string) int {
+	slices.SortStableFunc(counts, func(a, b assertions.PersonMemoryCount) int {
 		if orderErr != nil {
 			return 0
 		}
-		order, err := compare(a, b)
+		order, err := compare(a.PersonID, b.PersonID)
 		orderErr = err
 		return order
 	})
 	if orderErr != nil {
 		return nil, orderErr
 	}
-	people := make([]any, 0, len(ids))
-	for _, id := range ids {
-		person := personObject("personId", id, "recordCount", float64(counts[id]))
-		if err := names.set(person, "displayName", id); err != nil {
+	people := make([]any, 0, len(counts))
+	for _, v := range counts {
+		person := personObject("personId", v.PersonID, "recordCount", float64(v.Count))
+		if err := names.set(person, "displayName", v.PersonID); err != nil {
 			return nil, err
 		}
 		people = append(people, person)
@@ -209,10 +207,10 @@ func personReferences(values []any, names *peopleNames, observations bool) ([]an
 	return refs, nil
 }
 
-func peopleProfile(q PeopleQuery, visible []*Object, evidence map[*Object][]any, names *peopleNames, compare func(string, string) (int, error)) ([]byte, error) {
+func peopleProfile(q PeopleQuery, visible []*Object, evidence map[*Object][]any, names *peopleNames, compare func(string, string) (int, error), page *peoplePage, visibleWindow ...int) ([]byte, error) {
 	records, timeline := []any{}, []any{}
 	coverage := "complete"
-	for _, entry := range visible {
+	for index, entry := range visible {
 		scope := peopleScope(entry, q.SceneID)
 		if text(scope, "personId") != q.PersonID {
 			continue
@@ -241,6 +239,9 @@ func peopleProfile(q PeopleQuery, visible []*Object, evidence map[*Object][]any,
 		} else {
 			coverage = "limited"
 		}
+		if len(visibleWindow) == 2 && (index < visibleWindow[0] || index >= visibleWindow[1]) {
+			continue
+		}
 		records = append(records, record)
 		item := personObject("memoryId", id, "recordedAt", value(record, "learnedAt"), "status", value(record, "status"), "origin", value(record, "origin"), "sourceCount", float64(len(refs)))
 		for _, key := range []string{"observedAt", "validFrom", "occurredAt", "validUntil"} {
@@ -256,17 +257,27 @@ func peopleProfile(q PeopleQuery, visible []*Object, evidence map[*Object][]any,
 		if err != nil {
 			return 0
 		}
-		var cmp int
-		cmp, err = compare(text(a, "recordedAt"), text(b, "recordedAt"))
-		if err == nil && cmp == 0 {
-			cmp, err = compare(text(a, "memoryId"), text(b, "memoryId"))
+		var order int
+		if left, right := text(a, "recordedAt"), text(b, "recordedAt"); left != right {
+			order, err = compare(left, right)
 		}
-		return cmp
+		if err == nil && order == 0 && text(a, "memoryId") != text(b, "memoryId") {
+			order, err = compare(text(a, "memoryId"), text(b, "memoryId"))
+		}
+		return order
 	})
 	if err != nil {
 		return nil, err
 	}
 	out := personObject("sceneId", q.SceneID, "personId", q.PersonID, "records", records, "timeline", timeline, "subjectEvidenceCoverage", coverage)
+	if page != nil {
+		_ = out.Set("total", float64(page.total))
+		_ = out.Set("page", float64(page.page))
+		_ = out.Set("limit", float64(page.limit))
+		if page.total > 200 {
+			_ = out.Set("subjectEvidenceCoverage", "limited")
+		}
+	}
 	if len(records) != 0 {
 		if err := names.set(out, "displayName", q.PersonID); err != nil {
 			return nil, err

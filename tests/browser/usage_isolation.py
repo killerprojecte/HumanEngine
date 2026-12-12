@@ -13,7 +13,7 @@ def check(browser, origin, ui, width, screenshots):
                             viewport={"width": width, "height": 950 if width > 375 else 830})
     errors = []
     page.on("pageerror", lambda error: errors.append(str(error)))
-    queries = []
+    queries, index_reads = [], []
     phase = "chart-http"
     row = {
         "day": "2026-12-03T18:00:00Z", "role": "planner", "modelId": "fixture-model",
@@ -36,6 +36,7 @@ def check(browser, origin, ui, width, screenshots):
         if url.path == "/api/model-protocols":
             return route.fulfill(json=[])
         if url.path == "/api/embedding-index":
+            index_reads.append(url.path)
             return route.fulfill(json={"state": "unconfigured", "coverage": {"eligible": 0, "indexed": 0, "pending": 0},
                                        "retained": {"generations": 0, "vectors": 0}})
         assert url.path == "/api/usage", url.path
@@ -105,6 +106,7 @@ def check(browser, origin, ui, width, screenshots):
             expect(chart_failed).to_have_count(0)
     for _, query in queries:
         assert query.get("timeZone") == (["Asia/Taipei"] if "bucket" in query else None)
+    assert len(index_reads) == 1, index_reads
     assert not errors, errors
     page.close()
 

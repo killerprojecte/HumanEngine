@@ -182,6 +182,37 @@ func (s *Store) BindPublishedRead(publisher *recovery.ReadPublisher) (func(conte
 	}, nil
 }
 
+// BindPreparedRead is only for read-only projections without side effects.
+// Publication may recalculate after a concurrent writer; a callback must not
+// retain values through any external channel until emit has accepted them.
+func (s *Store) BindPreparedRead(publisher *recovery.ReadPublisher) (func(context.Context, func(*Reader) ([]byte, error), func([]byte) error) error, error) {
+	if !s.OwnedBy(s.main, s.authority) || !publisher.OwnedBy(s.main, s.authority) {
+		return nil, errors.New("assertion_published_read_binding")
+	}
+	return func(ctx context.Context, fn func(*Reader) ([]byte, error), emit func([]byte) error) error {
+		return publisher.PublishPrepared(ctx, func(scope *recovery.WorkingSetReadSession) ([]byte, error) {
+			r, err := s.BorrowReader(scope.CheckScope, func(q string, args ...any) (Rows, error) {
+				return scope.Query(q, args...)
+			}, func(q string) (PreparedRead, error) {
+				statement, e := scope.PrepareQuery(q)
+				return preparedProjectionStatement{statement}, e
+			})
+			if err != nil {
+				return nil, err
+			}
+			return fn(r)
+		}, emit)
+	}, nil
+}
+
+type preparedProjectionStatement struct {
+	*recovery.WorkingSetReadStatement
+}
+
+func (s preparedProjectionStatement) Query(args ...any) (Rows, error) {
+	return s.WorkingSetReadStatement.Query(args...)
+}
+
 func (s *Store) publicationRead(ctx context.Context, fn func(*Reader) ([]byte, error)) func(*sql.Conn) ([]byte, error) {
 	return func(conn *sql.Conn) ([]byte, error) {
 		var active atomic.Bool

@@ -180,7 +180,7 @@ func readIndexState(query indexQuery, checkEmpty bool) (out indexState, err erro
 	return out, nil
 }
 func (o *Owner) indexState(ctx context.Context) (out indexState, err error) {
-	err = o.d.Authority.Publish(ctx, o.d.Main, func(conn *sql.Conn) ([]byte, error) {
+	err = o.d.Authority.PublishSnapshot(ctx, o.d.Main, o.d.ReadPublisher, func(conn *sql.Conn) ([]byte, error) {
 		var e error
 		out, e = readIndexState(func(q string, args ...any) (indexRows, error) { return conn.QueryContext(ctx, q, args...) }, false)
 		return nil, e
@@ -201,17 +201,20 @@ func (o *Owner) initializeIndex(ctx context.Context) error {
 		if e != nil {
 			return e
 		}
+		if e = ws.EnsureIndexPopulation(); e != nil {
+			return e
+		}
 		o.indexBootstrap.Store(state.empty)
 		return o.expireIndexLease(ws, state.job)
 	})
 }
 
-func (o *Owner) expireIndexLease(ws *recovery.WriteSession, job *Object) error {
-	if str(job, "state") != "running" {
-		return nil
-	}
+func (o *Owner) indexLeaseExpired(job *Object) bool {
 	lease, _ := get(job, "leaseUntil").(float64)
-	if lease > float64(o.d.Now().UnixMilli()) {
+	return str(job, "state") == "running" && lease <= float64(o.d.Now().UnixMilli())
+}
+func (o *Owner) expireIndexLease(ws *recovery.WriteSession, job *Object) error {
+	if !o.indexLeaseExpired(job) {
 		return nil
 	}
 	_ = job.Set("state", "paused")
@@ -274,7 +277,7 @@ func (o *Owner) indexMemory(ctx context.Context, id, content string) error {
 		return nil
 	}
 	var active *Object
-	e := o.d.Authority.Publish(ctx, o.d.Main, func(conn *sql.Conn) ([]byte, error) {
+	e := o.d.Authority.PublishSnapshot(ctx, o.d.Main, o.d.ReadPublisher, func(conn *sql.Conn) ([]byte, error) {
 		var raw string
 		e := conn.QueryRowContext(ctx, "SELECT value FROM config WHERE key='embedding.active'").Scan(&raw)
 		if errors.Is(e, sql.ErrNoRows) {

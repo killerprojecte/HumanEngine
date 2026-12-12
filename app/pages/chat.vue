@@ -24,7 +24,7 @@ const uncertain = ref(false),
 const scenes = ref<Scene[]>([]),
   sceneId = ref(''),
   search = ref('')
-const history = ref<Message[]>([]),
+const history = shallowRef<Message[]>([]),
   historyLoading = ref(false),
   historyError = ref(''),
   coverage = ref(''),
@@ -104,14 +104,25 @@ function showIdentity(message: Message) {
   identityMessage.value = message
   identityOpen.value = true
 }
+// References resolve against all loaded rows, even when the source is not mounted.
+const references = computed(() => {
+  const senders = new Map<string, Message>()
+  const messages = new Map<string, Message>()
+  for (const message of shown.value) {
+    if (!senders.has(message.senderId)) senders.set(message.senderId, message)
+    if (!messages.has(message.id)) messages.set(message.id, message)
+  }
+  return { senders, messages }
+})
 function mentionName(userId: string | undefined) {
   return (
-    humanName(shown.value.find((message) => message.senderId === userId)?.senderDisplayName) ||
-    t('cwUnknownMember')
+    humanName(
+      userId === undefined ? undefined : references.value.senders.get(userId)?.senderDisplayName,
+    ) || t('cwUnknownMember')
   )
 }
 function replyName(id: string) {
-  const original = shown.value.find((message) => message.id === id)
+  const original = references.value.messages.get(id)
   return original
     ? senderName(original) + '：' + messagePreview(original).slice(0, 80)
     : t('cwOriginalUnavailable')
@@ -141,8 +152,13 @@ const needsDiscard = computed(
     simulationMessages.value.length > 0 ||
     operation.value === 'sending',
 )
-const time = (value: string) =>
-  new Date(value).toLocaleTimeString(locale.value, { hour: '2-digit', minute: '2-digit' })
+const timeFormat = computed(
+  () => new Intl.DateTimeFormat(locale.value, { hour: '2-digit', minute: '2-digit' }),
+)
+function time(value: string) {
+  const date = new Date(value)
+  return Number.isNaN(date.getTime()) ? date.toString() : timeFormat.value.format(date)
+}
 async function bottom() {
   await nextTick()
   if (transcript.value) transcript.value.scrollTop = transcript.value.scrollHeight
@@ -354,11 +370,11 @@ async function loadOlderHistory() {
           following.value = false
           // Existing rows beat an overlapping platform page; current local rows
           // (including recall placeholders) take precedence over platform history.
-          const ordered =
-            source === 'local' ? [...history.value, ...items] : [...items, ...history.value]
-          const merged = [...new Map(ordered.map((row) => [row.id, row])).values()]
+          const merged = new Map<string, Message>()
+          const ordered = source === 'local' ? [history.value, items] : [items, history.value]
+          for (const rows of ordered) for (const row of rows) merged.set(row.id, row)
           await replaceHistory(
-            merged.sort((a, b) => a.sentAt.localeCompare(b.sentAt)),
+            [...merged.values()].sort((a, b) => a.sentAt.localeCompare(b.sentAt)),
             version,
           )
         } catch {
@@ -720,7 +736,8 @@ onBeforeUnmount(() => {
         </div>
         <div
           ref="transcript"
-          class="flex-1 min-h-0 overflow-y-auto p-4 sm:p-6 bg-muted"
+          data-chat-viewport
+          class="flex-1 min-h-0 overflow-y-auto p-4 sm:p-6 bg-muted [overflow-anchor:none]"
           tabindex="0"
           :aria-label="t('cfTranscript')"
           @scroll.passive="scroll"
@@ -768,95 +785,108 @@ onBeforeUnmount(() => {
                 }}</UButton
               >
             </div>
-            <article
-              v-for="message in shown"
-              :key="message.id"
-              data-chat-message
-              class="flex items-start gap-3"
-              :class="{
-                'flex-row-reverse': mode === 'simulation' && message.senderId === 'simulation-user',
-              }"
+            <ChatWindow
+              v-if="shown.length"
+              :key="mode === 'real' ? 'real:' + sceneId : 'simulation:' + session"
+              v-slot="{ message, index: messageIndex }"
+              :viewport="transcript"
+              :has-header="mode === 'real' && (hasOlder || olderLoading)"
+              :items="shown"
+              :following="following"
             >
-              <button
-                class="shrink-0 rounded-xl focus-visible:outline-2 focus-visible:outline-primary"
-                :aria-label="t('cwIdentity', { name: senderName(message) })"
-                @click="showIdentity(message)"
-              >
-                <ChatAvatar
-                  :name="senderName(message)"
-                  :identity="message.senderId"
-                  :src="message.senderAvatarUrl"
-                />
-              </button>
-              <div
-                class="min-w-0 max-w-[85%]"
+              <article
+                data-chat-message
+                :aria-posinset="messageIndex + 1"
+                :aria-setsize="shown.length"
+                class="flex items-start gap-3"
                 :class="{
-                  'text-right': mode === 'simulation' && message.senderId === 'simulation-user',
+                  'flex-row-reverse':
+                    mode === 'simulation' && message.senderId === 'simulation-user',
                 }"
               >
+                <button
+                  class="shrink-0 rounded-xl focus-visible:outline-2 focus-visible:outline-primary"
+                  :aria-label="t('cwIdentity', { name: senderName(message) })"
+                  @click="showIdentity(message)"
+                >
+                  <ChatAvatar
+                    :name="senderName(message)"
+                    :identity="message.senderId"
+                    :src="message.senderAvatarUrl"
+                  />
+                </button>
                 <div
-                  class="flex flex-wrap items-baseline gap-x-3 gap-y-1 mb-1.5 text-xs text-muted"
+                  class="min-w-0 max-w-[85%]"
                   :class="{
-                    'justify-end': mode === 'simulation' && message.senderId === 'simulation-user',
+                    'text-right': mode === 'simulation' && message.senderId === 'simulation-user',
                   }"
                 >
-                  <button
-                    class="font-medium text-default hover:text-primary break-words"
-                    @click="showIdentity(message)"
+                  <div
+                    class="flex flex-wrap items-baseline gap-x-3 gap-y-1 mb-1.5 text-xs text-muted"
+                    :class="{
+                      'justify-end':
+                        mode === 'simulation' && message.senderId === 'simulation-user',
+                    }"
                   >
-                    {{ senderName(message) }}</button
-                  ><time :datetime="message.sentAt">{{ time(message.sentAt) }}</time>
-                  <UButton
-                    v-if="mode === 'real'"
-                    type="button"
-                    color="neutral"
-                    variant="ghost"
-                    size="xs"
-                    class="min-h-11 sm:min-h-0"
-                    icon="i-lucide-history"
-                    :label="t('replyTrace.open')"
-                    @click="traceModal?.inspect(message, $event.currentTarget as HTMLElement)"
-                  />
-                </div>
-                <div
-                  class="message-bubble text-left rounded-2xl px-4 py-3 text-sm leading-6 border border-default"
-                  :class="
-                    mode === 'simulation' && message.senderId === 'simulation-user'
-                      ? 'bg-primary/10 rounded-tr-sm'
-                      : 'bg-default rounded-tl-sm'
-                  "
-                >
-                  <p
-                    v-if="message.replyToId"
-                    class="mb-2 border-l-2 border-primary pl-2 text-xs text-muted break-words"
+                    <button
+                      class="font-medium text-default hover:text-primary break-words"
+                      @click="showIdentity(message)"
+                    >
+                      {{ senderName(message) }}</button
+                    ><time :datetime="message.sentAt">{{ time(message.sentAt) }}</time>
+                    <UButton
+                      v-if="mode === 'real'"
+                      type="button"
+                      color="neutral"
+                      variant="ghost"
+                      size="xs"
+                      class="min-h-11 sm:min-h-0"
+                      icon="i-lucide-history"
+                      :label="t('replyTrace.open')"
+                      @click="traceModal?.inspect(message, $event.currentTarget as HTMLElement)"
+                    />
+                  </div>
+                  <div
+                    class="message-bubble text-left rounded-2xl px-4 py-3 text-sm leading-6 border border-default"
+                    :class="
+                      mode === 'simulation' && message.senderId === 'simulation-user'
+                        ? 'bg-primary/10 rounded-tr-sm'
+                        : 'bg-default rounded-tl-sm'
+                    "
                   >
-                    {{ t('replyTo') }} {{ replyName(message.replyToId) }}
-                  </p>
-                  <p v-if="message.status !== 'available'" class="italic text-muted">
-                    {{ t('unavailableMessage') }}
-                  </p>
-                  <template v-else
-                    ><template v-for="(part, index) in message.parts" :key="index"
-                      ><span v-if="part.type === 'text'" class="whitespace-pre-wrap break-words">{{
-                        part.text
-                      }}</span
-                      ><span v-else-if="part.type === 'mention'" class="text-primary break-words">
-                        @{{ mentionName(part.userId) }} </span
-                      ><ChatImage
-                        v-else-if="
-                          part.type === 'media' &&
-                          (part.mediaUrl || part.mediaType?.startsWith('image/'))
-                        "
-                        :media-url="part.mediaUrl"
-                        :media-kind="part.mediaKind"
-                      /><span v-else class="text-muted break-words"
-                        >[{{ t(mediaLabelKey(part)) }}]</span
+                    <p
+                      v-if="message.replyToId"
+                      class="mb-2 border-l-2 border-primary pl-2 text-xs text-muted break-words"
+                    >
+                      {{ t('replyTo') }} {{ replyName(message.replyToId) }}
+                    </p>
+                    <p v-if="message.status !== 'available'" class="italic text-muted">
+                      {{ t('unavailableMessage') }}
+                    </p>
+                    <template v-else
+                      ><template v-for="(part, index) in message.parts" :key="index"
+                        ><span
+                          v-if="part.type === 'text'"
+                          class="whitespace-pre-wrap break-words"
+                          >{{ part.text }}</span
+                        ><span v-else-if="part.type === 'mention'" class="text-primary break-words">
+                          @{{ mentionName(part.userId) }} </span
+                        ><ChatImage
+                          v-else-if="
+                            part.type === 'media' &&
+                            (part.mediaUrl || part.mediaType?.startsWith('image/'))
+                          "
+                          :media-url="part.mediaUrl"
+                          :media-kind="part.mediaKind"
+                        /><span v-else class="text-muted break-words"
+                          >[{{ t(mediaLabelKey(part)) }}]</span
+                        ></template
                       ></template
-                    ></template
-                  >
+                    >
+                  </div>
                 </div>
-              </div>
-            </article>
+              </article>
+            </ChatWindow>
             <div
               v-if="mode === 'simulation' && submitted"
               class="border border-warning/40 rounded-lg p-4"

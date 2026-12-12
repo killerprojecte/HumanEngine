@@ -29,8 +29,9 @@ type Options struct {
 	DateParser *jsdate.Parser
 	// Compare must be the source deployment's native localeCompare (for equal
 	// observation instants). Requiring it avoids a silent Go lexical fallback.
-	Compare   func(string, string) (int, error)
-	NowMillis func() int64
+	Compare                 func(string, string) (int, error)
+	NowMillis               func() int64
+	CanonicalWorkspaceOrder bool
 }
 type Authority struct {
 	read    readPort

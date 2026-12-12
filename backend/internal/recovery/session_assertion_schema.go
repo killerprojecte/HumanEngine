@@ -65,11 +65,68 @@ func (s *WriteSession) EnsureAssertionHistorySchema() error {
 	})
 }
 
+// DirectoryProofFreeSQL distinguishes only unconditional manual roots. The
+// same expression is used by the directory query and its two partial indexes.
+const DirectoryProofFreeSQL = `CASE WHEN json_valid(value) THEN COALESCE((
+        json_extract(value,'$.origin')='manual'
+        AND COALESCE(json_extract(value,'$.lineageStatus'),'') NOT IN ('verified','quarantined')
+        AND json_extract(value,'$.status') IN ('active','disputed')
+        AND json_type(value,'$.sources')='array' AND json_array_length(value,'$.sources')=0
+        AND json_type(value,'$.validFrom') IS NULL AND json_type(value,'$.validUntil') IS NULL
+        AND json_extract(value,'$.internalUse') IS NULL
+        AND json_extract(value,'$.scope.kind')='scene' AND json_type(value,'$.scope.sceneId')='text'
+        AND json_type(value,'$.scope.personId')='text' AND json_extract(value,'$.scope.personId')<>''
+),0) ELSE 0 END`
+
+// ProfileShapeSQL gates the paged shortcut so malformed off-page records
+// still take the ordinary profile codec, which fails closed.
+const ProfileShapeSQL = `CASE WHEN json_valid(value) THEN COALESCE((
+ json_type(value,'$.id')='text' AND json_extract(value,'$.id')=id
+ AND json_extract(value,'$.scope.personId')=person_id
+ AND json_extract(value,'$.kind') IN ('fact','claim','term','experience','summary')
+ AND json_type(value,'$.content')='text'
+ AND json_extract(value,'$.importance') IN ('low','medium','high')
+ AND json_type(value,'$.confidence') IN ('integer','real')
+ AND json_extract(value,'$.confidence') BETWEEN -1.7976931348623157e308 AND 1.7976931348623157e308
+ AND json_type(value,'$.learnedAt')='text'
+ AND json_type(value,'$.locked') IN ('false','true')
+ AND COALESCE(json_type(value,'$.observedAt'),'text')='text'
+ AND COALESCE(json_type(value,'$.occurredAt'),'text')='text'
+ AND COALESCE(json_type(value,'$.supersedesId'),'text')='text'
+ AND (json_type(value,'$.epistemicKind') IS NULL OR json_extract(value,'$.epistemicKind') IN ('explicit','reported','observed','inferred','hypothesis'))
+ AND (json_type(value,'$.lineageStatus') IS NULL OR json_extract(value,'$.lineageStatus')='unverified')
+),0) ELSE 0 END`
+
+// WorkspaceCanonicalRankSQL admits fixed-width ASCII ISO timestamps and
+// same-shape lowercase UUIDs, for which the pinned default ICU ordering
+// matches binary comparison. All other stored formats retain native ordering.
+const WorkspaceCanonicalRankSQL = `CASE WHEN json_valid(value) THEN COALESCE((
+ json_type(value,'$.learnedAt')='text' AND
+ json_extract(value,'$.learnedAt') GLOB '[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]T[0-9][0-9]:[0-9][0-9]:[0-9][0-9].[0-9][0-9][0-9]Z' AND
+ json_type(value,'$.id')='text' AND json_extract(value,'$.id')=id AND
+ length(id)=36 AND substr(id,9,1)='-' AND substr(id,14,1)='-' AND
+ substr(id,19,1)='-' AND substr(id,24,1)='-' AND
+ length(replace(id,'-',''))=32 AND replace(id,'-','') NOT GLOB '*[^0-9a-f]*'
+),0) ELSE 0 END`
+
 const memoryStorageDDL = `CREATE TABLE IF NOT EXISTS memories (
  id TEXT PRIMARY KEY, scope_key TEXT NOT NULL, person_id TEXT,
  content TEXT NOT NULL, fingerprint TEXT NOT NULL UNIQUE, value TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS memories_scope ON memories(scope_key,person_id);
+CREATE INDEX IF NOT EXISTS memories_scope_scan ON memories(scope_key);
+CREATE INDEX IF NOT EXISTS memories_workspace_canonical ON memories(
+ scope_key,json_extract(value,'$.learnedAt') DESC,id
+) WHERE (` + WorkspaceCanonicalRankSQL + `)=1;
+CREATE INDEX IF NOT EXISTS memories_workspace_other ON memories(scope_key,person_id)
+ WHERE (` + WorkspaceCanonicalRankSQL + `)=0;
+CREATE INDEX IF NOT EXISTS memories_directory_proof_free ON memories(
+ scope_key,json_extract(value,'$.scope.sceneId'),json_extract(value,'$.scope.personId')
+) WHERE (` + DirectoryProofFreeSQL + `)=1;
+CREATE INDEX IF NOT EXISTS memories_directory_proof_needed ON memories(scope_key,person_id)
+ WHERE (` + DirectoryProofFreeSQL + `)=0;
+CREATE INDEX IF NOT EXISTS memories_profile_compat ON memories(scope_key,person_id)
+ WHERE (` + DirectoryProofFreeSQL + `)=1 AND (` + ProfileShapeSQL + `)=0;
 CREATE TABLE IF NOT EXISTS memory_sources (
  memory_id TEXT NOT NULL REFERENCES memories(id) ON DELETE CASCADE,
  scene_id TEXT NOT NULL, message_id TEXT NOT NULL, sender_id TEXT NOT NULL,

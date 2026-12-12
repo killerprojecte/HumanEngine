@@ -86,12 +86,40 @@ func (r *ReadPublisher) Publish(ctx context.Context, read func(*sql.Conn) ([]byt
 // PublishWithGate passes the verified gate from the projection's own WAL snapshot.
 // Each publication still checks the current authority and validates again before emit.
 func (r *ReadPublisher) PublishWithGate(ctx context.Context, read func(*sql.Conn, Gate) ([]byte, error), emit func([]byte) error) error {
+	return r.publish(ctx, read, emit, false)
+}
+
+func (r *ReadPublisher) publish(ctx context.Context, read func(*sql.Conn, Gate) ([]byte, error), emit func([]byte) error, prepare bool) error {
 	done, ok := r.work.Start()
 	if !ok {
 		return errors.New("recovery_read_publisher_closed")
 	}
 	defer done()
-	return r.authority.publish(ctx, r.main, read, emit)
+	// Only this reader uses its own unbounded read-only pool. Queue before
+	// checkout here so a blocked publication cannot pin a connection per waiter.
+	// Shared writer pools must still check out first (Authority.publish).
+	a := r.authority
+	if err := a.mu.LockContext(ctx); err != nil {
+		return err
+	}
+	conn, err := r.main.Conn(ctx)
+	if err != nil {
+		a.mu.Unlock()
+		return err
+	}
+	defer conn.Close()
+	if prepare {
+		// Releases the lock as soon as the verified WAL snapshot is pinned.
+		read, err = r.prepareLocked(ctx, conn, read)
+		if err != nil {
+			return err
+		}
+		if err = a.mu.LockContext(ctx); err != nil {
+			return err
+		}
+	}
+	defer a.mu.Unlock()
+	return a.publishLocked(ctx, conn, read, emit)
 }
 
 // PublishSnapshot runs a read-only projection through a pool belonging to

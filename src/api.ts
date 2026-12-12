@@ -265,9 +265,20 @@ export function createApp(store: Store, options: { token?: string; engine?: Engi
     createRoute({
       method: 'get',
       path: '/api/logs',
+      request: {
+        query: z.object({
+          view: z
+            .literal('overview')
+            .optional()
+            .describe('Overview selects the five newest retained events.'),
+        }),
+      },
       responses: { 200: json(z.array(LogSchema)), ...errorResponses },
     }),
-    (c) => c.json(store.logs.toReversed(), 200),
+    (c) => {
+      const rows = c.req.valid('query').view === 'overview' ? store.logs.slice(-5) : store.logs
+      return c.json(rows.toReversed(), 200)
+    },
   )
   app.openapi(
     createRoute({
@@ -354,9 +365,45 @@ export function createApp(store: Store, options: { token?: string; engine?: Engi
     createRoute({
       method: 'get',
       path: '/api/diagnostics',
-      responses: { 200: json(z.array(DiagnosticSchema)), ...errorResponses },
+      request: {
+        query: z.object({
+          view: z
+            .literal('summary')
+            .optional()
+            .describe('Omit input and output except on selected detail rows.'),
+          detail: z
+            .union([z.string(), z.array(z.string())])
+            .optional()
+            .describe('Repeat to include I/O for expanded IDs in summary view.'),
+        }),
+      },
+      responses: {
+        200: json(
+          z.array(
+            z.union([
+              DiagnosticSchema,
+              DiagnosticSchema.omit({ input: true, output: true }).openapi('DiagnosticSummary'),
+            ]),
+          ),
+        ),
+        ...errorResponses,
+      },
     }),
-    (c) => c.json(store.diagnostics(), 200),
+    (c) => {
+      const { view, detail } = c.req.valid('query')
+      const rows = store.diagnostics()
+      const selected = new Set(Array.isArray(detail) ? detail : [detail])
+      return c.json(
+        view === 'summary'
+          ? rows.map((row) =>
+              selected.has(row.id)
+                ? row
+                : { id: row.id, at: row.at, modelId: row.modelId, role: row.role },
+            )
+          : rows,
+        200,
+      )
+    },
   )
   app.openapi(
     createRoute({

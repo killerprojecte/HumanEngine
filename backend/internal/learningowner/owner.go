@@ -29,19 +29,20 @@ type Dependencies struct {
 	// the source-ordered Experience, runtime, semantic and learning effects.
 	ManagedSceneChanges bool
 
-	Main       *sql.DB
-	Authority  *recovery.Authority
-	Assertions *assertions.Store
-	Sources    *sourceevents.Store
-	Memory     *memoryservice.Service
-	Habits     *habitservice.Service
-	Models     *providertransport.NativeModels
-	Read       *modelread.Policy
-	Foreground *botruntime.Runtime
-	Logs       observability.Emitter
-	Proposal   memoryservice.ProposalOptions
-	Now        func() time.Time
-	Options    learningruntime.Options
+	Main          *sql.DB
+	ReadPublisher *recovery.ReadPublisher
+	Authority     *recovery.Authority
+	Assertions    *assertions.Store
+	Sources       *sourceevents.Store
+	Memory        *memoryservice.Service
+	Habits        *habitservice.Service
+	Models        *providertransport.NativeModels
+	Read          *modelread.Policy
+	Foreground    *botruntime.Runtime
+	Logs          observability.Emitter
+	Proposal      memoryservice.ProposalOptions
+	Now           func() time.Time
+	Options       learningruntime.Options
 }
 type Owner struct {
 	d              Dependencies
@@ -60,6 +61,9 @@ type Runtime struct {
 func New(d Dependencies) (*Runtime, error) {
 	if d.Main == nil || d.Authority == nil || d.Assertions == nil || d.Sources == nil || d.Memory == nil || d.Habits == nil || d.Models == nil || d.Read == nil || d.Foreground == nil || d.Logs == nil {
 		return nil, errors.New("learning_owner_dependencies_required")
+	}
+	if d.ReadPublisher != nil && !d.ReadPublisher.OwnedBy(d.Main, d.Authority) {
+		return nil, errors.New("learning_read_owner_mismatch")
 	}
 	if e := d.Assertions.CheckReadBinding(d.Authority, d.Main, nil); e != nil {
 		return nil, e
@@ -122,7 +126,7 @@ func coordinatorSettings(s map[string]any) learningruntime.Settings {
 	return learningruntime.Settings{BatchMS: n("learningBatchMs"), MaxWaitMS: n("learningMaxWaitMs"), MinIntervalMS: n("learningMinIntervalMs"), QueueMaxMessages: n("learningQueueMaxMessages"), QueueMaxTotalMessages: n("learningQueueMaxTotalMessages"), RetryAttempts: int(n("learningRetryAttempts")), RetryBaseMS: n("learningRetryBaseMs")}
 }
 func (o *Owner) settings(ctx context.Context) (out map[string]any, err error) {
-	err = o.d.Authority.Publish(ctx, o.d.Main, func(conn *sql.Conn) ([]byte, error) {
+	err = o.d.Authority.PublishSnapshot(ctx, o.d.Main, o.d.ReadPublisher, func(conn *sql.Conn) ([]byte, error) {
 		var raw string
 		e := conn.QueryRowContext(ctx, "SELECT value FROM config WHERE key='settings'").Scan(&raw)
 		if errors.Is(e, sql.ErrNoRows) {
@@ -150,8 +154,13 @@ func (o *Owner) Settings(ctx context.Context) (learningbatch.Settings, error) {
 	timezone, _ := s["timezone"].(string)
 	return learningbatch.Settings{Timezone: timezone, GraphEnabled: s["memoryGraphEnabled"] == true, CommitmentsEnabled: s["memoryCommitmentsEnabled"] == true, KnowledgeEnabled: s["memoryKnowledgeEnabled"] == true, Proposal: p}, nil
 }
+func (o *Owner) readAssertions(ctx context.Context, fn func(*assertions.Reader) error) error {
+	return o.d.Authority.PublishSnapshot(ctx, o.d.Main, o.d.ReadPublisher, func(conn *sql.Conn) ([]byte, error) {
+		return nil, o.withAssertionReader(ctx, conn, fn)
+	}, func([]byte) error { return nil })
+}
 func (o *Owner) Enabled(ctx context.Context, scene string) (enabled bool, err error) {
-	err = o.d.Assertions.Read(ctx, func(r *assertions.Reader) error {
+	err = o.readAssertions(ctx, func(r *assertions.Reader) error {
 		row, e := r.Scene(scene)
 		enabled = get(row, "learningEnabled") == true
 		return e
@@ -159,7 +168,7 @@ func (o *Owner) Enabled(ctx context.Context, scene string) (enabled bool, err er
 	return
 }
 func (o *Owner) Recalled(ctx context.Context, scene, id string) (recalled bool, err error) {
-	err = o.d.Assertions.Read(ctx, func(r *assertions.Reader) error { var e error; recalled, e = r.Recalled(scene, id); return e })
+	err = o.readAssertions(ctx, func(r *assertions.Reader) error { var e error; recalled, e = r.Recalled(scene, id); return e })
 	return
 }
 func (o *Owner) CurrentSource(ctx context.Context, m *Object) (bool, error) {

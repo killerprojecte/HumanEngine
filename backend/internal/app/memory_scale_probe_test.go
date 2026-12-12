@@ -1,6 +1,7 @@
 package app
 
 import (
+	"cmp"
 	"context"
 	"database/sql"
 	"encoding/json"
@@ -26,6 +27,10 @@ func TestMemoryScaleProbe(t *testing.T) {
 	}
 	a, db := memoryDeleteApplication(t, "synthetic-token")
 	appRequest(t, a, "PUT", "/api/scenes/scale", json.RawMessage(`{"id":"scale","adapterId":"fixture","accountId":"fixture","platformSceneId":"scale","kind":"group","name":"Scale","learningEnabled":true,"participationEnabled":false,"proactiveEnabled":false,"memoryReadEnabled":true,"personalizationEnabled":true}`))
+	// Keep one fixed read oracle while generating genuine concurrent
+	// authority writes from a different scene. Mixed same-scene learning
+	// has its own installed ingress fixture.
+	appRequest(t, a, "PUT", "/api/scenes/scale-write", json.RawMessage(`{"id":"scale-write","adapterId":"fixture","accountId":"fixture","platformSceneId":"scale-write","kind":"group","name":"Concurrent writes","learningEnabled":false,"participationEnabled":false,"proactiveEnabled":false,"memoryReadEnabled":true,"personalizationEnabled":true}`))
 	settings := appRequest(t, a, "GET", "/api/settings", nil).(*jsjson.Object)
 	for _, f := range []string{"memoryEpisodesEnabled", "memoryWorkingSetEnabled", "memoryGraphEnabled", "memorySemanticEnabled", "memoryExperienceEnabled"} {
 		_ = settings.Set(f, true)
@@ -35,11 +40,11 @@ func TestMemoryScaleProbe(t *testing.T) {
 		t.Fatal(e)
 	}
 	appRequest(t, a, "PUT", "/api/settings", json.RawMessage(raw))
+	seedMemoryScale(t, db, n, "scale")
 	r := memoryPatchObject(t, json.RawMessage(`{"scope":{"kind":"scene","sceneId":"scale","personId":"person-0"},"content":"unique canonical sample","kind":"experience","importance":"medium","confidence":1,"status":"active","locked":false,"sources":[]}`))
 	if _, e = a.Semantic.Memory.Create(t.Context(), r); e != nil {
 		t.Fatal(e)
 	}
-	seedMemoryScale(t, db, n, "scale")
 	// A genuine lifecycle entry forces the Experience endpoint to do useful work,
 	// while other pages have their own schema/qualification regressions.
 	if _, e = db.Exec(`INSERT INTO memory_experience_policies VALUES('scale-due','scale',1,'{"id":"scale-due","version":1,"sceneId":"scale","action":"exact_person_before_semantic","condition":{"kind":"person_question","personId":"person-0"},"status":"active","supportIds":[],"counterexampleIds":[],"generationRoots":[],"generationFamilies":[],"createdAt":"2020-01-01T00:00:00.000Z","expiresAt":"2020-01-07T00:00:00.000Z"}')`); e != nil {
@@ -62,6 +67,9 @@ func TestMemoryScaleProbe(t *testing.T) {
 		}
 		if strings.HasSuffix(path, "/profile") {
 			q += "&personId=person-0"
+			if os.Getenv("HE_SCALE_PAGED_PROFILE") == "1" {
+				q += "&page=1&limit=20"
+			}
 		}
 		ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 		defer cancel()
@@ -93,7 +101,7 @@ func TestMemoryScaleProbe(t *testing.T) {
 			go func() {
 				defer close(writerDone)
 				for i := 0; writerCtx.Err() == nil; i++ {
-					body := fmt.Sprintf(`{"scope":{"kind":"scene","sceneId":"scale","personId":"writer"},"content":"concurrent fact %d","kind":"fact","importance":"medium","confidence":1,"status":"active","locked":false,"sources":[]}`, i)
+					body := fmt.Sprintf(`{"scope":{"kind":"scene","sceneId":"scale-write","personId":"writer"},"content":"concurrent fact %d","kind":"fact","importance":"medium","confidence":1,"status":"active","locked":false,"sources":[]}`, i)
 					v, e := jsjson.Parse(body)
 					if e != nil {
 						t.Error(e)
@@ -133,16 +141,24 @@ func TestMemoryScaleProbe(t *testing.T) {
 		if n >= 100000 {
 			rounds = 3
 		}
+		if override, err := strconv.Atoi(os.Getenv("HE_SCALE_ROUNDS")); err == nil && override > 0 {
+			rounds = override
+		}
+		requests := len(paths)
+		if phase != "serial" && os.Getenv("HE_SCALE_EIGHT_READERS") == "1" {
+			requests++
+		}
 		for k := 0; k < rounds; k++ {
-			ch := make(chan result, len(paths))
-			for i := range paths {
+			ch := make(chan result, requests)
+			for j := range requests {
+				i := j % len(paths)
 				if phase == "serial" {
 					ch <- run(i)
 				} else {
 					go func() { ch <- run(i) }()
 				}
 			}
-			for range paths {
+			for range requests {
 				r := <-ch
 				samples[r.index] = append(samples[r.index], r)
 			}
@@ -163,7 +179,7 @@ func TestMemoryScaleProbe(t *testing.T) {
 			}
 		}
 		for i, rs := range samples {
-			slices.SortFunc(rs, func(a, b result) int { return int(a.d - b.d) })
+			slices.SortFunc(rs, func(a, b result) int { return cmp.Compare(a.d, b.d) })
 			failures := 0
 			var witness result
 			for _, r := range rs {
@@ -173,6 +189,9 @@ func TestMemoryScaleProbe(t *testing.T) {
 				}
 			}
 			t.Logf("%s rows=%d %s median=%v max=%v failures=%d/%d response=%d", phase, n, paths[i], rs[len(rs)/2].d, rs[len(rs)-1].d, failures, len(rs), rs[0].size)
+			if len(rs) >= 20 {
+				t.Logf("%s rows=%d %s p95=%v p99=%v (n=%d)", phase, n, paths[i], rs[(95*len(rs)+99)/100-1].d, rs[(99*len(rs)+99)/100-1].d, len(rs))
+			}
 			if failures > 0 {
 				t.Errorf("%s %s: status=%d, latency=%v, error=%v", phase, paths[i], witness.status, witness.d, witness.err)
 			}
@@ -182,11 +201,22 @@ func TestMemoryScaleProbe(t *testing.T) {
 
 func seedMemoryScale(t *testing.T, db *sql.DB, n int, scene string) {
 	t.Helper()
+	hot := n / 2
+	if override, err := strconv.Atoi(os.Getenv("HE_SCALE_HOT_ROWS")); err == nil && override > 0 && override <= n {
+		hot = override
+	}
 	_, e := db.Exec(`WITH RECURSIVE seq(n) AS (VALUES(1) UNION ALL SELECT n+1 FROM seq WHERE n < ?),
- seed AS (SELECT printf('scale-%06d',n) id, CASE WHEN n<=? THEN ? ELSE 'scale-other' END scene, printf('person-%d',n%30) person, CASE WHEN n%3=0 THEN 'experience' ELSE 'fact' END kind FROM seq)
+ seed AS (SELECT printf('00000000-0000-4000-8000-%012d',n) id, CASE WHEN n<=? THEN ? ELSE 'scale-other' END scene, printf('person-%d',n%30) person, CASE WHEN n%3=0 THEN 'experience' ELSE 'fact' END kind FROM seq)
  INSERT INTO memories(id,scope_key,person_id,content,fingerprint,value)
- SELECT id,'scene:'||scene,person,'fixture '||id,id,json_object('id',id,'scope',json_object('kind','scene','sceneId',scene,'personId',person),'origin','manual','locked',json('false'),'importance','medium','confidence',1,'status','active','kind',kind,'content','fixture '||id,'sources',json_array(),'learnedAt','2025-01-02T00:00:00.000Z') FROM seed`, n, n/2, scene)
+ SELECT id,'scene:'||scene,person,'fixture '||id,id,json_object('id',id,'scope',json_object('kind','scene','sceneId',scene,'personId',person),'origin','manual','locked',json('false'),'importance','medium','confidence',1,'status','active','kind',kind,'content','fixture '||id,'sources',json_array(),'learnedAt','2025-01-02T00:00:00.000Z') FROM seed`, n, hot, scene)
 	if e != nil {
 		t.Fatal(e)
 	}
+	// Seeding is setup, not measured writer load. Drain the seed WAL so a
+	// long write transaction does not double the fixture disk footprint.
+	var busy, logFrames, applied int
+	if e := db.QueryRowContext(t.Context(), "PRAGMA wal_checkpoint(TRUNCATE)").Scan(&busy, &logFrames, &applied); e != nil || busy != 0 {
+		t.Fatalf("seed checkpoint failed: busy=%d log=%d applied=%d, %v", busy, logFrames, applied, e)
+	}
+
 }

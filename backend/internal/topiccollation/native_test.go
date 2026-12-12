@@ -153,3 +153,26 @@ func TestLocaleBufferBoundary(t *testing.T) {
 		c.Close()
 	}
 }
+
+func TestWorkspaceCanonicalOrderMatchesNativeCOLLATE(t *testing.T) {
+	for _, locale := range []string{"en-US", "en"} {
+		t.Run(locale, func(t *testing.T) {
+			c, err := New(locale)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer c.Close()
+			groups := [][]string{{"00000000-0000-4000-8000-000000000009", "00000000-0000-4000-8000-00000000000a", "00000000-0000-4000-8000-000000000010", "ffffffff-ffff-4000-9000-ffffffffffff"}, {"2025-01-01T00:00:59.999Z", "2025-01-01T00:01:00.000Z", "2025-01-01T00:01:00.001Z", "2025-02-28T00:00:00.000Z", "2036-01-01T00:00:00.000Z"}}
+			for _, keys := range groups {
+				for i, k := range keys {
+					for _, next := range keys[i+1:] {
+						got, err := c.Compare(k, next)
+						if err != nil || got >= 0 {
+							t.Fatalf("fixed-shape ASCII order differs: %q then %q: %d, %v", k, next, got, err)
+						}
+					}
+				}
+			}
+		})
+	}
+}

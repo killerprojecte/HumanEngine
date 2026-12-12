@@ -143,7 +143,13 @@ defineExpose({ refresh })
 onMounted(() => {
   void refresh()
   timer = setInterval(() => {
-    if (!busy.value && status.value?.job?.state === 'running' && !pending.value && !uncertain.value)
+    if (
+      !document.hidden &&
+      !busy.value &&
+      status.value?.job?.state === 'running' &&
+      !pending.value &&
+      !uncertain.value
+    )
       void refresh()
   }, 3000)
 })

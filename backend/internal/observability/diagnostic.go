@@ -8,6 +8,8 @@ import (
 	"net"
 	"os"
 	"syscall"
+
+	"github.com/mattn/go-sqlite3"
 )
 
 // Diagnostic describes an operation at the boundary where its outcome is known.
@@ -34,6 +36,7 @@ type Failure struct {
 func Classify(code string, err error) *Failure {
 	f := &Failure{Code: code}
 	var errno syscall.Errno
+	var localDB sqlite3.Error
 	var dns *net.DNSError
 	var network net.Error
 	switch {
@@ -47,6 +50,21 @@ func Classify(code string, err error) *Failure {
 		f.Code = "database_transaction_closed"
 	case errors.Is(err, sql.ErrConnDone):
 		f.Code = "database_connection_closed"
+	case errors.As(err, &localDB):
+		switch localDB.Code {
+		case sqlite3.ErrBusy:
+			f.Code = "database_busy"
+		case sqlite3.ErrLocked:
+			f.Code = "database_locked"
+		case sqlite3.ErrFull:
+			f.Code = "database_storage_full"
+		case sqlite3.ErrCorrupt, sqlite3.ErrNotADB:
+			f.Code = "database_corrupt"
+		case sqlite3.ErrReadonly:
+			f.Code = "database_read_only"
+		case sqlite3.ErrIoErr:
+			f.Code = "database_io_error"
+		}
 	case errors.Is(err, os.ErrPermission):
 		f.Code = "permission_denied"
 	case errors.Is(err, os.ErrNotExist):
@@ -70,6 +88,7 @@ func Classify(code string, err error) *Failure {
 			f.SystemCode = "EPIPE"
 		case syscall.ENOSPC:
 			f.SystemCode = "ENOSPC"
+			f.Code = "storage_full"
 		}
 	case errors.As(err, &network) && network.Timeout():
 		f.Code = "network_timeout"

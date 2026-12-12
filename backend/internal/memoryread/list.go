@@ -27,44 +27,16 @@ func New(reader *assertions.Reader, options assertionauthority.Options) (*Servic
 	return &Service{reader, options}, nil
 }
 func (s *Service) List(input Input) ([]*assertions.Object, error) {
-	return s.list(input, nil, nil, true)
+	return s.list(input, nil)
 }
 
 // ListWithProofs hands off already-current evidence along the exact same
 // authorization path without a second read of mutable evidence.
 func (s *Service) ListWithProofs(input Input, visit func(*assertions.Object, []any)) ([]*assertions.Object, error) {
-	return s.list(input, visit, nil, true)
+	return s.list(input, visit)
 }
 
-// ScenePersonIDs returns only the directory identity of each applicable record.
-// Neither the unsanitized record nor any of its sources leaves the reader.
-func (s *Service) ScenePersonIDs(scene string) ([]string, error) {
-	rows, err := s.list(Input{SceneID: scene, SceneOnly: true}, nil, nil, false)
-	if err != nil {
-		return nil, err
-	}
-	ids := make([]string, 0, len(rows))
-	for _, row := range rows {
-		scope, _ := row.Get("scope")
-		if o, ok := scope.(*assertions.Object); ok {
-			kind, _ := o.Get("kind")
-			id, _ := o.Get("sceneId")
-			person, _ := o.Get("personId")
-			if personID, ok := person.(string); kind == "scene" && id == scene && ok && personID != "" {
-				ids = append(ids, personID)
-			}
-		}
-	}
-	return ids, nil
-}
-
-// ListSelected qualifies the full candidate set, then sanitizes only the
-// selection used by the caller. Select must return a subset of the given rows.
-func (s *Service) ListSelected(input Input, selectRows func([]*assertions.Object) ([]*assertions.Object, error)) ([]*assertions.Object, error) {
-	return s.list(input, nil, selectRows, true)
-}
-
-func (s *Service) list(input Input, visit func(*assertions.Object, []any), selectRows func([]*assertions.Object) ([]*assertions.Object, error), sanitize bool) ([]*assertions.Object, error) {
+func (s *Service) list(input Input, visit func(*assertions.Object, []any)) ([]*assertions.Object, error) {
 	rows, e := s.reader.MemoryListCandidates(input)
 	if e != nil {
 		return nil, e
@@ -94,16 +66,6 @@ func (s *Service) list(input Input, visit func(*assertions.Object, []any), selec
 			}
 			if ok {
 				eligible = append(eligible, record)
-			}
-		}
-		if !sanitize {
-			out = eligible
-			return nil
-		}
-		if selectRows != nil {
-			eligible, e = selectRows(eligible)
-			if e != nil {
-				return e
 			}
 		}
 		// Source filter completes before any sanitize call.

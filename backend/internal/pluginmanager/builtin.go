@@ -130,7 +130,11 @@ func (m *Manager) startBuiltin(ctx context.Context, id string, i *item, revision
 		return err
 	}
 	advance("load_wasm")
-	if err = m.wasm.Enable(ctx, id, artifact); err != nil {
+	enable := m.wasm.Enable
+	if i.builtin {
+		enable = m.wasm.EnablePackaged
+	}
+	if err = enable(ctx, id, artifact); err != nil {
 		return err
 	}
 	callGuest, err := m.wasm.BindCall(id)

@@ -1,5 +1,7 @@
 package observability
 
+import "slices"
+
 // Retention limits are source product policy, independent of asynchronous sink
 // admission. Oversized records still go to sinks; only the retained view omits them.
 const retainedRecordLimit = 500
@@ -57,18 +59,39 @@ func (r *retainedLogs) status() RetentionStatus {
 // projection. It does not read sinks or generate notices: Store.logs.toReversed()
 // is a pure retained read, unlike Store.loggingStatus.
 func (l *Logger) RetainedJSON() []byte {
-	l.mu.Lock()
-	defer l.mu.Unlock()
-	return l.retained.snapshotJSON()
+	return l.RecentJSON(0)
 }
-func (r *retainedLogs) snapshotJSON() []byte {
-	result := make([]byte, 0, r.bytes+len(r.rows)+2)
+
+func (l *Logger) RecentJSON(limit int) []byte {
+	l.mu.Lock()
+	rows := l.retained.snapshot(limit)
+	l.mu.Unlock()
+	return retainedJSON(rows)
+}
+
+// add owns each immutable payload. Copy just the newest row headers under
+// the producer lock: eviction clears slots, never the captured byte slices.
+// A non-positive limit is the original full snapshot.
+func (r *retainedLogs) snapshot(limit int) []retainedRecord {
+	rows := r.rows
+	if limit > 0 && limit < len(rows) {
+		rows = rows[len(rows)-limit:]
+	}
+	return slices.Clone(rows)
+}
+
+func retainedJSON(rows []retainedRecord) []byte {
+	size := len(rows) + 2
+	for _, row := range rows {
+		size += len(row.json)
+	}
+	result := make([]byte, 0, size)
 	result = append(result, '[')
-	for i := len(r.rows) - 1; i >= 0; i-- {
-		if i != len(r.rows)-1 {
+	for i := len(rows) - 1; i >= 0; i-- {
+		if i != len(rows)-1 {
 			result = append(result, ',')
 		}
-		data := r.rows[i].json
+		data := rows[i].json
 		// Ordinary retained records include the sink newline for byte accounting;
 		// source-only degraded notices do not.
 		if len(data) > 0 && data[len(data)-1] == '\n' {

@@ -62,7 +62,9 @@ func (a *Authority) installationHasBaseline(ctx context.Context, expected Head) 
 		return false, err
 	}
 	defer func() { err = errors.Join(err, rollbackOwned(a.conn)) }()
-	head, err := a.scan(ctx)
+	// OpenWriter already audits the ledger. Re-check its connection stamp
+	// in this transaction; an external change still requires a chain audit.
+	head, err := a.current(ctx)
 	if err != nil {
 		return false, err
 	}
@@ -73,7 +75,7 @@ func (a *Authority) installationHasBaseline(ctx context.Context, expected Head) 
 	if err != nil {
 		return false, err
 	}
-	defer rows.Close()
+	defer func() { err = errors.Join(err, rows.Close()) }()
 	for rows.Next() {
 		var raw string
 		if err = rows.Scan(&raw); err != nil {
@@ -90,10 +92,10 @@ func (a *Authority) installationHasBaseline(ctx context.Context, expected Head) 
 		kind, _ := o.Get("kind")
 		mode, _ := o.Get("mode")
 		if kind == "assertion_eligibility" && mode == "baseline" {
-			found = true
+			return true, ctx.Err()
 		}
 	}
-	return found, rows.Err()
+	return false, rows.Err()
 }
 
 // Do not suppress cleanup/cancellation joined to the no-op sentinel.

@@ -21,6 +21,10 @@ CREATE INDEX IF NOT EXISTS memory_projection_outbox_assertion ON memory_projecti
 const projectionProcessorDDL = `CREATE VIRTUAL TABLE IF NOT EXISTS memory_fts USING fts5(
  assertion_id UNINDEXED, scope_key UNINDEXED, person_id UNINDEXED, content
 );
+CREATE TABLE IF NOT EXISTS memory_fts_row_locator (
+ assertion_id TEXT NOT NULL, fts_rowid INTEGER NOT NULL,
+ PRIMARY KEY(assertion_id,fts_rowid)
+);
 CREATE TABLE IF NOT EXISTS memory_person_projection_state (
  assertion_id TEXT PRIMARY KEY, version INTEGER NOT NULL, deletion_epoch INTEGER NOT NULL,
  scope_key TEXT NOT NULL, person_id TEXT, refreshed_at INTEGER NOT NULL

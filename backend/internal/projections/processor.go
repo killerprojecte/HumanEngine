@@ -40,7 +40,19 @@ func NewProcessor(ctx context.Context, outbox *Outbox, readEligible EligibleRead
 		now = outbox.options.Now
 	}
 	p := &Processor{outbox: outbox, readEligible: readEligible, now: now}
-	e := outbox.Transaction(ctx, func(b *Outbox) error { return b.session.EnsureProjectionProcessorSchema() })
+	e := outbox.Transaction(ctx, func(b *Outbox) error {
+		if e := b.session.EnsureProjectionProcessorSchema(); e != nil {
+			return e
+		}
+		// Node rollback and older Go images do not maintain the locator.
+		// Rebuild once under exclusive installation ownership, then commit
+		// each FTS update and its locator in the same scoped transaction.
+		if _, e := b.exec("DELETE FROM memory_fts_row_locator"); e != nil {
+			return e
+		}
+		_, e := b.exec("INSERT INTO memory_fts_row_locator SELECT assertion_id,rowid FROM memory_fts WHERE assertion_id IS NOT NULL")
+		return e
+	})
 	if e != nil {
 		return nil, e
 	}
@@ -102,10 +114,18 @@ func (p *Processor) Drain(ctx context.Context, maxJobs int) (result DrainResult,
 					person = get(scope, "personId")
 				}
 				if lease.Kind == Lexical {
-					if _, e = b.exec("DELETE FROM memory_fts WHERE assertion_id=?", lease.AssertionID); e != nil {
+					if e = b.removeLexical(lease.AssertionID, false); e != nil {
 						return e
 					}
-					_, e = b.exec("INSERT INTO memory_fts(assertion_id,scope_key,person_id,content) VALUES(?,?,?,?)", lease.AssertionID, key, person, get(record, "content"))
+					result, e := b.exec("INSERT INTO memory_fts(assertion_id,scope_key,person_id,content) VALUES(?,?,?,?)", lease.AssertionID, key, person, get(record, "content"))
+					if e != nil {
+						return e
+					}
+					rowID, e := result.LastInsertId()
+					if e != nil {
+						return e
+					}
+					_, e = b.exec("INSERT INTO memory_fts_row_locator VALUES(?,?)", lease.AssertionID, rowID)
 					return e
 				}
 				now, e := clock(p.now)
@@ -148,11 +168,37 @@ func (p *Processor) Remove(id string) error {
 	if e := p.outbox.check(); e != nil {
 		return e
 	}
-	if _, e := p.outbox.exec("DELETE FROM memory_fts WHERE assertion_id=?", id); e != nil {
+	if e := p.outbox.removeLexical(id, true); e != nil {
 		return e
 	}
 	if _, e := p.outbox.exec("DELETE FROM memory_person_projection_state WHERE assertion_id=?", id); e != nil {
 		return e
 	}
 	return p.outbox.Invalidate(id)
+}
+
+// Qualify the row's own assertion ID as well as its locator so an inconsistent
+// rowid cannot remove a different assertion after rollback or recovery.
+func (o *Outbox) removeLexical(id string, legacyFallback bool) error {
+	if legacyFallback {
+		var n int
+		if _, err := o.one("SELECT COUNT(*) FROM memory_fts_row_locator WHERE assertion_id=?", []any{id}, &n); err != nil {
+			return err
+		}
+		if n == 0 {
+			// The removal boundary may be used for legacy/offline material
+			// outside the normal projection worker. Preserve its exact cleanup.
+			_, err := o.exec("DELETE FROM memory_fts WHERE assertion_id=?", id)
+			return err
+		}
+	}
+
+	_, err := o.exec(`DELETE FROM memory_fts WHERE rowid IN (
+       SELECT fts_rowid FROM memory_fts_row_locator WHERE assertion_id=?
+    ) AND assertion_id=?`, id, id)
+	if err != nil {
+		return err
+	}
+	_, err = o.exec("DELETE FROM memory_fts_row_locator WHERE assertion_id=?", id)
+	return err
 }

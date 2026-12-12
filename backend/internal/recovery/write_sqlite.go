@@ -6,6 +6,7 @@ import (
 	"database/sql/driver"
 	"errors"
 	"fmt"
+	"time"
 
 	"github.com/mattn/go-sqlite3"
 )
@@ -27,9 +28,37 @@ func (e *CommitError) Unwrap() []error { return []error{ErrCommitOutcomeUnknown,
 
 type commitExec func(context.Context, *sql.Conn, string) error
 
-func execCommit(ctx context.Context, conn *sql.Conn, _ string) error {
-	_, err := conn.ExecContext(ctx, "COMMIT")
+func execCommit(ctx context.Context, conn *sql.Conn, database string) (err error) {
+	// An independent sidecar reader permits BEGIN IMMEDIATE but can still
+	// block the DELETE-journal COMMIT. Native busy sleeps skip interrupts;
+	// never give them more than the caller's remaining deadline. No replay:
+	// commitOwned still classifies the actual native transaction outcome.
+	if deadline, ok := ctx.Deadline(); ok && database == "authority" {
+		bg := context.Background()
+		var timeout int64
+		if err = conn.QueryRowContext(bg, "PRAGMA busy_timeout").Scan(&timeout); err != nil {
+			return err
+		}
+		remaining := time.Until(deadline)
+		if remaining <= 0 {
+			return context.DeadlineExceeded
+		}
+		if ms := remaining.Milliseconds(); ms < timeout {
+			if _, err = conn.ExecContext(bg, fmt.Sprintf("PRAGMA busy_timeout=%d", ms)); err != nil {
+				return err
+			}
+			defer restoreBusyTimeout(conn, timeout, &err)
+		}
+	}
+	_, err = conn.ExecContext(ctx, "COMMIT")
 	return err
+}
+
+func restoreBusyTimeout(conn *sql.Conn, timeout int64, result *error) {
+	if _, restore := conn.ExecContext(context.Background(), fmt.Sprintf("PRAGMA busy_timeout=%d", timeout)); restore != nil {
+		*result = errors.Join(*result, restore, rollbackOwned(conn))
+		_ = conn.Raw(func(any) error { return driver.ErrBadConn })
+	}
 }
 func commitOwned(ctx context.Context, conn *sql.Conn, database string, exec commitExec) error {
 	if err := ctx.Err(); err != nil {
@@ -58,11 +87,64 @@ func beginOwned(ctx context.Context, conn *sql.Conn, statement string) error {
 	if active {
 		return errors.New("recovery_transaction_active")
 	}
-	if _, err = conn.ExecContext(ctx, statement); err != nil {
+	if statement == "BEGIN IMMEDIATE" && ctx.Done() != nil {
+		err = beginCancellable(ctx, conn)
+	} else {
+		_, err = conn.ExecContext(ctx, statement)
+	}
+	if err != nil {
 		return errors.Join(err, rollbackOwned(conn))
 	}
 	return nil
 }
+
+// sqlite3_interrupt does not wake the native busy sleep. Move only the
+// pre-transaction wait into Go. Preserve the connection's configured budget,
+// restoring the native policy before any other statement (especially COMMIT).
+func beginCancellable(ctx context.Context, conn *sql.Conn) (err error) {
+	if err = ctx.Err(); err != nil {
+		return err
+	}
+	var timeout int64
+	bg := context.Background()
+	if err = conn.QueryRowContext(bg, "PRAGMA busy_timeout").Scan(&timeout); err != nil {
+		return err
+	}
+	if timeout == 0 {
+		_, err = conn.ExecContext(ctx, "BEGIN IMMEDIATE")
+		return err
+	}
+	if _, err = conn.ExecContext(bg, "PRAGMA busy_timeout=0"); err != nil {
+		return err
+	}
+	defer restoreBusyTimeout(conn, timeout, &err)
+	// Match the backoff used by SQLite's sqliteDefaultBusyCallback.
+	delays := [...]int{1, 2, 5, 10, 15, 20, 25, 25, 25, 50, 50, 100}
+	until := time.Now().Add(time.Duration(timeout) * time.Millisecond)
+	for i := 0; ; i++ {
+		_, err = conn.ExecContext(ctx, "BEGIN IMMEDIATE")
+		if err == nil {
+			return ctx.Err()
+		}
+		sqlite, ok := err.(sqlite3.Error)
+		left := time.Until(until)
+		if !ok || sqlite.Code != sqlite3.ErrBusy || left <= 0 {
+			return err
+		}
+		// Never retry after acquisition, transaction loss, or an unknown
+		// outcome. No application SQL or callback has run at this point.
+		if active, check := transactionActive(conn); check != nil || active {
+			return errors.Join(err, check)
+		}
+		delay := time.Duration(delays[min(i, len(delays)-1)]) * time.Millisecond
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(min(left, delay)):
+		}
+	}
+}
+
 func transactionActive(conn *sql.Conn) (active bool, err error) {
 	err = conn.Raw(func(raw any) error {
 		native, ok := raw.(*sqlite3.SQLiteConn)

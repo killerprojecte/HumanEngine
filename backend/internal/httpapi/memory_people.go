@@ -5,6 +5,7 @@ import (
 	"errors"
 	"net/http"
 	"net/url"
+	"strconv"
 	"strings"
 	"time"
 
@@ -24,6 +25,11 @@ func peopleQuery(query url.Values, profile bool) *memoryservice.PeopleQuery {
 	want := 1
 	if profile {
 		want++
+	}
+	for _, name := range []string{"page", "limit"} {
+		if profile && query.Has(name) {
+			want++
+		}
 	}
 	if len(query) != want {
 		return nil
@@ -45,7 +51,31 @@ func peopleQuery(query url.Values, profile bool) *memoryservice.PeopleQuery {
 			return nil
 		}
 	}
-	return &memoryservice.PeopleQuery{SceneID: scene, PersonID: person}
+	out := &memoryservice.PeopleQuery{SceneID: scene, PersonID: person}
+	if !profile || (!query.Has("page") && !query.Has("limit")) {
+		return out
+	}
+	parse := func(name string, defaultValue, maxValue int64) (int64, bool) {
+		if !query.Has(name) {
+			return defaultValue, true
+		}
+		values := query[name]
+		if len(values) != 1 || values[0] == "" || values[0][0] < '1' || values[0][0] > '9' {
+			return 0, false
+		}
+		n, err := strconv.ParseInt(values[0], 10, 64)
+		return n, err == nil && n >= 1 && n <= maxValue
+	}
+	page, ok := parse("page", 1, 9007199254740991)
+	if !ok {
+		return nil
+	}
+	limit, ok := parse("limit", 20, 100)
+	if !ok {
+		return nil
+	}
+	out.Page, out.Limit = page, int(limit)
+	return out
 }
 
 func memoryReadID(value string) string {

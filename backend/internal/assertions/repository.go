@@ -3,6 +3,7 @@ package assertions
 import (
 	"errors"
 	"github.com/killerprojecte/HumanEngine/backend/internal/jsjson"
+	"github.com/killerprojecte/HumanEngine/backend/internal/recovery"
 )
 
 // Mutations are explicit transaction-local revision/projection effects. A missing
@@ -79,10 +80,7 @@ func (r *Reader) SupportRefreshCandidates() (out []*Object, err error) {
 	if err = r.ready(); err != nil {
 		return nil, err
 	}
-	rows, err := r.query(`SELECT value FROM memories WHERE CASE
-		WHEN json_valid(value)=0 THEN 1 WHEN json_type(value)<>'object' THEN 1
-		ELSE json_extract(value,'$.lineageStatus')='verified'
-			AND json_extract(value,'$.status') IN ('active','disputed') END ORDER BY rowid DESC`)
+	rows, err := r.query("SELECT value FROM memories WHERE " + recovery.SupportRefreshCandidates + " ORDER BY rowid DESC")
 	if err != nil {
 		return nil, err
 	}

@@ -8,6 +8,7 @@ import (
 	"github.com/killerprojecte/HumanEngine/backend/internal/observability"
 	"github.com/killerprojecte/HumanEngine/backend/internal/recovery"
 	"net/http"
+	"slices"
 	"strings"
 )
 
@@ -52,15 +53,31 @@ func (s *Server) serveDiagnostics(w http.ResponseWriter, r *http.Request, availa
 			response.header.Set("Content-Type", "text/plain; charset=UTF-8")
 			return []byte("404 Not Found"), nil
 		}
+		query := honoQueryValues(r.URL.RawQuery)
+		view, summary := query["view"]
+		if summary && (len(view) != 1 || view[0] != "summary") {
+			response.status = 400
+			return []byte(`{"error":"Invalid request"}`), nil
+		}
 		rows, err := s.diagnostics.ReadRows()
 		if err != nil {
 			return nil, err
 		}
 		items := make([]any, 0, len(rows))
 		for _, row := range rows {
-			item, err := jsjson.NewObject(jsjson.Member{Key: "id", Value: row.ID}, jsjson.Member{Key: "at", Value: row.At}, jsjson.Member{Key: "modelId", Value: row.ModelID}, jsjson.Member{Key: "role", Value: row.Role}, jsjson.Member{Key: "input", Value: row.Input}, jsjson.Member{Key: "output", Value: row.Output})
+			item, err := jsjson.NewObject(jsjson.Member{Key: "id", Value: row.ID}, jsjson.Member{Key: "at", Value: row.At}, jsjson.Member{Key: "modelId", Value: row.ModelID}, jsjson.Member{Key: "role", Value: row.Role})
 			if err != nil {
 				return nil, err
+			}
+			// Never fetch or cache another copy of model I/O. Only project
+			// rows still present in this authorized, unexpired snapshot.
+			if !summary || slices.Contains(query["detail"], row.ID) {
+				if err = item.Set("input", row.Input); err != nil {
+					return nil, err
+				}
+				if err = item.Set("output", row.Output); err != nil {
+					return nil, err
+				}
 			}
 			items = append(items, item)
 		}

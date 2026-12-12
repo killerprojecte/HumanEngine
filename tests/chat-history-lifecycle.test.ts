@@ -16,6 +16,7 @@ test('actual chat page shows local messages before remote, retains them on failu
       },
     }),
     ref: (value?: unknown) => ({ value }),
+    shallowRef: (value?: unknown) => ({ value }),
     computed: (read: () => unknown) => ({
       get value() {
         return read()

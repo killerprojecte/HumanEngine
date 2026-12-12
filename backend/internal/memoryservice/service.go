@@ -64,6 +64,7 @@ type Service struct {
 	revisions        *assertions.Coordinator
 	publishedStore   *assertions.Store
 	publish          func(context.Context, func(*assertions.Reader) ([]byte, error), func([]byte) error) error
+	publishPrepared  func(context.Context, func(*assertions.Reader) ([]byte, error), func([]byte) error) error
 	publishWorkspace func(context.Context, func(*workingset.Service) ([]byte, error), func([]byte) error) error
 	readCurrentPlans func(context.Context, func(*commitments.ReadService) error) error
 }
@@ -76,6 +77,10 @@ func New(d Dependencies) (*Service, error) {
 	if d.ReadPublisher != nil {
 		var err error
 		s.publish, err = d.Assertions.BindPublishedRead(d.ReadPublisher)
+		if err != nil {
+			return nil, err
+		}
+		s.publishPrepared, err = d.Assertions.BindPreparedRead(d.ReadPublisher)
 		if err != nil {
 			return nil, err
 		}

@@ -270,3 +270,49 @@ test('serialization loss before channel creation cannot claim complete asynchron
     assert.equal(store.loggingStatus.shutdownComplete, false)
   }
 })
+
+test('overview and diagnostic summaries keep default reads intact and project only requested current details', async () => {
+  const store = new Store(':memory:', undefined, { stdout: capturedSink([]) })
+  const app = createApp(store, { token: 'synthetic-view' })
+  const headers = { Authorization: 'Bearer synthetic-view' }
+  const read = async (path: string) => {
+    const res = await app.request(path, { headers })
+    assert.equal(res.status, 200)
+    assert.equal(res.headers.get('Cache-Control'), 'no-store')
+    return res.json()
+  }
+  try {
+    for (let i = 0; i < 8; i++) store.log('info', 'fixture', 'synthetic-' + i)
+    assert.equal((await app.request('/api/logs?view=overview')).status, 401)
+    const all = await read('/api/logs')
+    assert.equal(all.length, 8)
+    assert.deepEqual(await read('/api/logs?view=overview'), all.slice(0, 5))
+    assert.equal((await app.request('/api/logs?view=bad', { headers })).status, 400)
+    store.set('settings', { ...store.settings, debugModelIO: true })
+    for (const modelId of ['a', 'b', 'c']) {
+      store.captureDiagnostic(
+        {
+          modelId,
+          role: 'planner',
+          messages: [{ role: 'user', content: 'private-fixture' }],
+          output: { text: 'private-fixture', toolCalls: [] },
+        },
+        ['private-fixture'],
+      )
+    }
+    const path = '/api/diagnostics?view=summary'
+    assert.equal((await app.request(path)).status, 401)
+    const full = await read('/api/diagnostics')
+    const summary = await read(path)
+    assert.equal(summary.length, 3)
+    for (const item of summary)
+      assert.deepEqual(Object.keys(item).sort(), ['at', 'id', 'modelId', 'role'])
+    const visible = path + '&detail=' + full[0].id + '&detail=' + full[2].id
+    assert.deepEqual(await read(visible), [full[0], summary[1], full[2]])
+    assert.ok(!JSON.stringify(full).includes('private-fixture'))
+    store.set('settings', { ...store.settings, debugModelIO: false })
+    assert.deepEqual(await read(visible), [])
+  } finally {
+    store.close()
+  }
+})

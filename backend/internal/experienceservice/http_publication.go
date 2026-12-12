@@ -49,17 +49,17 @@ func (s *Service) PublishCurrentHTTPList(ctx context.Context, publisher *recover
 	}
 	status := http.StatusOK
 	var due []experienceTransition
-	read := func(conn *sql.Conn) (body []byte, err error) {
+	read := func(conn *recovery.WorkingSetReadSession) (body []byte, err error) {
 		status = http.StatusOK
 		due = due[:0]
 		query := func(q string, args ...any) (sourceevents.Rows, error) {
-			return conn.QueryContext(ctx, q, args...)
+			return conn.Query(q, args...)
 		}
-		sources, err := sourceevents.BorrowReadScope(ctx.Err, query)
+		sources, err := sourceevents.BorrowReadScope(conn.CheckScope, query)
 		if err != nil {
 			return nil, err
 		}
-		c := &RuntimeView{owner: s, sources: sources, scope: sourceevents.RuntimeReadScope{Ready: ctx.Err, Query: query}}
+		c := &RuntimeView{owner: s, sources: sources, scope: sourceevents.RuntimeReadScope{Ready: conn.CheckScope, Query: query}}
 		err = guarded(func() {
 			scene := request.SceneID
 			k := prop(c.scene(scene), "kind")
@@ -129,10 +129,7 @@ func (s *Service) PublishCurrentHTTPList(ctx context.Context, publisher *recover
 		handled = true
 		return emit(status, body)
 	}
-	err = publisher.Publish(ctx, read, accept)
-	if err != nil && !handled && publisher.AwaitLocalIntent(ctx, err) {
-		err = publisher.Publish(ctx, read, accept)
-	}
+	err = publisher.PublishPrepared(ctx, read, accept)
 	// Never publish work from a rejected/retried snapshot or hold the
 	// publisher fence while scheduling background work.
 	if err == nil && len(due) != 0 && s.lifecycle != nil {

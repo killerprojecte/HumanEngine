@@ -78,3 +78,19 @@ A native 20-wave registered-source run, with 100,000 total records, 5,000 hot ro
 - During a deterministic legitimate local writer's acknowledgement gap, episodes, working set and their current-plan pre-read could return 503 before qualification started. The source of truth is still the recovery authority. Waiting for the already-recognized local intent in the pre-read, then opening a fresh verified view, allowed a single normal response in targeted tests. Unknown authority, rolled-back acknowledgements, foreign gaps and a callback or sink that has already started must never be retried.
 
 The raw parent/revision memo originally cleared all 64 entries on overflow. Native pinned reads of 1,024 dual-parent leaves with 65 cyclic keys did 2,048 raw record reads and 2,048 raw revision reads. Keeping bounded eviction slots without storing proof decisions reduced both counts to 228 in that harness. The 256-key case remains costly; this removes the 65-key cliff, not the need for a true incremental proof projection.
+
+### High-cardinality presentation reads
+
+Proof density and directory cardinality are separate. The common proof-scale
+probe uses 30 people. A pinned native directory test with 8,000 distinct
+people and 20 synthetic repetitions instead exercises name lookups. Batching
+the exact scoped config keys reduced wall-time median/max from 232/298 ms
+to 108/163 ms in that test. This is not the mixed-writer proof benchmark.
+The test checks all person IDs and counts, absence/normalization of names,
+an intervening name change before publication and a malformed late profile.
+
+```sh
+HE_PEOPLE_NAMES_ROWS=8000 HE_PEOPLE_NAMES_ROUNDS=20 \
+go test -tags 'humanengine_icu sqlite_fts5' ./internal/memoryservice \
+  -run '^TestPinnedDirectoryManyPresentations$' -count=1 -v
+```

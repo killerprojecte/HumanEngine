@@ -118,6 +118,9 @@ func peopleDirectory(scene string, counts []assertions.PersonMemoryCount, names 
 	if orderErr != nil {
 		return nil, orderErr
 	}
+	if err := names.primeDirectory(counts); err != nil {
+		return nil, err
+	}
 	people := make([]any, 0, len(counts))
 	for _, v := range counts {
 		person := personObject("personId", v.PersonID, "recordCount", float64(v.Count))

@@ -30,9 +30,18 @@ roles enforce the retained role value across one complete operation (including
 all retries/fallbacks or embedding batches). It is not another per-model
 request timeout. Existing route values are preserved exactly, even when shorter
 than the provider's potential retry sequence. Newly created routes use 180000 ms.
-Each attempt is capped by both the provider timeout and the remaining stage
-budget; consequently not every configured retry is guaranteed to run. Allow room
-for retry backoff and tool work when choosing a stage budget.
+Before the first meaningful streamed output, each attempt is capped by both
+the provider timeout and the remaining stage budget. Consequently not every
+configured retry is guaranteed to run. Non-streaming calls retain these timers.
+
+For native SSE, the first meaningful text, reasoning, or tool argument stops
+the managed first-output timers. From then on, a stream with no new meaningful
+output for the provider timeout (minimum 5 seconds, default 30 seconds) fails
+with cause `provider_stream_idle_timeout`. Keepalives and unchanged snapshots
+do not extend the deadline. Even an active stream ends after 30 minutes from
+first output (`provider_stream_total_timeout`). Neither timeout retries the
+paid request, switches models, nor publishes a partial response. Caller
+cancellation remains active throughout.
 
 ## Tool loop
 
@@ -56,8 +65,8 @@ Tool results must be supplied with the matching call ID, including failed or
 cancelled operations. Tool names use dots internally; the wire encoding replaces
 dots with double underscores. Ambiguous name mappings are rejected.
 
-Both protocols use non-streaming requests initially: no partial argument fragment
-can trigger a send. Truncated/incomplete output, unsupported tools, duplicate
+Neither streaming nor non-streaming requests can trigger a send from partial
+argument fragments. Truncated/incomplete output, unsupported tools, duplicate
 call IDs, or malformed argument objects fail the entire attempt. Model fallback
 cannot itself replay a tool because this module never executes one. The core
 remains responsible for deduplication across later model tool calls and for

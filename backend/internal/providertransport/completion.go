@@ -7,6 +7,7 @@ import (
 	"github.com/killerprojecte/HumanEngine/backend/internal/quiescence"
 	"maps"
 	"reflect"
+	"time"
 
 	"github.com/killerprojecte/HumanEngine/backend/internal/modelservice"
 	"github.com/killerprojecte/HumanEngine/backend/internal/providerwire"
@@ -228,6 +229,7 @@ func (m *Message) Release() error {
 func (m *NativeModels) nativeCompletion(r Request, modelID string, wireNames map[string]string) modelservice.Invocation {
 	return m.asyncInvocation(func(ctx context.Context, attempt modelservice.Attempt, complete func(any, error)) {
 		r.FirstContent = attempt.FirstContent
+		r.streamIdle = time.Duration(attempt.TimeoutMS) * time.Millisecond
 		secrets := append([]string{}, r.diagnosticSecrets...)
 		r.credentialUsed = func(value string) {
 			if value != "" {

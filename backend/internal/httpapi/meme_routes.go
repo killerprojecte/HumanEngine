@@ -345,9 +345,9 @@ func (s *Server) runMemeRoute(ctx context.Context, operation, id string, input *
 		response.header.Set("Content-Type", "image/webp")
 		response.header.Set("Cache-Control", "no-store")
 	case "update":
-		asset, e = owner.Update(ctx, id, input)
+		return owner.UpdateAndPublish(ctx, id, input, func(b []byte) error { response.status = 200; return response.enqueue(ctx, b) })
 	case "inclusion":
-		asset, e = owner.AdminSetIncluded(ctx, id, memeGet(input, "included") == true)
+		return owner.SetIncludedAndPublish(ctx, id, memeGet(input, "included") == true, func(b []byte) error { response.status = 200; return response.enqueue(ctx, b) })
 	case "delete":
 		var ok bool
 		ok, e = owner.AdminDelete(ctx, id)

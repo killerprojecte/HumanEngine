@@ -297,7 +297,20 @@ func (s *Service) original(ctx context.Context, c Context, id string, available 
 // in one witness. The caller must read and decode the file after this session.
 func (s *Service) OriginalWithSession(ctx context.Context, ws *recovery.WriteSession, c Context, id string) (out Original, e error) {
 	e = s.withSession(ctx, ws, func(p *scope) error {
-		out, e = s.scopedOriginal(p, c, id, true)
+		// A physical send can record usage while the image is being decoded.
+		// These two top-level usage fields are not inputs to visibility,
+		// path, size or digest. Keep every other field and every source query
+		// in the witness. Admin and search queries still read the entire row.
+		rows, err := p.queryAssets(`SELECT CASE WHEN json_valid(value)
+            THEN json_remove(value, '$.usageCount', '$.lastUsedAt') ELSE value END
+            FROM main.meme_assets WHERE id=?`, id)
+		if err != nil {
+			return err
+		}
+		if len(rows) != 1 {
+			return ErrOriginalUnavailable
+		}
+		out, e = s.scopedOriginalAsset(p, c, id, rows[0], true)
 		return e
 	})
 	return

@@ -93,7 +93,10 @@ func (a *Application) composeMemory(ctx context.Context, o Owners, settings map[
 	}
 	a.Maintenance, err = workingset.NewMaintenance(workingset.MaintenancePorts{
 		Enabled: func() (enabled bool, err error) {
-			err = o.Authority.Publish(context.Background(), o.Main, func(*sql.Conn) ([]byte, error) { enabled = workspaceEnabled(); return nil, nil }, func([]byte) error { return nil })
+			// Only the synchronous feature check is independent of W. The first
+			// queue discovery in maintenanceBatch must still observe the commit
+			// of any coalesced pre-commit NotifyInSession.
+			err = o.Authority.PublishSnapshot(context.Background(), o.Main, a.readPublisher, func(*sql.Conn) ([]byte, error) { enabled = workspaceEnabled(); return nil, nil }, func([]byte) error { return nil })
 			return
 		},
 		EnabledInSession: func(session *recovery.WriteSession) (bool, error) {

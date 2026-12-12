@@ -65,6 +65,7 @@ const menuItems = computed(() =>
 )
 let disposed = false
 let refreshQueued = false
+let reading: AbortController | undefined
 let timer: ReturnType<typeof setInterval> | undefined
 async function refresh() {
   if (disposed) return
@@ -74,8 +75,9 @@ async function refresh() {
   }
   refreshQueued = false
   busy.value = true
+  const controller = (reading = new AbortController())
   try {
-    const result = await client.GET('/api/embedding-index')
+    const result = await client.GET('/api/embedding-index', { signal: controller.signal })
     if (!result.data) throw new Error(t('networkError'))
     if (!disposed) {
       status.value = result.data
@@ -89,6 +91,7 @@ async function refresh() {
       uncertain.value = true
     }
   } finally {
+    reading = undefined
     busy.value = false
     if (refreshQueued && !disposed) void refresh()
   }
@@ -155,6 +158,8 @@ onMounted(() => {
 })
 onBeforeUnmount(() => {
   disposed = true
+  // Stop only the abandoned status read; an accepted action must not be retried.
+  reading?.abort()
   if (timer) clearInterval(timer)
 })
 </script>

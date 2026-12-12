@@ -18,7 +18,11 @@ func profilePageBounds(total int, requested int64, limit int) (peoplePage, int) 
 
 func readPeopleProfileRecords(read *memoryread.Service, q PeopleQuery, input memoryread.Input, offset int) ([]*Object, map[*Object][]any, error) {
 	evidence := map[*Object][]any{}
-	list, err := read.ListWithProofs(input, func(record *Object, proofs []any) {
+	load := read.ListWithProofs
+	if q.Limit != 0 && input.IDs == nil {
+		load = read.ListProfileCandidates
+	}
+	list, err := load(input, func(record *Object, proofs []any) {
 		if offset+len(evidence) < 200 && text(peopleScope(record, q.SceneID), "personId") == q.PersonID {
 			evidence[record] = proofs
 		}

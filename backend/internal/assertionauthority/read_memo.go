@@ -126,6 +126,7 @@ func (a *Authority) RegisteredSourceHead(scene, message string) (*Object, error)
 
 type visibilityProof struct {
 	raw           string
+	bytes         int
 	found, parsed bool
 	value         []any
 	err           error
@@ -133,7 +134,8 @@ type visibilityProof struct {
 
 // PrimeDirectoryProofs is an optional I/O prefetch. Parsing aids source
 // discovery, but errors are surfaced only if qualification reaches that row.
-// The private parsed bodies are never handed out to projection callers.
+// Parsed bodies remain private while memoized. A matched profile may
+// transfer an already-current proof only after detaching it from this memo.
 func (a *Authority) PrimeDirectoryProofs(ids []string) {
 	memo, enabled := a.read.(*snapshotReads)
 	if !enabled {
@@ -156,7 +158,7 @@ func (a *Authority) PrimeDirectoryProofs(ids []string) {
 			continue
 		}
 		raw, found := bodies[id]
-		item := &visibilityProof{raw: raw, found: found}
+		item := &visibilityProof{raw: raw, bytes: len(raw), found: found}
 		memo.directoryProof[id] = item
 		for _, proof := range item.parse() {
 			for _, source := range getProofSourcesForPrefetch(proof) {

@@ -4,15 +4,26 @@ import "github.com/killerprojecte/HumanEngine/backend/internal/assertions"
 
 // DirectoryCurrent combines the two ordinary checks for the scene directory.
 // Only a pinned, single-proof leaf with direct, source-free, untimed manual
-// inputs admits the shortcut. It cannot authorize a profile or a model read.
+// inputs admits the shortcut. A directory count never authorizes a profile.
 func (a *Authority) DirectoryCurrent(record *Object) (bool, error) {
+	if result, handled, e := a.directCurrent(record); handled || e != nil {
+		return result, e
+	}
+	return a.SupportedAndCurrent(record)
+}
+
+// directCurrent checks the proof itself. It does not consult a directory
+// result or make any decision about which evidence may be exposed.
+func (a *Authority) directCurrent(record *Object) (bool, bool, error) {
 	if memo, ok := a.read.(*snapshotReads); ok && memo.directoryProof != nil &&
 		get(record, "lineageStatus") == "verified" && get(record, "status") == "active" &&
 		!has(record, "validFrom") && !has(record, "validUntil") && !has(record, "internalUse") {
-		if result, handled, e := a.directDirectoryProof(memo, record); handled || e != nil {
-			return result, e
-		}
+		return a.directDirectoryProof(memo, record)
 	}
+	return false, false, nil
+}
+
+func (a *Authority) SupportedAndCurrent(record *Object) (bool, error) {
 	supported, err := a.Supported(record)
 	if !supported || err != nil {
 		return false, err

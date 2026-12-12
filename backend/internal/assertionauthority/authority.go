@@ -385,6 +385,11 @@ func (a *Authority) SanitizeWithProofs(memory *Object) (*Object, []any, error) {
 	if e != nil {
 		return nil, nil, e
 	}
+	return a.projectCurrentRecord(memory, proofs)
+}
+
+func (a *Authority) projectCurrentRecord(memory *Object, proofs []any) (*Object, []any, error) {
+	var e error
 	var sources []any
 	if get(memory, "lineageStatus") == "verified" {
 		sources, e = proofSources(proofs)
@@ -409,6 +414,10 @@ func (a *Authority) SanitizeWithProofs(memory *Object) (*Object, []any, error) {
 	}
 	record := memory.Clone()
 	_ = record.Set("sources", sources)
+	if len(proofs) == 0 {
+		record.Delete("observedAt")
+		return record, proofs, nil
+	}
 	record, e = a.WithObservation(record, proofs)
 	return record, proofs, e
 }

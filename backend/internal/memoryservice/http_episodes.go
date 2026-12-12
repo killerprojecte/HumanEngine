@@ -174,6 +174,8 @@ func (s *Service) prepareWorkspaceCandidates(ctx context.Context, q EpisodesQuer
 		return candidates[:min(len(candidates), 28)], nil
 	}
 	var candidates []*Object
+	var refs []Reference
+	refsReady := false
 	if maintain {
 		candidates, err = s.read(ctx, s.d.Assertions, input)
 		if err == nil {
@@ -188,6 +190,13 @@ func (s *Service) prepareWorkspaceCandidates(ctx context.Context, q EpisodesQuer
 			candidates, limited, e = read.WorkspacePage(input, 28, func(record *Object) bool {
 				return workspaceRecordMatches(record, q, experienceOnly)
 			})
+			if e != nil || s.d.Assertions != s.publishedStore {
+				return e
+			}
+			// These records were just fully qualified in this very view.
+			// Read their exact state before giving up the snapshot. Legacy
+			// imports still go through the original checked writer path.
+			refs, refsReady, e = workspaceRankedReferences(r, candidates)
 			return e
 		}
 		if s.d.Assertions != s.publishedStore {
@@ -199,9 +208,11 @@ func (s *Service) prepareWorkspaceCandidates(ctx context.Context, q EpisodesQuer
 	if err != nil {
 		return out, err
 	}
-	refs, err := s.capture(ctx, scene, candidates, false)
-	if err != nil {
-		return out, err
+	if !refsReady {
+		refs, err = s.capture(ctx, scene, candidates, false)
+		if err != nil {
+			return out, err
+		}
 	}
 	byID := make(map[string]*Object, len(candidates))
 	for _, record := range candidates {
@@ -269,6 +280,30 @@ func (s *Service) prepareWorkspaceCandidates(ctx context.Context, q EpisodesQuer
 		return nil
 	})
 	return out, err
+}
+
+// workspaceRankedReferences only consumes the trusted ranking output while
+// its exact read is active. The later plan resolver and response gate still
+// revalidate reference state, complete record equality and current proof.
+func workspaceRankedReferences(r *assertions.Reader, candidates []*Object) ([]Reference, bool, error) {
+	out := make([]Reference, 0, len(candidates))
+	for _, record := range candidates {
+		id := text(record, "id")
+		state, err := r.State(id)
+		if err != nil {
+			return nil, false, err
+		}
+		if state.Deleted {
+			continue
+		}
+		if state.Version == 0 && state.DeletionEpoch == 0 {
+			return nil, false, nil
+		}
+		if state.Version > 0 {
+			out = append(out, Reference{ID: id, Version: state.Version, DeletionEpoch: state.DeletionEpoch})
+		}
+	}
+	return out, true, nil
 }
 
 func (s *Service) refreshWorkspaceMetadata(ctx context.Context, sceneID string, selections []workingset.Selection) error {

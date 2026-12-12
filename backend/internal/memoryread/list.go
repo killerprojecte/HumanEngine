@@ -5,8 +5,10 @@ package memoryread
 
 import (
 	"errors"
+
 	"github.com/killerprojecte/HumanEngine/backend/internal/assertionauthority"
 	"github.com/killerprojecte/HumanEngine/backend/internal/assertions"
+	"github.com/killerprojecte/HumanEngine/backend/internal/jsjson"
 )
 
 type Input = assertions.ListRead
@@ -52,7 +54,12 @@ func (s *Service) list(input Input, visit func(*assertions.Object, []any)) ([]*a
 			return e
 		}
 		eligible := []*assertions.Object{}
-		for _, record := range rows {
+		const batch = 96
+		prime := visit != nil && r.UsesPinnedRead()
+		for i, record := range rows {
+			if prime && i%batch == 0 {
+				primeVisibleRecordProofs(a, rows[i:min(i+batch, len(rows))])
+			}
 			ok, e := a.Supported(record)
 			if e != nil {
 				return e
@@ -69,7 +76,10 @@ func (s *Service) list(input Input, visit func(*assertions.Object, []any)) ([]*a
 			}
 		}
 		// Source filter completes before any sanitize call.
-		for _, record := range eligible {
+		for i, record := range eligible {
+			if prime && i%batch == 0 && len(rows) > batch {
+				primeVisibleRecordProofs(a, eligible[i:min(i+batch, len(eligible))])
+			}
 			v, proofs, e := a.SanitizeWithProofs(record)
 			if e != nil {
 				return e
@@ -85,4 +95,20 @@ func (s *Service) list(input Input, visit func(*assertions.Object, []any)) ([]*a
 		return nil, e
 	}
 	return out, nil
+}
+
+// Prefetch only immutable raw inputs. Do not change qualification, proof
+// traversal, order or when sanitize happens relative to the filter.
+func primeVisibleRecordProofs(a *assertionauthority.Authority, rows []*assertions.Object) {
+	ids := make([]string, 0, len(rows))
+	for _, record := range rows {
+		lineage, _ := record.Get("lineageStatus")
+		id, _ := record.Get("id")
+		if id, ok := id.(string); lineage == "verified" && ok && id != "" {
+			if _, err := jsjson.UTF8Text(id); err == nil {
+				ids = append(ids, id)
+			}
+		}
+	}
+	a.PrimeDirectoryProofs(ids)
 }

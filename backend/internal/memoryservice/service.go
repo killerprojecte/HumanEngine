@@ -88,7 +88,10 @@ func New(d Dependencies) (*Service, error) {
 		if err != nil {
 			return nil, err
 		}
-		plans, err := d.Commitments.BindPublishedCurrent(d.ReadPublisher, d.Assertions, d.Authority)
+		// Workspace candidate qualification is pure and can be refreshed before
+		// a separately fenced response. Do not hold the writer reservation
+		// during the optimistic read of its proofs, names or plan data.
+		plans, err := d.Commitments.BindPreparedCurrent(d.ReadPublisher, d.Assertions, d.Authority)
 		if err != nil {
 			return nil, err
 		}

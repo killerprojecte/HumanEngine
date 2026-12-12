@@ -17,6 +17,7 @@ import (
 	"github.com/killerprojecte/HumanEngine/backend/internal/credentials"
 	"github.com/killerprojecte/HumanEngine/backend/internal/modelservice"
 	"github.com/killerprojecte/HumanEngine/backend/internal/providerwire"
+	"github.com/killerprojecte/HumanEngine/backend/internal/recovery"
 )
 
 type Provider struct {
@@ -55,6 +56,7 @@ type CredentialResolver interface {
 	Resolve(context.Context, Provider) (string, error)
 }
 type StoredCredentials struct {
+	Reader    *recovery.ReadPublisher
 	Store     *credentials.Store
 	LookupEnv func(string) (string, bool)
 }
@@ -63,7 +65,7 @@ func (c StoredCredentials) Resolve(ctx context.Context, p Provider) (string, err
 	if c.Store == nil {
 		return "", errors.New("credential_store_required")
 	}
-	secret, ok, err := c.Store.Get(ctx, "model", p.ID)
+	secret, ok, err := c.Store.GetPublished(ctx, c.Reader, "model", p.ID)
 	if err != nil {
 		return "", err
 	}

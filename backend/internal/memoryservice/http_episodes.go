@@ -145,29 +145,51 @@ func (s *Service) prepareWorkspaceCandidates(ctx context.Context, q EpisodesQuer
 			return out, err
 		}
 	}
-	candidates, err := s.read(ctx, s.d.Assertions, input)
+	limited := false
+	selectRows := func(candidates []*Object) ([]*Object, error) {
+		candidates = episodeCandidates(candidates, q, experienceOnly)
+		var compareErr error
+		sort.SliceStable(candidates, func(i, j int) bool {
+			if compareErr != nil {
+				return false
+			}
+			a, b := candidates[i], candidates[j]
+			var order int
+			var err error
+			if left, right := text(b, "learnedAt"), text(a, "learnedAt"); left != right {
+				order, err = s.d.Authority.Compare(left, right)
+			}
+			if err == nil && order == 0 {
+				order, err = s.d.Authority.Compare(text(a, "id"), text(b, "id"))
+			}
+			compareErr = err
+			return order < 0
+		})
+		if compareErr != nil {
+			return nil, compareErr
+		}
+		limited = len(candidates) > 28
+		return candidates[:min(len(candidates), 28)], nil
+	}
+	var candidates []*Object
+	if maintain {
+		candidates, err = s.read(ctx, s.d.Assertions, input)
+		if err == nil {
+			candidates, err = selectRows(candidates)
+		}
+	} else {
+		err = s.readAssertions(ctx, s.d.Assertions, func(r *assertions.Reader) error {
+			read, e := memoryread.New(r, s.d.Authority)
+			if e != nil {
+				return e
+			}
+			candidates, e = read.ListSelected(input, selectRows)
+			return e
+		})
+	}
 	if err != nil {
 		return out, err
 	}
-	candidates = episodeCandidates(candidates, q, experienceOnly)
-	var compareErr error
-	sort.SliceStable(candidates, func(i, j int) bool {
-		if compareErr != nil {
-			return false
-		}
-		a, b := candidates[i], candidates[j]
-		order, err := s.d.Authority.Compare(text(b, "learnedAt"), text(a, "learnedAt"))
-		if err == nil && order == 0 {
-			order, err = s.d.Authority.Compare(text(a, "id"), text(b, "id"))
-		}
-		compareErr = err
-		return order < 0
-	})
-	if compareErr != nil {
-		return out, compareErr
-	}
-	limited := len(candidates) > 28
-	candidates = candidates[:min(len(candidates), 28)]
 	refs, err := s.capture(ctx, scene, candidates, false)
 	if err != nil {
 		return out, err

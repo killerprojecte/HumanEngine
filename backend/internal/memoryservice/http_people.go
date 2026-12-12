@@ -47,11 +47,11 @@ func (a *AdminRead) PublishPeople(ctx context.Context, q *PeopleQuery, emit func
 		names := peopleNames{r, q.SceneID, map[string]string{}}
 		compare := a.memory.d.Authority.Compare
 		if q.PersonID == "" {
-			records, err := read.List(input)
+			ids, err := read.ScenePersonIDs(q.SceneID)
 			if err != nil {
 				return nil, err
 			}
-			return peopleDirectory(q.SceneID, records, &names, compare)
+			return peopleDirectory(q.SceneID, ids, &names, compare)
 		}
 		evidence := map[*Object][]any{}
 		records, err := read.ListWithProofs(input, func(record *Object, proofs []any) {
@@ -99,16 +99,14 @@ func peopleScope(record *Object, scene string) *Object {
 	return nil
 }
 
-func peopleDirectory(scene string, records []*Object, names *peopleNames, compare func(string, string) (int, error)) ([]byte, error) {
+func peopleDirectory(scene string, personIDs []string, names *peopleNames, compare func(string, string) (int, error)) ([]byte, error) {
 	ids := []string{}
 	counts := map[string]int{}
-	for _, record := range records {
-		if id := text(peopleScope(record, scene), "personId"); id != "" {
-			if counts[id] == 0 {
-				ids = append(ids, id)
-			}
-			counts[id]++
+	for _, id := range personIDs {
+		if counts[id] == 0 {
+			ids = append(ids, id)
 		}
+		counts[id]++
 	}
 	var orderErr error
 	slices.SortStableFunc(ids, func(a, b string) int {

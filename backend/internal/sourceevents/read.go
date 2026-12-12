@@ -7,6 +7,7 @@ import (
 	"sync/atomic"
 
 	"github.com/killerprojecte/HumanEngine/backend/internal/jsjson"
+	"github.com/killerprojecte/HumanEngine/backend/internal/recovery"
 )
 
 type Rows interface {
@@ -49,13 +50,16 @@ func (s *Store) view() *View {
 	}, query: func(q string, args ...any) (Rows, error) { return s.session.Query(q, bind(args)...) }}
 }
 func (s *Store) Read(ctx context.Context, fn func(*View) error) error {
+	return s.read(ctx, nil, fn)
+}
+func (s *Store) read(ctx context.Context, reader *recovery.ReadPublisher, fn func(*View) error) error {
 	if s.bindingError != nil {
 		return s.bindingError
 	}
 	if s.session != nil || s.maintenance != nil {
 		return fn(s.view())
 	}
-	return s.authority.Publish(ctx, s.main, func(conn *sql.Conn) ([]byte, error) {
+	return s.authority.PublishSnapshot(ctx, s.main, reader, func(conn *sql.Conn) ([]byte, error) {
 		var active atomic.Bool
 		active.Store(true)
 		defer active.Store(false)

@@ -9,12 +9,24 @@ import (
 
 	"github.com/killerprojecte/HumanEngine/backend/internal/botruntime"
 	"github.com/killerprojecte/HumanEngine/backend/internal/jsjson"
+	"github.com/killerprojecte/HumanEngine/backend/internal/recovery"
 )
 
+// WithReadPublisher isolates ordinary runtime projections from the source
+// writer. A scoped recall/edit still reads its exact transaction, never this pool.
+func (a *RuntimeAuthority) WithReadPublisher(reader *recovery.ReadPublisher) *RuntimeAuthority {
+	bound := *a
+	reads := *a.runtimeReads
+	reads.reader = reader
+	bound.runtimeReads = &reads
+	return &bound
+}
+
 type runtimeReads struct {
-	store *Store
-	view  *View
-	lease *atomic.Bool
+	reader *recovery.ReadPublisher
+	store  *Store
+	view   *View
+	lease  *atomic.Bool
 }
 
 func (r *runtimeReads) read(fn func(*View) error) error {
@@ -39,7 +51,7 @@ func (r *runtimeReads) read(fn func(*View) error) error {
 		}
 		return r.store.ready()
 	}
-	return r.store.Read(context.Background(), fn)
+	return r.store.read(context.Background(), r.reader, fn)
 }
 func (r *runtimeReads) Ready() error { return r.read(func(*View) error { return nil }) }
 func rawRow(v *View, query string, args ...any) (string, bool, error) {

@@ -94,7 +94,28 @@ func (r *ReadPublisher) PublishWithGate(ctx context.Context, read func(*sql.Conn
 	return r.authority.publish(ctx, r.main, read, emit)
 }
 
-// AwaitLocalIntent is for an HTTP read that has not published anything. It
+// PublishSnapshot runs a read-only projection through a pool belonging to
+// this installation. Standalone owners without a reader keep the original
+// publication path. Never repeat a projection or emit, including on failure.
+func (a *Authority) PublishSnapshot(ctx context.Context, main *sql.DB, reader *ReadPublisher, read func(*sql.Conn) ([]byte, error), emit func([]byte) error) error {
+	if reader == nil {
+		return a.Publish(ctx, main, read, emit)
+	}
+	if !reader.OwnedBy(main, a) {
+		return errors.New("recovery_read_owner_mismatch")
+	}
+	started := false
+	err := reader.Publish(ctx, func(c *sql.Conn) ([]byte, error) {
+		started = true
+		return read(c)
+	}, emit)
+	if err != nil && !started && reader.AwaitLocalIntent(ctx, err) {
+		return reader.Publish(ctx, read, emit)
+	}
+	return err
+}
+
+// AwaitLocalIntent is for a read that has not published anything. It
 // waits only for this installation's known in-process intent, after the failed
 // read has released its connections and authority lock. A crash, foreign writer,
 // or unknown divergence is not retried. A caller must revalidate on a new read.

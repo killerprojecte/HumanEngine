@@ -46,7 +46,10 @@ func NewStore(ctx context.Context, main *sql.DB, authority *recovery.Authority, 
 	return &Store{main: main, authority: authority, keyPath: keyPath, mu: make(chan struct{}, 1)}, nil
 }
 func (s *Store) readyRead(ctx context.Context, read func(*sql.Conn) error) error {
-	return s.authority.Publish(ctx, s.main, func(c *sql.Conn) ([]byte, error) { return nil, read(c) }, func([]byte) error { return nil })
+	return s.readSnapshot(ctx, nil, read)
+}
+func (s *Store) readSnapshot(ctx context.Context, reader *recovery.ReadPublisher, read func(*sql.Conn) error) error {
+	return s.authority.PublishSnapshot(ctx, s.main, reader, func(c *sql.Conn) ([]byte, error) { return nil, read(c) }, func([]byte) error { return nil })
 }
 func keys(namespace, name string) (string, string, error) {
 	ns, err := jsjson.UTF8Text(namespace)
@@ -90,20 +93,26 @@ func (s *Store) Has(ctx context.Context, namespace, name string) (bool, error) {
 	return found && err == nil, err
 }
 func (s *Store) Get(ctx context.Context, namespace, name string) (string, bool, error) {
+	return s.GetPublished(ctx, nil, namespace, name)
+}
+
+// GetPublished keeps key custody and decryption on the original store. The
+// dedicated reader only replaces the connection used for a fresh lookup.
+func (s *Store) GetPublished(ctx context.Context, reader *recovery.ReadPublisher, namespace, name string) (string, bool, error) {
 	if err := s.lock(ctx); err != nil {
 		return "", false, err
 	}
 	defer s.unlock()
-	return s.get(ctx, namespace, name)
+	return s.get(ctx, reader, namespace, name)
 }
-func (s *Store) get(ctx context.Context, namespace, name string) (string, bool, error) {
+func (s *Store) get(ctx context.Context, reader *recovery.ReadPublisher, namespace, name string) (string, bool, error) {
 	ns, n, err := keys(namespace, name)
 	if err != nil {
 		return "", false, err
 	}
 	var value string
 	found := false
-	err = s.readyRead(ctx, func(c *sql.Conn) error {
+	err = s.readSnapshot(ctx, reader, func(c *sql.Conn) error {
 		var envelope string
 		err := c.QueryRowContext(ctx, "SELECT ciphertext FROM secrets WHERE namespace=? AND name=?", ns, n).Scan(&envelope)
 		if errors.Is(err, sql.ErrNoRows) {
@@ -153,7 +162,7 @@ func (s *Store) RedactionValues(ctx context.Context) ([]string, error) {
 	}
 	values := []string{}
 	for _, pair := range names {
-		v, found, err := s.get(ctx, pair[0], pair[1])
+		v, found, err := s.get(ctx, nil, pair[0], pair[1])
 		if err != nil {
 			return nil, err
 		}

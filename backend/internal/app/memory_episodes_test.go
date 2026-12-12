@@ -39,6 +39,11 @@ func TestMemoryEpisodesActualSource(t *testing.T) {
 	}
 	app, db := memoryDeleteApplication(t, "synthetic-token")
 	ctx := t.Context()
+	// This oracle attributes workspace-table writes to the GET only. Stop
+	// the independent maintenance consumer, as in the working-set oracle.
+	if err := app.Maintenance.CloseAndWait(ctx); err != nil {
+		t.Fatal(err)
+	}
 	exec := func(sql string, args ...any) {
 		t.Helper()
 		if _, err := db.ExecContext(ctx, sql, args...); err != nil {

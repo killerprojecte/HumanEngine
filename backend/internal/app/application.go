@@ -137,11 +137,17 @@ func assemble(ctx context.Context, owners Owners, options Options, collator *top
 		return next, nil
 	}
 	app.models.Router = func(call context.Context) (*providertransport.NativeModels, error) {
-		latest, e := readConfiguration(call, owners.Main, owners.Authority)
+		latest, e := readConfigurationSnapshot(call, owners.Main, owners.Authority, app.readPublisher)
 		if e != nil {
 			return nil, e
 		}
-		return buildModelRouter(latest.models, latest.settings)
+		router, e := buildModelRouter(latest.models, latest.settings)
+		if e != nil {
+			return nil, e
+		}
+		router.Client.Credentials = providertransport.StoredCredentials{Store: owners.Credentials, LookupEnv: options.LookupEnv, Reader: app.readPublisher}
+		router.Client.Budgets = modelBudgetRead{owners.Budgets, owners.Authority, app.readPublisher}
+		return router, nil
 	}
 	embeddingRouter := func(_ context.Context, pinned *jsjson.Object, settings map[string]any) (*providertransport.NativeModels, error) {
 		raw, err := jsjson.Marshal(pinned)
@@ -179,6 +185,7 @@ func assemble(ctx context.Context, owners Owners, options Options, collator *top
 	if err != nil {
 		return app, err
 	}
+	runtimeAuthority = runtimeAuthority.WithReadPublisher(app.readPublisher)
 	app.Engine, err = memeengine.NewRuntime(owners.Main, owners.Authority, owners.Memes, owners.Habits, owners.Assertions, owners.Sources, owners.Codec, app.models, runtimeAuthority, runtimeSettings(config.settings), owners.Dates, owners.Compare, botruntime.Extension{}, app.readPublisher)
 	if err != nil {
 		return app, err

@@ -102,7 +102,7 @@ func (a *Application) composeRules(o Owners) {
 }
 func (r *rulesToolOwner) manual(ctx context.Context, c *botruntime.TurnContext) ([]any, error) {
 	out := []any{}
-	err := r.owners.Authority.Publish(ctx, r.owners.Main, func(conn *sql.Conn) ([]byte, error) {
+	err := r.owners.Authority.PublishSnapshot(ctx, r.owners.Main, r.app.readPublisher, func(conn *sql.Conn) ([]byte, error) {
 		var raw string
 		err := conn.QueryRowContext(ctx, "SELECT value FROM config WHERE key='rules'").Scan(&raw)
 		if err == sql.ErrNoRows {

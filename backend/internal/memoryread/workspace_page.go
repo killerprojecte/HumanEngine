@@ -55,7 +55,7 @@ func (s *Service) WorkspacePage(input Input, limit int, match func(*assertions.O
 			return err
 		}
 		for {
-			rank, ok, err := next()
+			rank, ok, err := next(a)
 			if err != nil {
 				return err
 			}
@@ -101,7 +101,7 @@ func (s *Service) WorkspacePage(input Input, limit int, match func(*assertions.O
 	return out, limited, nil
 }
 
-type nextWorkspaceRank func() (assertions.WorkspaceRank, bool, error)
+type nextWorkspaceRank func(*assertionauthority.Authority) (assertions.WorkspaceRank, bool, error)
 
 func (s *Service) workspaceNext(input Input) (nextWorkspaceRank, error) {
 	if s.options.CanonicalWorkspaceOrder {
@@ -122,7 +122,7 @@ func (s *Service) workspaceNext(input Input) (nextWorkspaceRank, error) {
 	if queue.err != nil {
 		return nil, queue.err
 	}
-	return func() (assertions.WorkspaceRank, bool, error) {
+	return func(*assertionauthority.Authority) (assertions.WorkspaceRank, bool, error) {
 		if queue.Len() == 0 {
 			return assertions.WorkspaceRank{}, false, nil
 		}
@@ -138,12 +138,21 @@ func (s *Service) workspaceCanonicalNext(input Input) nextWorkspaceRank {
 	var after *assertions.WorkspaceRank
 	var pending []assertions.WorkspaceRank
 	var end bool
-	return func() (assertions.WorkspaceRank, bool, error) {
+	return func(a *assertionauthority.Authority) (assertions.WorkspaceRank, bool, error) {
 		if len(pending) == 0 && !end {
 			var err error
 			pending, err = s.reader.CanonicalWorkspaceRanks(input, after, stride)
 			if err != nil {
 				return assertions.WorkspaceRank{}, false, err
+			}
+			if len(pending) > 1 && s.reader.UsesPinnedRead() {
+				// Canonical rank IDs are storage keys. Only prefetch inputs;
+				// all visibility and sanitization checks still run in order.
+				ids := make([]string, len(pending))
+				for i, rank := range pending {
+					ids[i] = rank.ID
+				}
+				a.PrimeDirectoryProofs(ids)
 			}
 			end = len(pending) < stride
 		}

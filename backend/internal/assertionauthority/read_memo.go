@@ -110,6 +110,20 @@ func (s *snapshotSources) Registered(scene, id string) (*sourceevents.Metadata, 
 	})
 }
 
+// RegisteredSourceHead returns a fresh JSON value for computing a workspace
+// qualification hash. It shares raw registration inputs with the authority,
+// not an eligibility decision, and never exposes a mutable cached object.
+func (a *Authority) RegisteredSourceHead(scene, message string) (*Object, error) {
+	if err := a.read.CheckScope(); err != nil {
+		return nil, err
+	}
+	head, err := a.events.Registered(scene, message)
+	if err != nil || head == nil {
+		return nil, err
+	}
+	return head.Value(), nil
+}
+
 type visibilityProof struct {
 	raw           string
 	found, parsed bool
@@ -150,10 +164,10 @@ func (a *Authority) PrimeDirectoryProofs(ids []string) {
 				if len(pairs) >= 192 || seen[pair] || pair.SceneID == "" || pair.MessageID == "" {
 					continue
 				}
-				if _, err := jsjson.UTF8Text(pair.SceneID); err != nil {
+				if encoded, err := jsjson.UTF8Text(pair.SceneID); err != nil || encoded != pair.SceneID {
 					continue
 				}
-				if _, err := jsjson.UTF8Text(pair.MessageID); err != nil {
+				if encoded, err := jsjson.UTF8Text(pair.MessageID); err != nil || encoded != pair.MessageID {
 					continue
 				}
 				seen[pair] = true

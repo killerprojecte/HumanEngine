@@ -38,13 +38,21 @@ func (s *Store) ReadWorkingSetCurrent(ctx context.Context, scope *workingset.Sco
 		return s.WithSession(session).ReadCurrent(ctx, assertionStore.WithSession(session), enabled, options, fn)
 	}
 	ready := scope.CheckScope
-	ar, e := assertionStore.BorrowReader(scope.CheckScope, func(q string, args ...any) (assertions.Rows, error) { return scope.Query(q, args...) }, func(q string) (assertions.PreparedRead, error) {
-		p, e := scope.PrepareQuery(q)
-		if e != nil {
-			return nil, e
-		}
-		return workingScopeStatement{p}, nil
-	})
+	var ar *assertions.Reader
+	var e error
+	if pinned := scope.PinnedReadSession(); pinned != nil {
+		// The workspace already owns a read-only WAL snapshot. Preserve
+		// that capability instead of losing it in the generic adapter.
+		ar, e = assertionStore.BorrowPinnedReader(pinned)
+	} else {
+		ar, e = assertionStore.BorrowReader(scope.CheckScope, func(q string, args ...any) (assertions.Rows, error) { return scope.Query(q, args...) }, func(q string) (assertions.PreparedRead, error) {
+			p, e := scope.PrepareQuery(q)
+			if e != nil {
+				return nil, e
+			}
+			return workingScopeStatement{p}, nil
+		})
+	}
 	if e != nil {
 		return e
 	}

@@ -230,6 +230,11 @@ func (s *Service) prepareWorkspaceCandidates(ctx context.Context, q EpisodesQuer
 		if err != nil {
 			return err
 		}
+		ids := make([]string, len(refs))
+		for i, ref := range refs {
+			ids[i] = ref.ID
+		}
+		read.PrimeWorkspaceAssertions(ids)
 		assertionItems := make([]any, 0, len(refs))
 		workingRefs := make([]workingset.Reference, 0, len(refs))
 		for _, ref := range refs {
@@ -350,7 +355,13 @@ func episodeNumber(o *Object, name string) float64 { n, _ := value(o, name).(flo
 
 func resolveEpisodeEntries(c commitments.Context, read *commitments.ReadService, resolver *memoryworkspace.Resolver, refs *Object) (*Object, error) {
 	assertions, plans := []any{}, []any{}
-	for _, raw := range epArr(value(refs, "assertions")) {
+	requested := epArr(value(refs, "assertions"))
+	ids := make([]string, len(requested))
+	for i, raw := range requested {
+		ids[i] = text(object(raw), "id")
+	}
+	read.PrimeWorkspaceAssertions(ids)
+	for _, raw := range requested {
 		ref := object(raw)
 		current, err := resolver.AssertionSnapshot(c, workingset.Reference{Kind: "assertion", ID: text(ref, "id"), Version: episodeNumber(ref, "version"), DeletionEpoch: episodeNumber(ref, "deletionEpoch")})
 		if err != nil {

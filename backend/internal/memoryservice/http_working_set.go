@@ -174,6 +174,13 @@ func (s *Service) projectWorkingSetRows(ctx context.Context, scope *workingset.S
 		if err != nil {
 			return err
 		}
+		ids := make([]string, 0, len(rows))
+		for _, row := range rows {
+			if row.access.Ref.Kind == "assertion" {
+				ids = append(ids, text(object(value(row.row, "ref")), "id"))
+			}
+		}
+		read.PrimeWorkspaceAssertions(ids)
 		for _, row := range rows {
 			ref := object(value(row.row, "ref"))
 			r := commitments.Reference{ID: text(ref, "id"), Version: episodeNumber(ref, "version"), DeletionEpoch: episodeNumber(ref, "deletionEpoch")}

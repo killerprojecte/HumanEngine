@@ -203,3 +203,84 @@ func TestPinnedCurrentQualificationChecksEachRegisteredProofSourceOnce(t *testin
 		t.Fatalf("reads=%d offers=%d err=%v", reads, offers, err)
 	}
 }
+
+func TestPinnedSceneAuthorityReturnsSanitizingProofsAndFreshHeads(t *testing.T) {
+	f := scopedSetup(t)
+	ctx := t.Context()
+	id := sourceevents.Identity{SceneID: "s", AdapterID: "adapter", AccountID: "account", MessageID: "registered", SenderID: "p"}
+	event, err := f.events.Observe(ctx, sourceevents.Change{Kind: "ingress", Identity: id, BodyHash: strings.Repeat("1", 64)})
+	if err != nil || event.Ref == nil {
+		t.Fatalf("source registration: %+v %v", event, err)
+	}
+	eventJSON, err := jsjson.Stringify(event.Ref.Value())
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = f.main.ExecContext(ctx, `INSERT INTO memories VALUES('leaf','scene:s','p','f','leaf',
+		'{"id":"leaf","scope":{"kind":"scene","sceneId":"s","personId":"p"},"status":"active","lineageStatus":"verified","sources":[]}');
+		INSERT INTO memory_assertion_state VALUES('leaf',1,0,0);
+		INSERT INTO memory_supports VALUES('leaf',json_array(json_object('parents',json_array(),'sources',json_array(
+			json_object('sceneId','s','messageId','registered','senderId','p','eventRef',json(?))))))`, eventJSON)
+	if err != nil {
+		t.Fatal(err)
+	}
+	publisher, err := recovery.NewReadPublisher(ctx, f.main, f.recovery)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer publisher.CloseAndWait(ctx)
+	publish, err := f.store.BindPreparedRead(publisher)
+	if err != nil {
+		t.Fatal(err)
+	}
+	reads, offers := 0, 0
+	err = publish(ctx, func(r *assertions.Reader) ([]byte, error) {
+		reads++
+		a, err := New(r, testOptions(t))
+		if err != nil {
+			return nil, err
+		}
+		a.PrimeDirectoryProofs([]string{"leaf", "absent"})
+		counted := &countedSnapshotEvents{sourcePort: a.events}
+		a.events = counted
+		v, err := a.RelationAuthority(Context{SceneID: "s"}, Reference{ID: "leaf", Version: 1})
+		if err != nil {
+			return nil, err
+		}
+		if reads == 2 {
+			if v != nil || counted.currentCalls != 1 {
+				t.Fatal("edited source qualified")
+			}
+			return []byte("edited"), nil
+		}
+		// One applicability check, then one pass to produce the exact current
+		// proof set for both public fields. No third sanitization traversal.
+		if v == nil || len(v.Proofs) != 1 || counted.currentCalls != 2 {
+			t.Fatalf("qualification=%+v current checks=%d", v, counted.currentCalls)
+		}
+		head, err := a.RegisteredSourceHead("s", "registered")
+		if err != nil || head == nil {
+			t.Fatalf("head: %v %v", head, err)
+		}
+		_ = object(get(head, "ref")).Set("revision", float64(999))
+		next, err := a.RegisteredSourceHead("s", "registered")
+		if err != nil || get(get(next, "ref"), "revision") != float64(event.Ref.Revision) {
+			t.Fatal("exposed mutable registered head", err)
+		}
+		change, err := f.events.Observe(ctx, sourceevents.Change{Kind: "edit", Identity: id, BodyHash: strings.Repeat("2", 64),
+			EditID: "second", Order: sourceevents.Order{Kind: "platform_sequence", Sequence: 1}})
+		if err != nil || change.Ref == nil || *change.Ref == *event.Ref {
+			t.Fatalf("source edit: %+v %v", change, err)
+		}
+		return []byte("obsolete"), nil
+	}, func(body []byte) error {
+		offers++
+		if string(body) != "edited" {
+			t.Fatal("obsolete registered assertion published")
+		}
+		return nil
+	})
+	if err != nil || reads != 2 || offers != 1 {
+		t.Fatalf("reads=%d offers=%d err=%v", reads, offers, err)
+	}
+}

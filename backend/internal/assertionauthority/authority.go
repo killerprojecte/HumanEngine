@@ -529,6 +529,16 @@ func (a *Authority) RelationAuthority(ctx Context, ref Reference) (*Result, erro
 	if e != nil || !ok {
 		return nil, e
 	}
+	// A current scene assertion in a pinned SQL view gets precisely the
+	// proofs Sanitize uses. Repeating the history, parent and source walk
+	// cannot discover new evidence in this view. Keep non-pinned ordering.
+	if _, pinned := a.read.(*snapshotReads); pinned {
+		visible, proofs, err := a.SanitizeWithProofs(record)
+		if err != nil {
+			return nil, err
+		}
+		return result(visible, proofs)
+	}
 	proofs, e := a.currentProofs(record)
 	if e != nil {
 		return nil, e

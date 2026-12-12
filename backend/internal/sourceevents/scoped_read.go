@@ -12,3 +12,13 @@ func BorrowReadScope(ready func() error, query func(string, ...any) (Rows, error
 	}
 	return &View{ready: ready, query: query}, nil
 }
+
+// BorrowPinnedReadScope is the schema-check-caching variant for an already
+// pinned SQLite read transaction. Every use still checks readiness and scope.
+func BorrowPinnedReadScope(ready func() error, query func(string, ...any) (Rows, error)) (*View, error) {
+	v, err := BorrowReadScope(ready, query)
+	if err == nil {
+		v.stable = true
+	}
+	return v, err
+}

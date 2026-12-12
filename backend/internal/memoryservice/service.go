@@ -408,9 +408,14 @@ func (s *Service) capture(ctx context.Context, c Context, returned []*Object, re
 		if e := ready(ctx, tx.Store); e != nil {
 			return e
 		}
-		if e := tx.Transaction(ctx, s.refresh); e != nil {
-			return e
+		if refresh {
+			if e := tx.Transaction(ctx, s.refresh); e != nil {
+				return e
+			}
 		}
+		// Administrative capture imports only its selected, requalified
+		// legacy rows. Unrelated support maintenance never runs under
+		// this GET's writer lock.
 		return tx.Store.Read(ctx, func(r *assertions.Reader) error {
 			var err error
 			out, _, err = s.captureCurrent(r, c.SceneID, returned, tx.Store.ImportLegacy)

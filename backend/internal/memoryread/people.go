@@ -4,6 +4,8 @@ import (
 	"cmp"
 	"slices"
 
+	"github.com/killerprojecte/HumanEngine/backend/internal/jsjson"
+
 	"github.com/killerprojecte/HumanEngine/backend/internal/assertionauthority"
 	"github.com/killerprojecte/HumanEngine/backend/internal/assertions"
 )
@@ -25,7 +27,22 @@ func (s *Service) ScenePersonCounts(scene string) ([]assertions.PersonMemoryCoun
 			if err != nil {
 				return err
 			}
-			for _, row := range remaining {
+			for start, row := range remaining {
+				const stride = 96
+				if r.UsesPinnedRead() && start%stride == 0 {
+					ids := make([]string, 0, stride)
+					for _, candidate := range remaining[start:min(start+stride, len(remaining))] {
+						if lineage, _ := candidate.Record.Get("lineageStatus"); lineage == "verified" {
+							id, _ := candidate.Record.Get("id")
+							if value, ok := id.(string); ok && value != "" {
+								if _, err := jsjson.UTF8Text(value); err == nil {
+									ids = append(ids, value)
+								}
+							}
+						}
+					}
+					a.PrimeDirectoryProofs(ids)
+				}
 				record := row.Record
 				ok, err := a.Supported(record)
 				if err != nil {

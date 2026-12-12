@@ -40,7 +40,11 @@ func TestMemoryScaleProbe(t *testing.T) {
 		t.Fatal(e)
 	}
 	appRequest(t, a, "PUT", "/api/settings", json.RawMessage(raw))
-	seedMemoryScale(t, db, n, "scale")
+	hot := seedMemoryScale(t, db, n, "scale")
+	proofRows, _ := strconv.Atoi(os.Getenv("HE_SCALE_PROOF_ROWS"))
+	if proofRows != 0 {
+		seedMemoryScaleProofs(t, a, db, "scale", hot, proofRows)
+	}
 	r := memoryPatchObject(t, json.RawMessage(`{"scope":{"kind":"scene","sceneId":"scale","personId":"person-0"},"content":"unique canonical sample","kind":"experience","importance":"medium","confidence":1,"status":"active","locked":false,"sources":[]}`))
 	if _, e = a.Semantic.Memory.Create(t.Context(), r); e != nil {
 		t.Fatal(e)
@@ -89,6 +93,8 @@ func TestMemoryScaleProbe(t *testing.T) {
 			check := map[string]string{"memory-episodes": "unique canonical sample", "memory-working-set": "unique canonical sample", "memory-people": "person-29", "memory-people/profile": "unique canonical sample", "memory-semantics": `"enabled":true`, "memory-relations": `"enabled":true`, "memory-experience": "scale-due"}
 			if !strings.Contains(string(b), check[path]) {
 				err = fmt.Errorf("missing expected fixture data: %s", path)
+			} else if proofRows >= 60 && strings.HasSuffix(path, "/profile") && !strings.Contains(string(b), `"origin":"learned"`) {
+				err = fmt.Errorf("verified leaves absent from current profile")
 			}
 		}
 		return result{i, resp.StatusCode, time.Since(start), err, len(b)}
@@ -199,7 +205,7 @@ func TestMemoryScaleProbe(t *testing.T) {
 	}
 }
 
-func seedMemoryScale(t *testing.T, db *sql.DB, n int, scene string) {
+func seedMemoryScale(t *testing.T, db *sql.DB, n int, scene string) int {
 	t.Helper()
 	hot := n / 2
 	if override, err := strconv.Atoi(os.Getenv("HE_SCALE_HOT_ROWS")); err == nil && override > 0 && override <= n {
@@ -212,6 +218,12 @@ func seedMemoryScale(t *testing.T, db *sql.DB, n int, scene string) {
 	if e != nil {
 		t.Fatal(e)
 	}
+	checkpointMemoryScale(t, db)
+	return hot
+}
+
+func checkpointMemoryScale(t *testing.T, db *sql.DB) {
+	t.Helper()
 	// Seeding is setup, not measured writer load. Drain the seed WAL so a
 	// long write transaction does not double the fixture disk footprint.
 	var busy, logFrames, applied int
@@ -219,4 +231,64 @@ func seedMemoryScale(t *testing.T, db *sql.DB, n int, scene string) {
 		t.Fatalf("seed checkpoint failed: busy=%d log=%d applied=%d, %v", busy, logFrames, applied, e)
 	}
 
+}
+
+func seedMemoryScaleProofs(t *testing.T, a *Application, db *sql.DB, scene string, hot, proofRows int) {
+	t.Helper()
+	if proofRows < 0 || proofRows > hot {
+		t.Fatalf("proof rows %d outside hot group of %d", proofRows, hot)
+	}
+	// Real writer-created immutable parent versions, with group-wide scope.
+	// Leaf evidence is a deterministic legacy source fixture, not provider I/O.
+	parentIDs := make([]string, 2)
+	for i := range parentIDs {
+		raw := fmt.Sprintf(`{"scope":{"kind":"scene","sceneId":%q},"content":"verification root %d","kind":"fact","importance":"medium","confidence":1,"status":"active","locked":false,"sources":[]}`, scene, i)
+		record, err := a.Semantic.Memory.Create(t.Context(), memoryPatchObject(t, json.RawMessage(raw)))
+		if err != nil {
+			t.Fatal(err)
+		}
+		id, _ := record.Get("id")
+		parentIDs[i], _ = id.(string)
+		if parentIDs[i] == "" {
+			t.Fatal("missing real parent id")
+		}
+	}
+	tx, err := db.BeginTx(t.Context(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback()
+	lo := fmt.Sprintf("00000000-0000-4000-8000-%012d", hot-proofRows+1)
+	hi := fmt.Sprintf("00000000-0000-4000-8000-%012d", hot)
+	count, err := tx.Exec(`UPDATE memories SET value=json_set(value,'$.origin','learned','$.lineageStatus','verified')
+	WHERE scope_key='scene:'||? AND id BETWEEN ? AND ?`, scene, lo, hi)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n, _ := count.RowsAffected(); n != int64(proofRows) {
+		t.Fatalf("marked %d leaves, wanted %d", n, proofRows)
+	}
+	count, err = tx.Exec(`WITH roots AS (
+	  SELECT json_group_array(assertion_id) AS ids,
+	         json_group_array(json_object('id',assertion_id,'version',version,'deletionEpoch',deletion_epoch)) AS refs
+	  FROM memory_assertion_state WHERE assertion_id IN (?,?) AND deleted=0
+	)
+	INSERT INTO memory_supports(memory_id,value)
+	SELECT m.id,json_array(json_object(
+	  'id','scenario-proof','sources',json_array(json_object('sceneId',?,'messageId',
+	  'legacy-source-'||substr(m.id,35),'senderId',m.person_id)),
+	  'parents',json(roots.ids),'parentReferences',json(roots.refs)
+	)) FROM memories AS m CROSS JOIN roots WHERE m.scope_key='scene:'||? AND m.id BETWEEN ? AND ?`,
+		parentIDs[0], parentIDs[1], scene, scene, lo, hi)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n, _ := count.RowsAffected(); n != int64(proofRows) {
+		t.Fatalf("seeded %d leaves, wanted %d", n, proofRows)
+	}
+	if err := tx.Commit(); err != nil {
+		t.Fatal(err)
+	}
+	checkpointMemoryScale(t, db)
+	t.Logf("proof fixture: %d verified leaves, two version-bound parents per leaf", proofRows)
 }

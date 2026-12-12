@@ -42,6 +42,7 @@ type Reader struct {
 	check        func() error
 	prepare      func(string) (preparedRead, error)
 	supportReads *supportReadScope
+	pinnedRead   bool
 }
 
 func New(main *sql.DB, authority *recovery.Authority, options Options) (*Store, error) {
@@ -200,6 +201,7 @@ func (s *Store) BindPreparedRead(publisher *recovery.ReadPublisher) (func(contex
 			if err != nil {
 				return nil, err
 			}
+			r.pinnedRead = true
 			return fn(r)
 		}, emit)
 	}, nil

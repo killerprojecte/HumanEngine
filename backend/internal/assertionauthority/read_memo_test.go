@@ -1,0 +1,126 @@
+package assertionauthority
+
+import (
+	"database/sql"
+	"errors"
+	"testing"
+
+	"github.com/killerprojecte/HumanEngine/backend/internal/assertions"
+	"github.com/killerprojecte/HumanEngine/backend/internal/recovery"
+)
+
+func TestPinnedLookupMemoDiesWithPreparedViewAndRechecksRecall(t *testing.T) {
+	f := scopedSetup(t)
+	ctx := t.Context()
+	publisher, err := recovery.NewReadPublisher(ctx, f.main, f.recovery)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer publisher.CloseAndWait(ctx)
+	publish, err := f.store.BindPreparedRead(publisher)
+	if err != nil {
+		t.Fatal(err)
+	}
+	source := parseObject(t, `{"sceneId":"s","messageId":"snapshot-proof","senderId":"p"}`)
+	calls, offers := 0, 0
+	var escaped *Authority
+	err = publish(ctx, func(r *assertions.Reader) ([]byte, error) {
+		calls++
+		a, err := New(r, testOptions(t))
+		if err != nil {
+			return nil, err
+		}
+		if _, ok := a.read.(*snapshotReads); !ok {
+			t.Fatal("read transaction memo not installed")
+		}
+		switch calls {
+		case 1:
+			escaped = a
+			ok, err := a.DomainSourceCurrent(source)
+			requireBool(t, ok, err, true)
+			if _, err := f.main.ExecContext(ctx, "INSERT INTO recall_tombstones VALUES('s','snapshot-proof','2026-12-12')"); err != nil {
+				return nil, err
+			}
+			ok, err = a.DomainSourceCurrent(source)
+			requireBool(t, ok, err, true) // old SQL snapshot remains internally consistent
+			return []byte("old"), nil
+		case 2:
+			ok, err := a.DomainSourceCurrent(source)
+			requireBool(t, ok, err, false)
+			return []byte("new"), nil
+		default:
+			t.Fatal("unbounded replan")
+			return nil, nil
+		}
+	}, func(body []byte) error {
+		offers++
+		if string(body) != "new" {
+			t.Fatalf("stale evidence escaped: %q", body)
+		}
+		return nil
+	})
+	if err != nil || calls != 2 || offers != 1 || escaped == nil {
+		t.Fatalf("calls=%d offers=%d escaped=%v error=%v", calls, offers, escaped != nil, err)
+	}
+	if ok, err := escaped.DomainSourceCurrent(source); ok || !errors.Is(err, sql.ErrTxDone) {
+		t.Fatalf("expired snapshot memo still available: %v %v", ok, err)
+	}
+}
+
+func TestDirectoryProofBatchFencesRecallWithoutAuthorizingRawInput(t *testing.T) {
+	f := scopedSetup(t)
+	ctx := t.Context()
+	leaf := parseObject(t, `{"id":"leaf","scope":{"kind":"scene","sceneId":"s","personId":"p"},"status":"active","lineageStatus":"verified","sources":[]}`)
+	quarantined := parseObject(t, `{"id":"bad","scope":{"kind":"scene","sceneId":"s","personId":"p"},"status":"active","lineageStatus":"quarantined","sources":[]}`)
+	if _, err := f.main.ExecContext(ctx, `INSERT INTO memories VALUES
+	 ('leaf','scene:s','p','f','leaf','{}'),('bad','scene:s','p','f','bad','{}');
+	 INSERT INTO memory_supports VALUES('leaf','[{"parents":[],"sources":[{"sceneId":"s","messageId":"proof-1","senderId":"p"}]}]'),('bad','null')`); err != nil {
+		t.Fatal(err)
+	}
+	publisher, err := recovery.NewReadPublisher(ctx, f.main, f.recovery)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer publisher.CloseAndWait(ctx)
+	publish, err := f.store.BindPreparedRead(publisher)
+	if err != nil {
+		t.Fatal(err)
+	}
+	calls, emits := 0, 0
+	err = publish(ctx, func(r *assertions.Reader) ([]byte, error) {
+		calls++
+		a, err := New(r, testOptions(t))
+		if err != nil {
+			return nil, err
+		}
+		a.PrimeDirectoryProofs([]string{"leaf", "bad", "absent", "leaf"})
+		ok, err := a.Supported(quarantined)
+		requireBool(t, ok, err, false) // malformed but never accessed by authority
+		if _, err := a.visibilityProofs("bad"); err == nil || err.Error() != "assertion_supports_array_required" {
+			t.Fatal("batch changed malformed proof semantics", err)
+		}
+		if absent, err := a.visibilityProofs("absent"); err != nil || len(absent) != 0 {
+			t.Fatal("absent proof", absent, err)
+		}
+		ok, err = a.Supported(leaf)
+		requireBool(t, ok, err, calls == 1)
+		ok, err = a.CurrentApplicable(leaf)
+		requireBool(t, ok, err, calls == 1)
+		if calls == 1 {
+			if _, e := f.main.ExecContext(ctx, "INSERT INTO recall_tombstones VALUES('s','proof-1','2026-12-12')"); e != nil {
+				return nil, e
+			}
+			return []byte("obsolete"), nil
+		}
+		return []byte("current"), nil
+	}, func(body []byte) error {
+		emits++
+		if string(body) != "current" {
+			t.Fatalf("old approval sent: %q", body)
+		}
+		return nil
+	})
+	if err != nil || calls != 2 || emits != 1 {
+		t.Fatalf("calls=%d emits=%d: %v", calls, emits, err)
+	}
+}

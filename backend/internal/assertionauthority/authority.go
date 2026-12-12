@@ -56,7 +56,11 @@ func New(reader *assertions.Reader, options Options) (*Authority, error) {
 	if e != nil {
 		return nil, e
 	}
-	return &Authority{read: reader, events: events, options: options}, nil
+	a := &Authority{read: reader, events: events, options: options}
+	if reader.UsesPinnedRead() {
+		a.read, a.events = newSnapshotPorts(reader, events)
+	}
+	return a, nil
 }
 func (a *Authority) recalled(source any) (bool, error) {
 	return a.read.Recalled(str(get(source, "sceneId")), str(get(source, "messageId")))
@@ -159,7 +163,7 @@ func (a *Authority) applicable(memory *Object, now int64, p path, cache positive
 		}
 		return true, nil
 	}
-	proofs, e := a.read.Proofs(id)
+	proofs, e := a.visibilityProofs(id)
 	if e != nil {
 		return false, e
 	}

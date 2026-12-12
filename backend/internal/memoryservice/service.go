@@ -392,11 +392,19 @@ func (s *Service) capture(ctx context.Context, c Context, returned []*Object, re
 		}
 		out := []Reference{}
 		var legacy bool
-		err := s.readAssertions(ctx, s.d.Assertions, func(r *assertions.Reader) error {
+		capture := func(r *assertions.Reader) error {
 			var err error
 			out, legacy, err = s.captureCurrent(r, c.SceneID, returned, nil)
 			return err
-		})
+		}
+		var err error
+		if refresh {
+			err = s.readAssertions(ctx, s.d.Assertions, capture)
+		} else {
+			err = s.publishPrepared(ctx, func(r *assertions.Reader) ([]byte, error) {
+				return nil, capture(r)
+			}, func([]byte) error { return nil })
+		}
 		if err != nil || !legacy {
 			return out, err
 		}

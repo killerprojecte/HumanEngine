@@ -192,19 +192,31 @@ func (s *Store) BindPreparedRead(publisher *recovery.ReadPublisher) (func(contex
 	}
 	return func(ctx context.Context, fn func(*Reader) ([]byte, error), emit func([]byte) error) error {
 		return publisher.PublishPrepared(ctx, func(scope *recovery.WorkingSetReadSession) ([]byte, error) {
-			r, err := s.BorrowReader(scope.CheckScope, func(q string, args ...any) (Rows, error) {
-				return scope.Query(q, args...)
-			}, func(q string) (PreparedRead, error) {
-				statement, e := scope.PrepareQuery(q)
-				return preparedProjectionStatement{statement}, e
-			})
+			r, err := s.BorrowPinnedReader(scope)
 			if err != nil {
 				return nil, err
 			}
-			r.pinnedRead = true
 			return fn(r)
 		}, emit)
 	}, nil
+}
+
+// BorrowPinnedReader binds the existing owner's native read-only snapshot.
+// The composition still verifies store/owner identity before borrowing.
+func (s *Store) BorrowPinnedReader(scope *recovery.WorkingSetReadSession) (*Reader, error) {
+	if scope == nil {
+		return nil, errors.New("assertion_read_scope_required")
+	}
+	r, err := s.BorrowReader(scope.CheckScope, func(q string, args ...any) (Rows, error) {
+		return scope.Query(q, args...)
+	}, func(q string) (PreparedRead, error) {
+		statement, err := scope.PrepareQuery(q)
+		return preparedProjectionStatement{statement}, err
+	})
+	if err == nil {
+		r.pinnedRead = true
+	}
+	return r, err
 }
 
 type preparedProjectionStatement struct {

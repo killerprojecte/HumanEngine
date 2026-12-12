@@ -29,6 +29,7 @@ type Scope struct {
 	authority   *recovery.Authority
 	prepare     func(string) (PreparedRead, error)
 	session     *recovery.WriteSession
+	pinnedRead  *recovery.WorkingSetReadSession
 	maintenance *recovery.MaintenanceTx
 	query       func(string, ...any) (Rows, error)
 	check       func() error
@@ -46,6 +47,15 @@ func (s *Scope) Query(q string, args ...any) (Rows, error) {
 		return nil, e
 	}
 	return s.query(q, bind(args)...)
+}
+
+// PinnedReadSession returns the native read capability already owned by this
+// scope. Writer and maintenance scopes do not expose a pinned reader.
+func (s *Scope) PinnedReadSession() *recovery.WorkingSetReadSession {
+	if s == nil {
+		return nil
+	}
+	return s.pinnedRead
 }
 
 // WriteSession returns nil for publication scopes, never a fabricated writer.
@@ -101,8 +111,21 @@ func (s *Service) BindPublishedRead(publisher *recovery.ReadPublisher) (func(con
 	}, nil
 }
 
+// BindPreparedRead is for a pure HTTP projection. The publisher may repeat
+// the read but will never replay enqueue or writer work.
+func (s *Service) BindPreparedRead(publisher *recovery.ReadPublisher) (func(context.Context, func(*Service) ([]byte, error), func([]byte) error) error, error) {
+	if s.bindingError != nil || s.session != nil || s.readScope != nil || s.maintenance != nil || !publisher.OwnedBy(s.main, s.authority) {
+		return nil, errors.New("working_set_publication_binding")
+	}
+	return func(ctx context.Context, read func(*Service) ([]byte, error), emit func([]byte) error) error {
+		return publisher.PublishPrepared(ctx, func(reader *recovery.WorkingSetReadSession) ([]byte, error) {
+			return read(s.withReadSession(reader))
+		}, emit)
+	}, nil
+}
+
 func (s *Service) withReadSession(reader *recovery.WorkingSetReadSession) *Service {
-	scope := &Scope{main: s.main, authority: s.authority, check: reader.CheckScope, audit: reader.SchemaSupported, prepare: func(q string) (PreparedRead, error) {
+	scope := &Scope{main: s.main, authority: s.authority, pinnedRead: reader, check: reader.CheckScope, audit: reader.SchemaSupported, prepare: func(q string) (PreparedRead, error) {
 		p, e := reader.PrepareQuery(q)
 		if e != nil {
 			return nil, e

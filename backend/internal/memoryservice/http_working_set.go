@@ -27,7 +27,7 @@ var errWorkingSetChanged = errors.New("memory_working_set_changed")
 const workingSetFeature = "memoryWorkingSetEnabled"
 
 func (s *Service) BindWorkingSetAdminRead(publisher *recovery.ReadPublisher, schemas *contract.Schemas) (WorkingSetAdminRead, error) {
-	publish, err := s.d.WorkingSet.BindPublishedRead(publisher)
+	publish, err := s.d.WorkingSet.BindPreparedRead(publisher)
 	if err != nil {
 		return nil, err
 	}
@@ -59,6 +59,7 @@ func (s *Service) BindWorkingSetAdminRead(publisher *recovery.ReadPublisher, sch
 		status := http.StatusOK
 		err := publish(ctx, func(ws *workingset.Service) (body []byte, err error) {
 			started = true
+			status = http.StatusOK
 			if q == nil {
 				status = http.StatusBadRequest
 				return []byte(`{"error":"Invalid request"}`), nil
@@ -117,6 +118,9 @@ func (s *Service) BindWorkingSetAdminRead(publisher *recovery.ReadPublisher, sch
 }
 
 func (s *Service) workspaceAssertionReader(scope *workingset.Scope) (*assertions.Reader, error) {
+	if pinned := scope.PinnedReadSession(); pinned != nil {
+		return s.d.Assertions.BorrowPinnedReader(pinned)
+	}
 	return s.d.Assertions.BorrowReader(scope.CheckScope, func(q string, args ...any) (assertions.Rows, error) {
 		return scope.Query(q, args...)
 	}, func(q string) (assertions.PreparedRead, error) {

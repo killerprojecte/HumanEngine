@@ -47,7 +47,7 @@ func loadEpisodesFlags(r *assertions.Reader, schemas *contract.Schemas, scene, f
 // BindEpisodesAdminRead projects current evidence, independently of working-set
 // maintenance. Publication still verifies every selected revision.
 func (s *Service) BindEpisodesAdminRead(publisher *recovery.ReadPublisher, schemas *contract.Schemas) (EpisodesAdminRead, error) {
-	publish, err := s.d.Commitments.BindPublishedCurrent(publisher, s.d.Assertions, s.d.Authority)
+	publish, err := s.d.Commitments.BindPreparedCurrent(publisher, s.d.Assertions, s.d.Authority)
 	if err != nil {
 		return nil, err
 	}
@@ -75,6 +75,8 @@ func (s *Service) BindEpisodesAdminRead(publisher *recovery.ReadPublisher, schem
 			return allowPlans, nil
 		}, func(r *assertions.Reader, read *commitments.ReadService, _ commitments.PublicationQuery) ([]byte, error) {
 			started = true
+			status = http.StatusOK
+			allowPlans = false
 			if q == nil {
 				status = http.StatusBadRequest
 				return []byte(`{"error":"Invalid request"}`), nil

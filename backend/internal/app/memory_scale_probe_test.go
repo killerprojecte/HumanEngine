@@ -276,7 +276,7 @@ func seedMemoryScaleProofs(t *testing.T, a *Application, db *sql.DB, scene strin
 	INSERT INTO memory_supports(memory_id,value)
 	SELECT m.id,json_array(json_object(
 	  'id','scenario-proof','sources',json_array(json_object('sceneId',?,'messageId',
-	  'legacy-source-'||substr(m.id,35),'senderId',m.person_id)),
+	  'legacy-source-'||substr(m.id,25),'senderId',m.person_id)),
 	  'parents',json(roots.ids),'parentReferences',json(roots.refs)
 	)) FROM memories AS m CROSS JOIN roots WHERE m.scope_key='scene:'||? AND m.id BETWEEN ? AND ?`,
 		parentIDs[0], parentIDs[1], scene, scene, lo, hi)

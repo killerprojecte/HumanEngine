@@ -35,15 +35,48 @@ func (lease *nodeLease) reserveInvocation(ctx context.Context) (nodeWriteSlot, e
 	return lease.process.reserve(ctx, lease.adapterContext.Done())
 }
 
+// Check the logical owner before the physical writer. Disable closes
+// both channels, so a single select would make ErrNotLoaded nondeterministic.
+func admissionError(ctx context.Context, retired <-chan struct{}) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	select {
+	case <-retired:
+		return ErrNotLoaded
+	default:
+		return nil
+	}
+}
+
 func (p *nodeProcess) reserve(ctx context.Context, retired <-chan struct{}) (nodeWriteSlot, error) {
+	if err := admissionError(ctx, retired); err != nil {
+		return nodeWriteSlot{}, err
+	}
 	select {
 	case p.writeSlot <- struct{}{}:
-		return nodeWriteSlot{p, ctx, retired}, nil
+		if err := admissionError(ctx, retired); err != nil {
+			<-p.writeSlot
+			return nodeWriteSlot{}, err
+		}
+		select {
+		case <-p.writerDone:
+			<-p.writeSlot
+			if err := admissionError(ctx, retired); err != nil {
+				return nodeWriteSlot{}, err
+			}
+			return nodeWriteSlot{}, errors.New("v1_host_exited")
+		default:
+			return nodeWriteSlot{p, ctx, retired}, nil
+		}
 	case <-ctx.Done():
 		return nodeWriteSlot{}, ctx.Err()
 	case <-retired:
-		return nodeWriteSlot{}, ErrNotLoaded
+		return nodeWriteSlot{}, admissionError(ctx, retired)
 	case <-p.writerDone:
+		if err := admissionError(ctx, retired); err != nil {
+			return nodeWriteSlot{}, err
+		}
 		return nodeWriteSlot{}, errors.New("v1_host_exited")
 	}
 }

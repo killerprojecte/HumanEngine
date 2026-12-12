@@ -217,6 +217,13 @@ func (h *V1Host) CompleteModelProtocol(ctx context.Context, id string, generatio
 			// Claim has its own transport request. Retire that listener as well as the
 			// original invocation if an opaque getter ignores cancellation.
 			_ = claim.cancelInvocation()
+			return nil, ctx.Err()
+		}
+		h.lifecycle.Lock()
+		current := h.currentModelLease(owner, lease)
+		h.lifecycle.Unlock()
+		if !current {
+			return nil, ErrNotLoaded
 		}
 		return nil, protocolCallError(ctx, err)
 	}

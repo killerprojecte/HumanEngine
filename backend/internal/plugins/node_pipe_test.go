@@ -172,3 +172,21 @@ func TestNodePipeStopJoinsActualWriter(t *testing.T) {
 	_ = w.Close()
 	awaitRPC(t, p.writerDone)
 }
+
+func TestNodePipeAdmissionPrefersCancelledThenRetiredOwner(t *testing.T) {
+	p := newNodeProcess(nil)
+	close(p.writerDone)
+	retired := make(chan struct{})
+	close(retired)
+	for range 100 {
+		slot, err := p.reserve(t.Context(), retired)
+		if err != ErrNotLoaded || slot.process != nil || len(p.writeSlot) != 0 {
+			t.Fatalf("retired owner: %v %v slots=%d", slot.process != nil, err, len(p.writeSlot))
+		}
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	if slot, err := p.reserve(ctx, retired); err != context.Canceled || slot.process != nil {
+		t.Fatalf("already cancelled owner: %v %v", slot.process != nil, err)
+	}
+}

@@ -16,6 +16,8 @@ type snapshotReads struct {
 	readPort
 	records        map[string]*Object
 	revisions      map[revisionKey]*Object
+	recordSlots    parentSlots[string]
+	revisionSlots  parentSlots[revisionKey]
 	states         map[string]assertions.State
 	recalls        map[messageKey]bool
 	scenes         map[string]*Object
@@ -40,7 +42,31 @@ func newSnapshotPorts(r readPort, sources sourcePort) (*snapshotReads, *snapshot
 	}, &snapshotSources{sourcePort: sources, scope: r, registered: make(map[messageKey]*sourceevents.Metadata)}
 }
 
-func snapshotInput[K comparable, V any](p readPort, cache map[K]V, key K, limit int, read func() (V, error)) (zero V, err error) {
+// A 65-parent cycle defeats both a 64-key FIFO and a full reset. Keep a
+// rolling quarter for short bursts, refreshing one longer-lived slot per
+// lap so an early scan cannot monopolize the snapshot. Slots only hold
+// keys for eviction; the number of retained records/revisions is unchanged.
+type parentSlots[K comparable] struct {
+	keys []K
+	next uint
+}
+
+func (s *parentSlots[K]) insert(key K, limit int) (old K, full bool) {
+	if len(s.keys) < limit {
+		s.keys = append(s.keys, key)
+		return old, false
+	}
+	recent := uint(limit / 4)
+	slot := s.next % (recent + 1)
+	if slot == recent {
+		slot += s.next / (recent + 1) % (uint(limit) - recent)
+	}
+	s.next++
+	old, s.keys[slot] = s.keys[slot], key
+	return old, true
+}
+
+func snapshotInput[K comparable, V any](p readPort, cache map[K]V, key K, limit int, slots *parentSlots[K], read func() (V, error)) (zero V, err error) {
 	if err := p.AssertReady(); err != nil {
 		return zero, err
 	}
@@ -48,8 +74,13 @@ func snapshotInput[K comparable, V any](p readPort, cache map[K]V, key K, limit 
 		return value, nil
 	}
 	value, err := read()
-	if err == nil {
-		if len(cache) >= limit {
+	// A NaN revision is non-reflexive: once inserted it could never be evicted.
+	if err == nil && key == key {
+		if slots != nil {
+			if victim, full := slots.insert(key, limit); full {
+				delete(cache, victim)
+			}
+		} else if len(cache) >= limit {
 			clear(cache)
 		}
 		cache[key] = value
@@ -57,22 +88,22 @@ func snapshotInput[K comparable, V any](p readPort, cache map[K]V, key K, limit 
 	return value, err
 }
 func (s *snapshotReads) Record(id string) (*Object, error) {
-	return snapshotInput(s.readPort, s.records, id, 64, func() (*Object, error) { return s.readPort.Record(id) })
+	return snapshotInput(s.readPort, s.records, id, 64, &s.recordSlots, func() (*Object, error) { return s.readPort.Record(id) })
 }
 func (s *snapshotReads) Revision(id string, v float64, scope string) (*Object, error) {
-	return snapshotInput(s.readPort, s.revisions, revisionKey{id, scope, v}, 64, func() (*Object, error) { return s.readPort.Revision(id, v, scope) })
+	return snapshotInput(s.readPort, s.revisions, revisionKey{id, scope, v}, 64, &s.revisionSlots, func() (*Object, error) { return s.readPort.Revision(id, v, scope) })
 }
 func (s *snapshotReads) State(id string) (assertions.State, error) {
-	return snapshotInput(s.readPort, s.states, id, 256, func() (assertions.State, error) { return s.readPort.State(id) })
+	return snapshotInput(s.readPort, s.states, id, 256, nil, func() (assertions.State, error) { return s.readPort.State(id) })
 }
 func (s *snapshotReads) Recalled(scene, id string) (bool, error) {
-	return snapshotInput(s.readPort, s.recalls, messageKey{scene, id}, 512, func() (bool, error) { return s.readPort.Recalled(scene, id) })
+	return snapshotInput(s.readPort, s.recalls, messageKey{scene, id}, 512, nil, func() (bool, error) { return s.readPort.Recalled(scene, id) })
 }
 func (s *snapshotReads) Scene(id string) (*Object, error) {
-	return snapshotInput(s.readPort, s.scenes, id, 32, func() (*Object, error) { return s.readPort.Scene(id) })
+	return snapshotInput(s.readPort, s.scenes, id, 32, nil, func() (*Object, error) { return s.readPort.Scene(id) })
 }
 func (s *snapshotSources) Registered(scene, id string) (*sourceevents.Metadata, error) {
-	return snapshotInput(s.scope, s.registered, messageKey{scene, id}, 512, func() (*sourceevents.Metadata, error) {
+	return snapshotInput(s.scope, s.registered, messageKey{scene, id}, 512, nil, func() (*sourceevents.Metadata, error) {
 		return s.sourcePort.Registered(scene, id)
 	})
 }
@@ -128,6 +159,11 @@ func (a *Authority) PrimeDirectoryProofs(ids []string) {
 			}
 		}
 	}
+	if events, ok := a.events.(*snapshotSources); ok {
+		if v, ok := events.sourcePort.(*sourceevents.View); ok {
+			_ = v.PrimePinnedSourcePairs(pairs)
+		}
+	}
 	if len(pairs) == 0 {
 		return
 	}
@@ -137,18 +173,6 @@ func (a *Authority) PrimeDirectoryProofs(ids []string) {
 		}
 		for pair, recalled := range results {
 			memo.recalls[messageKey{pair.SceneID, pair.MessageID}] = recalled
-		}
-	}
-	if events, ok := a.events.(*snapshotSources); ok {
-		if v, ok := events.sourcePort.(*sourceevents.View); ok {
-			if absent, err := v.PinnedAbsentRegistrations(pairs); err == nil {
-				if len(events.registered)+len(absent) > 512 {
-					clear(events.registered)
-				}
-				for _, pair := range absent {
-					events.registered[messageKey{pair.SceneID, pair.MessageID}] = nil
-				}
-			}
 		}
 	}
 }

@@ -27,6 +27,7 @@ type View struct {
 	schemaKnown   bool
 	schemaPresent bool
 	schemaError   error
+	pinnedPairs   map[SnapshotPair]pinnedSourcePair
 }
 
 func (s *Store) view() *View {
@@ -190,6 +191,14 @@ func (v *View) Registered(sceneID, messageID string) (*Metadata, error) {
 	if e != nil || !exists {
 		return nil, e
 	}
+	if hit, ok := v.pinnedPairs[SnapshotPair{sceneID, messageID}]; ok {
+		if hit.head == nil || hit.revoked {
+			return nil, nil
+		}
+		// Preserve the mutation independence of ordinary Registered results.
+		metadata := cloneMetadata(hit.head.Metadata)
+		return &metadata, nil
+	}
 	rows, e := v.query("SELECT value FROM source_event_heads WHERE scene_id=? AND message_id=?", sceneID, messageID)
 	if e != nil {
 		return nil, e
@@ -243,9 +252,14 @@ func (v *View) eligibility(ref Ref, i Identity, historical bool, verifiedHead *H
 	if !exists {
 		return no("missing")
 	}
-	revoked, e := v.revoked(i)
-	if e != nil {
-		return Eligibility{}, e
+	pinned, usePinned := v.pinnedPairs[SnapshotPair{i.SceneID, i.MessageID}]
+	usePinned = !historical && v.stable && usePinned && pinned.head != nil && pinned.head.Metadata.Identity == i
+	revoked := pinned.revoked
+	if !usePinned {
+		revoked, e = v.revoked(i)
+		if e != nil {
+			return Eligibility{}, e
+		}
 	}
 	if revoked {
 		return no("recalled")
@@ -253,6 +267,9 @@ func (v *View) eligibility(ref Ref, i Identity, historical bool, verifiedHead *H
 	// Only a stable publication can reuse the exact head already parsed
 	// for the body hash. Ordered writer/maintenance views re-read it.
 	head := verifiedHead
+	if usePinned {
+		head = pinned.head
+	}
 	if head == nil || !v.stable {
 		head, e = v.head(i)
 		if e != nil {
@@ -272,9 +289,13 @@ func (v *View) eligibility(ref Ref, i Identity, historical bool, verifiedHead *H
 		return no("revision_changed")
 	}
 	var value string
-	exists, e = v.one("SELECT value FROM source_event_revisions WHERE event_id=? AND revision=?", []any{ref.EventID, ref.Revision}, &value)
-	if e != nil {
-		return Eligibility{}, e
+	if usePinned {
+		value, exists = pinned.revisionRaw.String, pinned.revisionRaw.Valid
+	} else {
+		exists, e = v.one("SELECT value FROM source_event_revisions WHERE event_id=? AND revision=?", []any{ref.EventID, ref.Revision}, &value)
+		if e != nil {
+			return Eligibility{}, e
+		}
 	}
 	if !exists {
 		return no("missing")

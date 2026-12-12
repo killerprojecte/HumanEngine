@@ -3,10 +3,13 @@ package assertionauthority
 import (
 	"database/sql"
 	"errors"
+	"strings"
 	"testing"
 
 	"github.com/killerprojecte/HumanEngine/backend/internal/assertions"
+	"github.com/killerprojecte/HumanEngine/backend/internal/jsjson"
 	"github.com/killerprojecte/HumanEngine/backend/internal/recovery"
+	"github.com/killerprojecte/HumanEngine/backend/internal/sourceevents"
 )
 
 func TestPinnedLookupMemoDiesWithPreparedViewAndRechecksRecall(t *testing.T) {
@@ -122,5 +125,81 @@ func TestDirectoryProofBatchFencesRecallWithoutAuthorizingRawInput(t *testing.T)
 	})
 	if err != nil || calls != 2 || emits != 1 {
 		t.Fatalf("calls=%d emits=%d: %v", calls, emits, err)
+	}
+}
+
+type countedSnapshotEvents struct {
+	sourcePort
+	currentCalls int
+}
+
+func (c *countedSnapshotEvents) Current(ref sourceevents.Ref, id sourceevents.Identity) (sourceevents.Eligibility, error) {
+	c.currentCalls++
+	return c.sourcePort.Current(ref, id)
+}
+
+func TestPinnedCurrentQualificationChecksEachRegisteredProofSourceOnce(t *testing.T) {
+	f := scopedSetup(t)
+	ctx := t.Context()
+	identity := sourceevents.Identity{SceneID: "s", AdapterID: "adapter", AccountID: "account", MessageID: "registered-leaf", SenderID: "p"}
+	first, err := f.events.Observe(ctx, sourceevents.Change{Kind: "ingress", Identity: identity, BodyHash: strings.Repeat("1", 64)})
+	if err != nil || first.Ref == nil {
+		t.Fatalf("registered source: %+v %v", first, err)
+	}
+	source := parseObject(t, `{"sceneId":"s","messageId":"registered-leaf","senderId":"p"}`)
+	_ = source.Set("eventRef", first.Ref.Value())
+	proof := parseObject(t, `{"parents":[],"sources":[]}`)
+	_ = proof.Set("sources", []any{source})
+	raw, err := jsjson.Stringify([]any{proof})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.main.ExecContext(ctx, `INSERT INTO memories VALUES('registered','scene:s','p','f','registered','{}');
+		INSERT INTO memory_supports VALUES('registered',?)`, raw); err != nil {
+		t.Fatal(err)
+	}
+	leaf := parseObject(t, `{"id":"registered","scope":{"kind":"scene","sceneId":"s","personId":"p"},"status":"active","lineageStatus":"verified","sources":[]}`)
+	publisher, err := recovery.NewReadPublisher(ctx, f.main, f.recovery)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer publisher.CloseAndWait(ctx)
+	publish, err := f.store.BindPreparedRead(publisher)
+	if err != nil {
+		t.Fatal(err)
+	}
+	reads, offers := 0, 0
+	err = publish(ctx, func(r *assertions.Reader) ([]byte, error) {
+		reads++
+		a, err := New(r, testOptions(t))
+		if err != nil {
+			return nil, err
+		}
+		a.PrimeDirectoryProofs([]string{"registered"})
+		c := &countedSnapshotEvents{sourcePort: a.events}
+		a.events = c
+		available, err := a.CurrentApplicable(leaf)
+		requireBool(t, available, err, reads == 1)
+		if c.currentCalls != 1 {
+			t.Errorf("authoritative checks for the same registered proof source: got %d, want 1", c.currentCalls)
+		}
+		if !available {
+			return []byte("withdrawn"), nil
+		}
+		change, err := f.events.Observe(ctx, sourceevents.Change{Kind: "edit", Identity: identity,
+			BodyHash: strings.Repeat("2", 64), EditID: "registered-edit", Order: sourceevents.Order{Kind: "platform_sequence", Sequence: 1}})
+		if err != nil || change.Ref == nil || *change.Ref == *first.Ref {
+			t.Fatalf("source edit: %+v %v", change, err)
+		}
+		return []byte("obsolete"), nil
+	}, func(body []byte) error {
+		offers++
+		if string(body) != "withdrawn" {
+			t.Errorf("obsolete registered proof was published: %q", body)
+		}
+		return nil
+	})
+	if err != nil || reads != 2 || offers != 1 {
+		t.Fatalf("reads=%d offers=%d err=%v", reads, offers, err)
 	}
 }

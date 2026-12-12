@@ -179,7 +179,7 @@ func (s *Store) BindPublishedRead(publisher *recovery.ReadPublisher) (func(conte
 		return nil, errors.New("assertion_published_read_binding")
 	}
 	return func(ctx context.Context, fn func(*Reader) ([]byte, error), emit func([]byte) error) error {
-		return publisher.Publish(ctx, s.publicationRead(ctx, fn), emit)
+		return s.authority.PublishSnapshot(ctx, s.main, publisher, s.publicationRead(ctx, fn), emit)
 	}, nil
 }
 

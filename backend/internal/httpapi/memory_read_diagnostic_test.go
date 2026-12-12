@@ -4,11 +4,13 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"testing"
 
 	"github.com/killerprojecte/HumanEngine/backend/internal/observability"
+	"github.com/killerprojecte/HumanEngine/backend/internal/recovery"
 )
 
 func TestScopedMemoryReadDiagnosticDistinguishesCancelledProfile(t *testing.T) {
@@ -49,5 +51,23 @@ func TestScopedMemoryReadDiagnosticDistinguishesCancelledProfile(t *testing.T) {
 				t.Fatalf("missing cancellation cause: %s", raw)
 			}
 		})
+	}
+}
+
+func TestScopedMemoryReadDiagnosticUsesTypedSafeCause(t *testing.T) {
+	const endpoint = "memory_episodes.failed"
+	cases := []struct {
+		err  error
+		code string
+	}{
+		{fmt.Errorf("sensitive diagnostic context: %w", recovery.ErrPublicationHeadChanged), "recovery_authority_head_changed"},
+		{errors.New("recovery_authority_head_changed"), endpoint},
+		{errors.Join(context.Canceled, recovery.ErrPublicationHeadChanged), "request_cancelled"},
+	}
+	for _, c := range cases {
+		got := scopedReadDiagnostic("memory_episodes.read", endpoint, c.err)
+		if got.Failure.Code != c.code || got.Failure.Detail != "" || got.Operation != "memory_episodes.read" {
+			t.Fatalf("unsafe or incomplete diagnostic: %+v", got.Failure)
+		}
 	}
 }

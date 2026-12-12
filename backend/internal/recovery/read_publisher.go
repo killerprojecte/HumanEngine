@@ -64,6 +64,7 @@ func NewReadPublisherWithInitializer(ctx context.Context, main *sql.DB, authorit
 		readMain.Close()
 		return nil, err
 	}
+	readAuthority.origin = authority
 	r := &ReadPublisher{originMain: main, originAuthority: authority, main: readMain, authority: readAuthority}
 	// Verify exact path/gate/head binding before exposure. No successful read
 	// permissions survive this transaction; every Publish repeats current checks.
@@ -152,13 +153,14 @@ func (r *ReadPublisher) AwaitLocalIntent(ctx context.Context, err error) bool {
 	if !errors.As(err, &ahead) {
 		return false
 	}
-	flight := r.originAuthority.intent.Load()
-	if flight == nil {
+	if ahead.issuer != r.authority || ahead.flight == nil {
 		return false
 	}
-	if expected := flight.expected.Load(); expected == nil || *expected != ahead.head {
+	// A nested read must not wait for its own writer to finish.
+	if op, _ := ctx.Value(operationContextKey{}).(*operationContext); op != nil && r.originAuthority.RequireAsyncRoot(ctx, r.originMain) != nil {
 		return false
 	}
+	flight := ahead.flight
 	select {
 	case <-flight.done:
 		return flight.committed && ctx.Err() == nil

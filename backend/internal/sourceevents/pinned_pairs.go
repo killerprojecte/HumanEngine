@@ -1,6 +1,7 @@
 package sourceevents
 
 import (
+	"database/sql"
 	"errors"
 	"strings"
 
@@ -9,20 +10,30 @@ import (
 
 type SnapshotPair struct{ SceneID, MessageID string }
 
-// PinnedAbsentRegistrations batches only absent heads. A head (including an
-// invalid or duplicate one) must still be inspected by Registered.
-func (v *View) PinnedAbsentRegistrations(pairs []SnapshotPair) (_ []SnapshotPair, err error) {
+type pinnedSourcePair struct {
+	head        *Head
+	revisionRaw sql.NullString
+	revoked     bool
+}
+
+// PrimePinnedSourcePairs gathers the raw rows needed by Registered and Current
+// in one read of the same WAL transaction. An unrecognized row shape, duplicate
+// or error does not become a memoized absence: use the original checked query.
+// This is ephemeral I/O prefetch, not an authority or time cache.
+func (v *View) PrimePinnedSourcePairs(pairs []SnapshotPair) (err error) {
+	v.pinnedPairs = nil
 	if !v.stable || len(pairs) == 0 || len(pairs) > 192 {
-		return nil, nil
+		return nil
 	}
 	exists, err := v.exists()
 	if err != nil {
-		return nil, err
+		return err
 	}
-	valid := make([]SnapshotPair, 0, len(pairs))
 	args := make([]any, 0, len(pairs)*2)
+	result := make(map[SnapshotPair]pinnedSourcePair, len(pairs))
+	seen := make(map[SnapshotPair]bool, len(pairs))
 	for _, p := range pairs {
-		if !identifier(p.SceneID) || !identifier(p.MessageID) {
+		if seen[p] || !identifier(p.SceneID) || !identifier(p.MessageID) {
 			continue
 		}
 		if _, err := jsjson.UTF8Text(p.SceneID); err != nil {
@@ -31,25 +42,68 @@ func (v *View) PinnedAbsentRegistrations(pairs []SnapshotPair) (_ []SnapshotPair
 		if _, err := jsjson.UTF8Text(p.MessageID); err != nil {
 			continue
 		}
-		valid = append(valid, p)
-		args = append(args, p.SceneID, p.MessageID)
+		seen[p] = true
+		result[p] = pinnedSourcePair{}
+		if exists {
+			args = append(args, p.SceneID, p.MessageID)
+		}
 	}
-	if len(valid) == 0 || !exists {
-		return valid, nil
+	if len(args) == 0 {
+		v.pinnedPairs = result
+		return nil
 	}
-	rows, err := v.query("WITH wanted(scene,id) AS (VALUES (?,?)"+strings.Repeat(",(?,?)", len(valid)-1)+
-		") SELECT scene,id FROM wanted WHERE NOT EXISTS(SELECT 1 FROM source_event_heads AS h WHERE h.scene_id=wanted.scene AND h.message_id=wanted.id)", args...)
+
+	rows, err := v.query("WITH wanted(scene,id) AS (VALUES (?,?)"+strings.Repeat(",(?,?)", len(args)/2-1)+
+		`) SELECT wanted.scene,wanted.id,h.identity_key,h.event_id,h.value,
+		    CASE WHEN json_valid(h.value) THEN json_extract(h.value,'$.metadata.ref.revision') END,r.event_id IS NOT NULL,r.value,
+		    EXISTS(SELECT 1 FROM source_event_tombstones AS t WHERE t.scene_id=wanted.scene AND t.message_id=wanted.id)
+		    FROM wanted JOIN source_event_heads AS h ON h.scene_id=wanted.scene AND h.message_id=wanted.id
+		    LEFT JOIN source_event_revisions AS r ON r.event_id=h.event_id
+		      AND r.revision=CASE WHEN json_valid(h.value) THEN json_extract(h.value,'$.metadata.ref.revision') END`, args...)
 	if err != nil {
-		return nil, err
+		return err
 	}
-	defer func() { err = errors.Join(err, rows.Close()) }()
-	out := make([]SnapshotPair, 0, len(valid))
+	defer func() {
+		err = errors.Join(err, rows.Close())
+		if err == nil {
+			v.pinnedPairs = result
+		}
+	}()
+	clear(seen)
+	rawBytes := 0
 	for rows.Next() {
 		var p SnapshotPair
-		if err := rows.Scan(&p.SceneID, &p.MessageID); err != nil {
-			return nil, err
+		var key, event, raw, revData sql.NullString
+		var rev sql.NullInt64
+		var hasRevision, revoked bool
+		if err := rows.Scan(&p.SceneID, &p.MessageID, &key, &event, &raw, &rev, &hasRevision, &revData, &revoked); err != nil {
+			return err
 		}
-		out = append(out, p)
+		// An actual head defeats the default absence even if we cannot
+		// safely reuse this row. Duplicate heads must take the old path.
+		delete(result, p)
+		if seen[p] {
+			continue
+		}
+		seen[p] = true
+		rawBytes += len(raw.String) + len(revData.String)
+		if rawBytes > 2<<20 {
+			clear(result)
+			return nil
+		}
+		value, e := jsjson.Parse(raw.String)
+		if e != nil || !key.Valid || !raw.Valid || !event.Valid || !rev.Valid || (hasRevision && !revData.Valid) {
+			continue
+		}
+		head, e := ParseHead(value)
+		if e != nil || head.Metadata.Identity.SceneID != p.SceneID || head.Metadata.Identity.MessageID != p.MessageID {
+			continue
+		}
+		identity, e := IdentityKey(head.Metadata.Identity)
+		if e != nil || identity != key.String || head.Metadata.Ref.EventID != event.String || head.Metadata.Ref.Revision != rev.Int64 {
+			continue
+		}
+		result[p] = pinnedSourcePair{head: &head, revisionRaw: revData, revoked: revoked}
 	}
-	return out, rows.Err()
+	return rows.Err()
 }

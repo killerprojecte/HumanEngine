@@ -55,10 +55,18 @@ func ReadGate(ctx context.Context, q Query) (Gate, error) {
 
 type stamp struct{ data, schema, changes int64 }
 
-// authorityHeadAhead marks a verified read rejected before any callback ran.
-type authorityHeadAhead struct{ head Head }
+// ErrPublicationHeadChanged is safe to classify in diagnostics. It says
+// nothing about whether the update is local or safe to retry.
+var ErrPublicationHeadChanged = errors.New("recovery_authority_head_changed")
 
-func (*authorityHeadAhead) Error() string { return "recovery_authority_head_changed" }
+// authorityHeadAhead marks a verified read rejected before any callback ran.
+type authorityHeadAhead struct {
+	issuer *Authority
+	flight *intentFlight
+}
+
+func (*authorityHeadAhead) Error() string { return ErrPublicationHeadChanged.Error() }
+func (*authorityHeadAhead) Unwrap() error { return ErrPublicationHeadChanged }
 
 type intentFlight struct {
 	expected  atomic.Pointer[Head]
@@ -84,6 +92,7 @@ type Authority struct {
 	stamp  stamp
 	scans  uint64
 	intent atomic.Pointer[intentFlight]
+	origin *Authority
 	local  atomic.Pointer[appendRun]
 }
 
@@ -187,9 +196,19 @@ func (a *Authority) snapshotGate(ctx context.Context, conn *sql.Conn, head Head)
 	}
 	if gate.Authority != a.path || gate.Head != head {
 		if gate.Authority == a.path && gate.Head.InstanceID == head.InstanceID && gate.Head.Sequence < head.Sequence {
-			return Gate{}, &authorityHeadAhead{head: head}
+			// Bind a gap to the exact writer and flight while this
+			// reservation still excludes the next sidecar append.
+			gap := &authorityHeadAhead{}
+			if owner := a.origin; owner != nil {
+				if flight := owner.intent.Load(); flight != nil {
+					if expected := flight.expected.Load(); expected != nil && *expected == head {
+						gap.issuer, gap.flight = a, flight
+					}
+				}
+			}
+			return Gate{}, gap
 		}
-		return Gate{}, errors.New("recovery_authority_head_changed")
+		return Gate{}, ErrPublicationHeadChanged
 	}
 	return gate, nil
 }
@@ -226,7 +245,7 @@ func (a *Authority) publishLocked(ctx context.Context, conn *sql.Conn, read func
 			return err
 		}
 		if finalGate != gate || finalGate.Head != head {
-			return errors.New("recovery_authority_head_changed")
+			return ErrPublicationHeadChanged
 		}
 		if err = ctx.Err(); err != nil {
 			return err

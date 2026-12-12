@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"github.com/killerprojecte/HumanEngine/backend/internal/jsjson"
+	"github.com/killerprojecte/HumanEngine/backend/internal/sourceevents"
 )
 
 func TestMemoryScaleProbe(t *testing.T) {
@@ -93,6 +94,8 @@ func TestMemoryScaleProbe(t *testing.T) {
 			check := map[string]string{"memory-episodes": "unique canonical sample", "memory-working-set": "unique canonical sample", "memory-people": "person-29", "memory-people/profile": "unique canonical sample", "memory-semantics": `"enabled":true`, "memory-relations": `"enabled":true`, "memory-experience": "scale-due"}
 			if !strings.Contains(string(b), check[path]) {
 				err = fmt.Errorf("missing expected fixture data: %s", path)
+			} else if path == "memory-people" {
+				err = verifyScalePeople(b, hot)
 			} else if proofRows >= 60 && strings.HasSuffix(path, "/profile") && !strings.Contains(string(b), `"origin":"learned"`) {
 				err = fmt.Errorf("verified leaves absent from current profile")
 			}
@@ -239,8 +242,16 @@ func seedMemoryScaleProofs(t *testing.T, a *Application, db *sql.DB, scene strin
 		t.Fatalf("proof rows %d outside hot group of %d", proofRows, hot)
 	}
 	// Real writer-created immutable parent versions, with group-wide scope.
-	// Leaf evidence is a deterministic legacy source fixture, not provider I/O.
-	parentIDs := make([]string, 2)
+	// Leaf evidence is deterministic; no provider calls are involved.
+	parentCount := 2
+	if value := os.Getenv("HE_SCALE_PROOF_PARENT_COUNT"); value != "" {
+		parsed, err := strconv.Atoi(value)
+		if err != nil || parsed < 2 || parsed > 1024 {
+			t.Fatalf("HE_SCALE_PROOF_PARENT_COUNT must be between 2 and 1024: %q", value)
+		}
+		parentCount = parsed
+	}
+	parentIDs := make([]string, parentCount)
 	for i := range parentIDs {
 		raw := fmt.Sprintf(`{"scope":{"kind":"scene","sceneId":%q},"content":"verification root %d","kind":"fact","importance":"medium","confidence":1,"status":"active","locked":false,"sources":[]}`, scene, i)
 		record, err := a.Semantic.Memory.Create(t.Context(), memoryPatchObject(t, json.RawMessage(raw)))
@@ -268,18 +279,30 @@ func seedMemoryScaleProofs(t *testing.T, a *Application, db *sql.DB, scene strin
 	if n, _ := count.RowsAffected(); n != int64(proofRows) {
 		t.Fatalf("marked %d leaves, wanted %d", n, proofRows)
 	}
+	rawParents, err := json.Marshal(parentIDs)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Every child still has two real bound revisions. Cycling adjacent
+	// roots stresses cache density without increasing per-child proof depth.
 	count, err = tx.Exec(`WITH roots AS (
-	  SELECT json_group_array(assertion_id) AS ids,
-	         json_group_array(json_object('id',assertion_id,'version',version,'deletionEpoch',deletion_epoch)) AS refs
-	  FROM memory_assertion_state WHERE assertion_id IN (?,?) AND deleted=0
+	  SELECT CAST(p.key AS INTEGER) AS ordinal,s.assertion_id,s.version,s.deletion_epoch
+	  FROM json_each(?) AS p JOIN memory_assertion_state AS s ON s.assertion_id=p.value AND s.deleted=0
 	)
 	INSERT INTO memory_supports(memory_id,value)
 	SELECT m.id,json_array(json_object(
 	  'id','scenario-proof','sources',json_array(json_object('sceneId',?,'messageId',
 	  'legacy-source-'||substr(m.id,25),'senderId',m.person_id)),
-	  'parents',json(roots.ids),'parentReferences',json(roots.refs)
-	)) FROM memories AS m CROSS JOIN roots WHERE m.scope_key='scene:'||? AND m.id BETWEEN ? AND ?`,
-		parentIDs[0], parentIDs[1], scene, scene, lo, hi)
+	  'parents',json_array(a.assertion_id,b.assertion_id),
+	  'parentReferences',json_array(
+	    json_object('id',a.assertion_id,'version',a.version,'deletionEpoch',a.deletion_epoch),
+	    json_object('id',b.assertion_id,'version',b.version,'deletionEpoch',b.deletion_epoch)
+	  )
+	)) FROM memories AS m
+	JOIN roots AS a ON a.ordinal=CAST(substr(m.id,25) AS INTEGER)%?
+	JOIN roots AS b ON b.ordinal=(a.ordinal+1)%?
+	WHERE m.scope_key='scene:'||? AND m.id BETWEEN ? AND ?`,
+		string(rawParents), scene, parentCount, parentCount, scene, lo, hi)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -289,6 +312,106 @@ func seedMemoryScaleProofs(t *testing.T, a *Application, db *sql.DB, scene strin
 	if err := tx.Commit(); err != nil {
 		t.Fatal(err)
 	}
+	if os.Getenv("HE_SCALE_REGISTERED_SOURCES") == "1" {
+		registerScaleProofSources(t, a, db, scene, hot, proofRows)
+	}
 	checkpointMemoryScale(t, db)
-	t.Logf("proof fixture: %d verified leaves, two version-bound parents per leaf", proofRows)
+	t.Logf("proof fixture: %d verified leaves, two version-bound parents per leaf, %d distinct roots", proofRows, parentCount)
+}
+
+func registerScaleProofSources(t *testing.T, a *Application, db *sql.DB, scene string, hot, proofRows int) {
+	t.Helper()
+	ctx := t.Context()
+	refs := make([]string, 0, proofRows)
+	for n := hot - proofRows + 1; n <= hot; n++ {
+		source := sourceevents.Identity{
+			SceneID: scene, AdapterID: "fixture", AccountID: "fixture",
+			MessageID: fmt.Sprintf("legacy-source-%012d", n), SenderID: fmt.Sprintf("person-%d", n%30),
+		}
+		result, err := a.Engine.Sources.Observe(ctx, sourceevents.Change{
+			Kind: "ingress", Identity: source, BodyHash: fmt.Sprintf("%064x", n),
+		})
+		if err != nil || result.Ref == nil {
+			t.Fatalf("register proof source %d: %v (%+v)", n, err, result)
+		}
+		ref, err := jsjson.Stringify(result.Ref.Value())
+		if err != nil {
+			t.Fatal(err)
+		}
+		refs = append(refs, ref)
+		// Keep synthetic setup bounded even on 50,000 source registrations;
+		// no measured read has started yet.
+		if len(refs)%1000 == 0 {
+			checkpointMemoryScale(t, db)
+		}
+	}
+	tx, err := db.BeginTx(ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback()
+	stmt, err := tx.PrepareContext(ctx, `UPDATE memory_supports SET value=json_set(value,'$[0].sources[0].eventRef',json(?))
+		WHERE memory_id=? AND json_extract(value,'$[0].sources[0].messageId')=?`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer stmt.Close()
+	for i, ref := range refs {
+		n := hot - proofRows + i + 1
+		id := fmt.Sprintf("00000000-0000-4000-8000-%012d", n)
+		res, err := stmt.ExecContext(ctx, ref, id, fmt.Sprintf("legacy-source-%012d", n))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if updated, err := res.RowsAffected(); err != nil || updated != 1 {
+			t.Fatalf("bind registered source %d: changed=%d, %v", n, updated, err)
+		}
+	}
+	if err := stmt.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := tx.Commit(); err != nil {
+		t.Fatal(err)
+	}
+	t.Logf("registered source fixture: %d independent ingress heads and exact eventRefs", len(refs))
+}
+
+func verifyScalePeople(body []byte, hot int) error {
+	var directory struct {
+		SceneID string `json:"sceneId"`
+		People  []struct {
+			PersonID    string `json:"personId"`
+			RecordCount int    `json:"recordCount"`
+		} `json:"people"`
+	}
+	if err := json.Unmarshal(body, &directory); err != nil {
+		return err
+	}
+	if directory.SceneID != "scale" {
+		return fmt.Errorf("person result escaped requested scene: %q", directory.SceneID)
+	}
+	expected := make(map[string]int, 30)
+	for person := 0; person < 30; person++ {
+		// Raw fixture IDs run 1..hot, with a separate writer-created
+		// experience for person-0. The two proof roots have no person.
+		first := person
+		if first == 0 {
+			first = 30
+		}
+		if hot >= first {
+			expected[fmt.Sprintf("person-%d", person)] = 1 + (hot-first)/30
+		}
+	}
+	expected["person-0"]++
+	for _, person := range directory.People {
+		want, ok := expected[person.PersonID]
+		if !ok || person.RecordCount != want {
+			return fmt.Errorf("person %q: observed %d, expected %d (present=%t)", person.PersonID, person.RecordCount, want, ok)
+		}
+		delete(expected, person.PersonID)
+	}
+	if len(expected) != 0 {
+		return fmt.Errorf("person directory missing %d expected entries", len(expected))
+	}
+	return nil
 }

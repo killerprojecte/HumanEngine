@@ -151,6 +151,11 @@ func (a *Authority) applicable(memory *Object, now int64, p path, cache positive
 		if e != nil {
 			return false, e
 		}
+		if _, pinned := a.read.(*snapshotReads); pinned {
+			// DomainSourceCurrent includes the recall check. A separately
+			// pinned publisher verifies changes before publishing this answer.
+			return a.sourcesCurrent(sources)
+		}
 		for _, source := range sources {
 			recalled, e := a.recalled(source)
 			if e != nil || recalled {
@@ -196,27 +201,32 @@ func (a *Authority) applicable(memory *Object, now int64, p path, cache positive
 		if !ok {
 			continue
 		}
-		// Source applicability calls recalled and sourceCurrent independently.
-		for _, source := range sources {
-			recalled, e := a.recalled(source)
-			if e != nil {
-				return false, e
+		// Outside pinned SQL reads preserve the legacy order of observations.
+		// Inside the immutable view, the previous pass covered every source
+		// and already rejected recalled, edited, or unqualified evidence.
+		if _, pinned := a.read.(*snapshotReads); !pinned {
+			// Source applicability calls recalled and sourceCurrent independently.
+			for _, source := range sources {
+				recalled, e := a.recalled(source)
+				if e != nil {
+					return false, e
+				}
+				if recalled {
+					ok = false
+					break
+				}
+				current, e := a.DomainSourceCurrent(object(source))
+				if e != nil {
+					return false, e
+				}
+				if !current {
+					ok = false
+					break
+				}
 			}
-			if recalled {
-				ok = false
-				break
+			if !ok {
+				continue
 			}
-			current, e := a.DomainSourceCurrent(object(source))
-			if e != nil {
-				return false, e
-			}
-			if !current {
-				ok = false
-				break
-			}
-		}
-		if !ok {
-			continue
 		}
 		parents, e := fieldArray(proof, "parents")
 		if e != nil {

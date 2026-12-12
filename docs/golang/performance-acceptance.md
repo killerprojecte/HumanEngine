@@ -67,3 +67,14 @@ The next structural optimization should be an exact dependency-backed directory 
 5. Test initial build and restart, backfill, high-frequency unrelated and related writes, all six admin reads, actual registered sources edited/recalled while the projection is in flight, group reassignment, alternative proof branches, hard time boundaries, index rebuild and existing migration/rollback contracts. Measure how long writers wait and count unavailable responses, in addition to read latency.
 
 Additional validation remains for idle process CPU and constrained-host/browser resource behavior. The native per-slice tests are not, by themselves, a full production workload replay.
+
+### Registered evidence, parent fanout and transient authority reads
+
+Use `HE_SCALE_REGISTERED_SOURCES=1` with `HE_SCALE_PROOF_ROWS` to register the sources through the real local ingress store before the measured workload, and attach the exact event refs to the synthetic leaves. The probe checks every person identity and count against the full seeded scope. To vary ancestry independently of source diversity, set `HE_SCALE_PROOF_PARENT_COUNT=65` (or 256); leaves still bind two revisions, selected from that many distinct roots. Check the 2-root control as well. The test does not contact a model provider.
+
+A native 20-wave registered-source run, with 100,000 total records, 5,000 hot rows and 1,000 verified leaves, exposed two separate issues:
+
+- With active authorized writes the directory's p95/p99 were 1,368/1,441 ms on the initial branch. Batching current source-head, matching revision and tombstone input in its pinned WAL snapshot reduced an intermediate candidate to 439/477 ms. The proof still passed full current-version, deletion and scope checks. Episodes and working set p95 in that candidate were 438 and 431 ms; do not use the directory improvement as evidence that all routes are faster.
+- During a deterministic legitimate local writer's acknowledgement gap, episodes, working set and their current-plan pre-read could return 503 before qualification started. The source of truth is still the recovery authority. Waiting for the already-recognized local intent in the pre-read, then opening a fresh verified view, allowed a single normal response in targeted tests. Unknown authority, rolled-back acknowledgements, foreign gaps and a callback or sink that has already started must never be retried.
+
+The raw parent/revision memo originally cleared all 64 entries on overflow. Native pinned reads of 1,024 dual-parent leaves with 65 cyclic keys did 2,048 raw record reads and 2,048 raw revision reads. Keeping bounded eviction slots without storing proof decisions reduced both counts to 228 in that harness. The 256-key case remains costly; this removes the 65-key cliff, not the need for a true incremental proof projection.

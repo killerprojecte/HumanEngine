@@ -23,7 +23,7 @@ func (s *Store) BindPublishedCurrent(publisher *recovery.ReadPublisher, assertio
 		return nil, err
 	}
 	return func(ctx context.Context, enabled func(*assertions.Reader, Context) (bool, error), fn func(*assertions.Reader, *ReadService, PublicationQuery) ([]byte, error), emit func([]byte) error) error {
-		return publisher.Publish(ctx, func(conn *sql.Conn) (body []byte, err error) {
+		return s.authority.PublishSnapshot(ctx, s.main, publisher, func(conn *sql.Conn) (body []byte, err error) {
 			active := true
 			defer func() { active = false }()
 			check := func() error {

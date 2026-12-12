@@ -80,7 +80,7 @@ func (r *ReadPublisher) prepareLocked(ctx context.Context, conn *sql.Conn, proje
 				gate.MinimumReader >= observed.MinimumReader {
 				return project(current, gate)
 			}
-			return nil, errors.New("recovery_authority_head_changed")
+			return nil, ErrPublicationHeadChanged
 		}
 		var fresh int64
 		if e := current.QueryRowContext(ctx, "PRAGMA main.data_version").Scan(&fresh); e != nil {

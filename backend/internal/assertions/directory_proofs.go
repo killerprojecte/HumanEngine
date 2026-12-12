@@ -53,23 +53,23 @@ func (r *Reader) DirectoryRecallSnapshot(pairs []sourceevents.SnapshotPair) (_ m
 		return nil, nil
 	}
 	args := make([]any, 0, 2*len(pairs))
+	out := make(map[sourceevents.SnapshotPair]bool, len(pairs))
 	for _, p := range pairs {
 		args = append(args, p.SceneID, p.MessageID)
+		out[p] = false
 	}
 	rows, err := r.query("WITH wanted(scene,id) AS (VALUES (?,?)"+strings.Repeat(",(?,?)", len(pairs)-1)+
-		") SELECT scene,id,EXISTS(SELECT 1 FROM recall_tombstones AS t WHERE t.scene_id=wanted.scene AND t.message_id=wanted.id) FROM wanted", args...)
+		") SELECT scene,id FROM wanted WHERE EXISTS(SELECT 1 FROM recall_tombstones AS t WHERE t.scene_id=wanted.scene AND t.message_id=wanted.id)", args...)
 	if err != nil {
 		return nil, err
 	}
 	defer func() { err = errors.Join(err, rows.Close()) }()
-	out := make(map[sourceevents.SnapshotPair]bool, len(pairs))
 	for rows.Next() {
 		var p sourceevents.SnapshotPair
-		var recalled bool
-		if err := rows.Scan(&p.SceneID, &p.MessageID, &recalled); err != nil {
+		if err := rows.Scan(&p.SceneID, &p.MessageID); err != nil {
 			return nil, err
 		}
-		out[p] = recalled
+		out[p] = true
 	}
 	return out, rows.Err()
 }

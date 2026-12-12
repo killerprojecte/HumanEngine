@@ -10,8 +10,8 @@ import (
 )
 
 type indexPendingRow struct {
-	record            *Object
-	id, content, hash string
+	record      *Object
+	id, content string
 }
 
 func indexStateInSession(ws *recovery.WriteSession) (indexState, error) {
@@ -37,69 +37,59 @@ func (o *Owner) currentIndexWork(ws *recovery.WriteSession, lease indexRebuildLe
 	return state, true, nil
 }
 
-func (o *Owner) pendingIndexWork(ctx context.Context, ws *recovery.WriteSession, job *Object) ([]indexPendingRow, int, error) {
-	records, err := o.d.Memory.IndexableInSession(ctx, ws)
-	if err != nil {
-		return nil, 0, err
-	}
-	indexed := map[string]string{}
-	if space := str(job, "spaceId"); space != "" {
-		rows, err := ws.Query(`SELECT c.memory_id,c.content_hash FROM embedding_rebuild_items c
-			JOIN memory_vectors v ON v.memory_id=c.memory_id AND v.space_id=? WHERE c.job_id=?`, space, str(job, "id"))
-		if err != nil {
-			return nil, 0, err
-		}
-		for rows.Next() {
-			var id, hash string
-			if err = rows.Scan(&id, &hash); err != nil {
-				break
-			}
-			indexed[id] = hash
-		}
-		if err = errors.Join(err, rows.Err(), rows.Close()); err != nil {
-			return nil, 0, err
-		}
-	}
-	out := make([]indexPendingRow, 0, len(records))
-	for _, record := range records {
-		id, content := str(record, "id"), str(record, "content")
-		hash, err := indexHash([]any{id, content})
-		if err != nil {
-			return nil, 0, err
-		}
-		if indexed[id] != hash {
-			out = append(out, indexPendingRow{record, id, content, hash})
-		}
-	}
-	return out, len(records), nil
-}
-
 func (o *Owner) indexWorkLoop(ctx context.Context, lease indexRebuildLease, selected *selectedEncoder, started func(), embed func(context.Context, []string) (*providertransport.EmbeddingResult, error)) error {
 	batchSize := 4
 	if selected.model.BatchSize != nil {
 		batchSize = *selected.model.BatchSize
 	}
+	var before *int64
+	var exhausted bool
+	var batch []indexPendingRow
 	for ctx.Err() == nil {
-		var batch []indexPendingRow
 		proceed := false
 		err := o.indexWriter(ctx, func(ws *recovery.WriteSession) error {
 			state, ok, err := o.currentIndexWork(ws, lease)
 			if err != nil || !ok {
 				return err
 			}
-			pending, total, err := o.pendingIndexWork(ctx, ws, state.job)
-			if err != nil {
-				return err
+			// The cursor is a hint, never a coverage or authorization proof.
+			// A page of skipped checkpoints releases the writer before the next.
+			if !exhausted {
+				page, next, err := o.pendingIndexPage(ctx, ws, state.job, before, batchSize-len(batch), nil)
+				if err != nil {
+					return err
+				}
+				before, exhausted = next, next == nil
+				batch = append(batch, page...)
 			}
-			if len(pending) == 0 {
-				return o.publishIndexWork(ws, state, selected, total)
+			if exhausted && len(batch) == 0 {
+				total, done, err := o.rebuildCoverage(ctx, ws, state.job)
+				if err != nil {
+					return err
+				}
+				if o.indexLeaseExpired(state.job) {
+					return nil
+				}
+				if total == done {
+					return o.publishIndexWork(ws, state, selected, total)
+				}
+				// An insert, edit, requalification or vector removal behind the
+				// cursor needs another pass. Retain matching durable checkpoints.
+				exhausted = false
+				_ = state.job.Set("total", float64(total))
+				_ = state.job.Set("processed", float64(done))
+				if err = renewIndexRebuildInSession(ws, state.job, o.d.Now().UnixMilli()); err != nil {
+					return err
+				}
 			}
-			batch = pending[:min(len(pending), batchSize)]
 			proceed = true
 			return nil
 		})
 		if err != nil || !proceed {
 			return err
+		}
+		if len(batch) == 0 || (len(batch) < batchSize && !exhausted) {
+			continue
 		}
 		records := make([]*Object, len(batch))
 		texts := make([]string, len(batch))
@@ -119,7 +109,7 @@ func (o *Owner) indexWorkLoop(ctx context.Context, lease indexRebuildLease, sele
 			if err := guard(ws); err != nil {
 				return err
 			}
-			current, total, err := o.pendingIndexWork(ctx, ws, state.job)
+			current, _, err := o.pendingIndexPage(ctx, ws, state.job, nil, 0, batch)
 			if err != nil {
 				return err
 			}
@@ -128,23 +118,19 @@ func (o *Owner) indexWorkLoop(ctx context.Context, lease indexRebuildLease, sele
 				return nil
 			}
 			for i, row := range batch {
-				if current[i].id != row.id || current[i].hash != row.hash {
+				if !row.sameRequest(current[i]) {
 					retry = true
 					return nil
 				}
 			}
-			now := o.d.Now().UnixMilli()
-			_ = state.job.Set("processed", float64(total-len(current)))
-			_ = state.job.Set("total", float64(total))
-			_ = state.job.Set("requiresRetryConfirmation", true)
-			err = renewIndexRebuildInSession(ws, state.job, now)
-			reserved = err == nil
+			reserved, err = markIndexRebuildUncertain(ws, lease, o.d.Now().UnixMilli())
 			return err
 		})
 		if err != nil {
 			return err
 		}
 		if retry {
+			batch = nil
 			continue
 		}
 		if !reserved {
@@ -183,17 +169,17 @@ func (o *Owner) indexWorkLoop(ctx context.Context, lease indexRebuildLease, sele
 			} else if get(state.job, "dimensions") != float64(dimensions) {
 				return errors.New("embedding_dimensions_changed")
 			}
-			current, total, err := o.pendingIndexWork(ctx, ws, state.job)
+			current, _, err := o.pendingIndexPage(ctx, ws, state.job, nil, 0, batch)
 			if err != nil {
 				return err
 			}
-			wanted := make(map[string]string, len(current))
+			wanted := make(map[string]indexPendingRow, len(current))
 			for _, row := range current {
-				wanted[row.id] = row.hash
+				wanted[row.id] = row
 			}
 			checkpoints := []indexCheckpoint{}
 			for i, row := range batch {
-				if wanted[row.id] != row.hash {
+				if !row.sameRequest(wanted[row.id]) {
 					continue
 				}
 				if err := o.d.Memory.IndexInSession(ctx, ws, row.id, space, response.Vectors[i]); err != nil {
@@ -201,7 +187,10 @@ func (o *Owner) indexWorkLoop(ctx context.Context, lease indexRebuildLease, sele
 				}
 				checkpoints = append(checkpoints, indexCheckpoint{row.id, row.content})
 			}
-			wrote, err = checkpointIndexRebuild(ws, lease, o.d.Now().UnixMilli(), space, dimensions, total-len(current)+len(checkpoints), total, checkpoints)
+			total, _ := get(state.job, "total").(float64)
+			processed, _ := get(state.job, "processed").(float64)
+			done := int(processed) + len(checkpoints)
+			wrote, err = checkpointIndexRebuild(ws, lease, o.d.Now().UnixMilli(), space, dimensions, done, max(int(total), done), checkpoints)
 			if err == nil && !wrote {
 				return errors.New("embedding_lease_lost")
 			}
@@ -210,6 +199,7 @@ func (o *Owner) indexWorkLoop(ctx context.Context, lease indexRebuildLease, sele
 		if err != nil || !wrote {
 			return err
 		}
+		batch = nil
 	}
 	return ctx.Err()
 }

@@ -6,10 +6,10 @@
     "src/memory/experience/service.ts": "73ebaf775105d2791bc67bd0b998c5cca203b76ae9d084cff9326d6ed4c05bf5",
     "src/memory/experience/store.ts": "86c7df00982edf0d52b8acb854bf97f266dbcfda30e59314219014580d5730f8",
     "src/memory/experience/promotion.ts": "5a568eadc5e55051407b99bf30208b921e2d23067bdd4bbc20e6d1757095e049",
-    "src/api.ts": "ad4b1abf9d71081a103ead76bde9b9b12bda02b982573968795eac79261fecae",
+    "src/api.ts": "98d51191f3508cf32c29098a641891d1a55772c3b93a9e6edcf676f86f933321",
     "src/memory/recovery/ledger.ts": "4c1a5f6cb400f5bbe636962e3bc332802f58998b291d6a5a05eb21685a6c1192",
     "node_modules/zod/v4/core/checks.js": "bc42543274218aa7ef72192b3218d2a4a399e53df8de240a04d9ff275096f563",
-    "package-lock.json": "c91aa97fcae8b66a305958ef5b7df9ff86fcbc2a6df1ec491fb4715de01875c4"
+    "package-lock.json": "f71c2a831327715df3081eeae1b3d65aea471822d49b3be7cdc90a9f1c774ba0"
   },
   "cases": [
     {

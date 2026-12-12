@@ -152,3 +152,80 @@ func TestWorkingSetBorrowedCurrentActiveChild(t *testing.T) {
 		})
 	}))
 }
+
+func TestPreparedWorkingSetKeepsPinnedProofInputsOnlyWithinItsSnapshot(t *testing.T) {
+	f, as, options := currentFixture(t)
+	ctx := t.Context()
+	c := Context{SceneID: "scene"}
+	ref := Reference{ID: "root", Version: 1}
+	var want string
+	must(t, f.store.ReadCurrent(ctx, as, currentEnabled, options, func(read *ReadService) error {
+		value, err := read.CurrentAssertion(c, ref)
+		if err != nil || value == nil {
+			t.Fatalf("initial assertion: %v %v", value, err)
+		}
+		want = stringify(t, value.Value())
+		return nil
+	}))
+	w, err := workingset.New(ctx, f.main, f.ledger, workingset.Ports{
+		Enabled: func() bool { return true },
+		ResolveCurrent: func(*workingset.Scope, workingset.Context, []workingset.Reference) ([]workingset.Snapshot, error) {
+			return nil, nil
+		},
+	})
+	must(t, err)
+	publisher, err := recovery.NewReadPublisher(ctx, f.main, f.ledger)
+	must(t, err)
+	defer publisher.CloseAndWait(ctx)
+	publish, err := w.BindPreparedRead(publisher)
+	must(t, err)
+	var escaped *ReadService
+	calls, offers := 0, 0
+	must(t, publish(ctx, func(ws *workingset.Service) ([]byte, error) {
+		calls++
+		qualified := false
+		err := ws.ReadScope(ctx, func(scope *workingset.Scope) error {
+			return f.store.ReadWorkingSetCurrent(ctx, scope, as, currentEnabled, options, func(read *ReadService) error {
+				if read.primeInputs == nil {
+					t.Fatal("lost pinned assertion reader")
+				}
+				escaped = read
+				read.PrimeWorkspaceAssertions([]string{"root", "absent", "root"})
+				value, err := read.CurrentAssertion(c, ref)
+				if err != nil {
+					return err
+				}
+				qualified = value != nil
+				if qualified != (calls == 1) || (qualified && stringify(t, value.Value()) != want) {
+					t.Fatalf("read %d changed qualified evidence", calls)
+				}
+				if calls == 1 {
+					if _, err := f.main.ExecContext(ctx, "INSERT INTO recall_tombstones VALUES('scene','root','2026-10-28T13:00:00.000Z')"); err != nil {
+						return err
+					}
+					after, err := read.CurrentAssertion(c, ref)
+					if err != nil || after == nil || stringify(t, after.Value()) != want {
+						t.Fatalf("snapshot changed mid-call: %v", err)
+					}
+				}
+				return nil
+			})
+		})
+		if qualified {
+			return []byte("stale"), err
+		}
+		return []byte("withdrawn"), err
+	}, func(body []byte) error {
+		offers++
+		if string(body) != "withdrawn" {
+			t.Fatal("obsolete proof escaped")
+		}
+		return nil
+	}))
+	if calls != 2 || offers != 1 {
+		t.Fatalf("calls=%d offers=%d", calls, offers)
+	}
+	if _, err := escaped.SourceHead("scene", "root"); !errors.Is(err, sql.ErrTxDone) {
+		t.Fatalf("escaped reader: %v", err)
+	}
+}

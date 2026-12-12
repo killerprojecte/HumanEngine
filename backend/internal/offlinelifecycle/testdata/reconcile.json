@@ -11573,7 +11573,7 @@
     "src/memory/interfaces/history-routes.ts": "e3e7de9512c04525ef723160d09d880308ec2ee8ed37a4a630d2368ae60126bd",
     "src/memory/interfaces/identity-routes.ts": "383463e421a90b99a9ee0e030f006bb6018d615f8695153d818470f465f2dac4",
     "src/memory/interfaces/knowledge-routes.ts": "7e3a5b74a81f6c054fdacf79b538868e41eeaa2452fe9517e41efe24715acca9",
-    "src/memory/interfaces/person-routes.ts": "cb706d0f5f44437d429741632b2679011bb6ba06df2dfd8246a2fd588f8039ef",
+    "src/memory/interfaces/person-routes.ts": "308d2f6107831c42389c7f642b6cf1844a6a61337c1d3253d04825123c1def2c",
     "src/memory/interfaces/relation-routes.ts": "3d979c97ff0dbc0e427eec4f55beae15c628c0eca423067c323de3756f162ced",
     "src/memory/interfaces/semantic-routes.ts": "6b9b9d1bc58a5f7b82ca717c03e392d11ae0ba00dcfc47207f5f9f8a077efc02",
     "src/memory/knowledge/admission.ts": "8e643e8752ceef9b4c29c610dc107bf87c43815314cf4872569f577fdbeefa08",

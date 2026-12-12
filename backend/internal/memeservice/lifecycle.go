@@ -56,7 +56,10 @@ func (s *Service) stateEvent(a *Object) (recovery.MemeState, error) {
 	q, e := s.qualification(a)
 	return recovery.MemeState{ID: str(get(a, "id")), ContentHash: content(a), QualificationHash: q, State: recovery.MemeFlags{Available: yes(get(a, "available")), Disabled: yes(get(a, "disabled")), KnownOnly: yes(get(a, "knownOnly")), Shared: yes(get(a, "shared")), PrivacyReviewed: yes(get(a, "privacyReviewed"))}}, e
 }
-func (s *Service) Update(ctx context.Context, id string, patch *Object) (out *Object, e error) {
+func (s *Service) Update(ctx context.Context, id string, patch *Object) (*Object, error) {
+	return s.update(ctx, id, patch, nil)
+}
+func (s *Service) update(ctx context.Context, id string, patch *Object, issued *recovery.Head) (out *Object, e error) {
 	e = s.transaction(ctx, func(p *scope) error {
 		a, e := p.asset(id)
 		if e != nil {
@@ -112,8 +115,12 @@ func (s *Service) Update(ctx context.Context, id string, patch *Object) (out *Ob
 		if e != nil {
 			return e
 		}
-		if _, e = p.ws.AppendIntent(event); e != nil {
+		head, e := p.ws.AppendIntent(event)
+		if e != nil {
 			return e
+		}
+		if issued != nil {
+			*issued = head
 		}
 		if e = p.write(next); e != nil {
 			return e
@@ -123,11 +130,14 @@ func (s *Service) Update(ctx context.Context, id string, patch *Object) (out *Ob
 	})
 	return
 }
-func (s *Service) AdminSetIncluded(ctx context.Context, id string, included bool) (out *Object, e error) {
-	e = s.transaction(ctx, func(p *scope) error { var e error; out, e = s.setIncluded(p, id, included); return e })
+func (s *Service) AdminSetIncluded(ctx context.Context, id string, included bool) (*Object, error) {
+	return s.adminSetIncluded(ctx, id, included, nil)
+}
+func (s *Service) adminSetIncluded(ctx context.Context, id string, included bool, issued *recovery.Head) (out *Object, e error) {
+	e = s.transaction(ctx, func(p *scope) error { var e error; out, e = s.setIncluded(p, id, included, issued); return e })
 	return
 }
-func (s *Service) setIncluded(p *scope, id string, included bool) (*Object, error) {
+func (s *Service) setIncluded(p *scope, id string, included bool, issued *recovery.Head) (*Object, error) {
 	a, e := p.asset(id)
 	if e != nil {
 		return nil, e
@@ -166,8 +176,12 @@ func (s *Service) setIncluded(p *scope, id string, included bool) (*Object, erro
 	if e != nil {
 		return nil, e
 	}
-	if _, e = p.ws.AppendIntent(event); e != nil {
+	head, e := p.ws.AppendIntent(event)
+	if e != nil {
 		return nil, e
+	}
+	if issued != nil {
+		*issued = head
 	}
 	if e = p.write(a); e != nil {
 		return nil, e
@@ -193,7 +207,7 @@ func (s *Service) PromoteKnown(ctx context.Context, c Context, id string) (out *
 		if !yes(get(a, "knownOnly")) || !yes(get(a, "analyzed")) || yes(get(a, "disabled")) {
 			return errors.New("known_meme_not_reviewable")
 		}
-		a, e = s.setIncluded(p, id, true)
+		a, e = s.setIncluded(p, id, true, nil)
 		if e != nil {
 			return e
 		}

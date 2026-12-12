@@ -2,14 +2,14 @@
   "node": "v24.22.1",
   "entrypoint": "actual Engine.runtime.recall; engine.start is never called",
   "hashes": {
-    "src/runtime.ts": "e5358c1da7f4cdd50a0db14ecd1e419c33b6bd2f91e832ff34a0a720bc806f4a",
-    "src/engine.ts": "e880e6ad003d4906b25435b066b66f0486ebfa0711c2994a3c1d402aac6aa025",
+    "src/runtime.ts": "bb01c3207e0d96626f961efe20eecc4d26d120e9b26dbcd52f06ef73209f286c",
+    "src/engine.ts": "90df02978f742e7836519f736cc33a9296d4ac94ff827aa515018d70d312d226",
     "src/store.ts": "a181a5f0c2b5362873662f1f33e79055a284322b2cc7fa28cabbaf6bc6b0ac71",
     "src/habits.ts": "2f86453bfbbbb7be2afa8227bb9676a7649902265c34cd5cb4d4f841cd7d62fd",
     "src/memes.ts": "cf477ac3f57827e77cc13b33aa9a177d5afa450abce3e84ba4c99fae25bf0756",
     "src/memory/lifecycle/assertion-lifecycle.ts": "2edacdbee1fe9531b95d54fe8c219ccacbfd2361ebb5a7956cb21582124eeab7",
     "src/memory/recovery/ledger.ts": "4c1a5f6cb400f5bbe636962e3bc332802f58998b291d6a5a05eb21685a6c1192",
-    "package-lock.json": "c91aa97fcae8b66a305958ef5b7df9ff86fcbc2a6df1ec491fb4715de01875c4",
+    "package-lock.json": "f71c2a831327715df3081eeae1b3d65aea471822d49b3be7cdc90a9f1c774ba0",
     "backend/tests/generate-habit-recall-composition-fixtures.mjs": "920a797f92536b5240ccf52d8fc63811b6c7ee119f9888d8cf08d1b6f2b3b191"
   },
   "cases": [

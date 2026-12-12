@@ -16,6 +16,7 @@ import (
 // Do not use it concurrently with its owner callback's return, or reenter the
 // Authority through Write/Publish: use this session for nested store operations.
 type WriteSession struct {
+	readiness readyStatements
 	*writeSessionState
 	active     bool
 	rows       map[*SessionRows]struct{}
@@ -170,6 +171,7 @@ func (s *WriteSession) finishLocked() error {
 	for r := range s.rows {
 		_ = r.close()
 	}
+	e = errors.Join(e, s.readiness.close())
 	for statement := range s.statements {
 		e = errors.Join(e, statement.close())
 	}
@@ -262,7 +264,7 @@ func (s *WriteSession) ready(g Gate) (err error) {
 		}
 		err = errors.Join(err, e)
 	}()
-	head, err := a.current(s.ctx)
+	head, err := s.readiness.head(s.ctx, a)
 	if err == nil && head != g.Head {
 		err = errors.New("recovery_authority_head_changed")
 	}
@@ -280,7 +282,7 @@ func (s *WriteSession) ReadyHead() (Head, error) {
 	if e := s.check(); e != nil {
 		return Head{}, e
 	}
-	g, _, e := s.gate()
+	g, e := s.readiness.gate(s)
 	if e != nil {
 		return Head{}, e
 	}

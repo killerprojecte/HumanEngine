@@ -55,7 +55,29 @@ func assertInlineVisionModel(t *testing.T, ctx context.Context, app *Application
 	batch := len(tokenTest) != 0 && tokenTest[0].batch
 	cacheProbe := len(tokenTest) != 0 && tokenTest[0].cacheProbe
 	plannerProbe := len(tokenTest) != 0 && tokenTest[0].plannerProbe
-	const replayID = "1" // provider projection of the native message id
+	// Behave like a planner using the actual projected user context. This
+	// fixture has exactly one source. Reject native IDs or ambiguous pages.
+	var firstID atomic.Value // string, shared only by this provider's callbacks
+	projectedID := func(call actualCall) string {
+		var id string
+		for _, message := range call.Messages {
+			if message.Role != "user" {
+				continue
+			}
+			var text string
+			var page struct{ Messages []struct{ ID string } }
+			if json.Unmarshal(message.Content, &text) != nil || json.Unmarshal([]byte(text), &page) != nil {
+				continue
+			}
+			for _, row := range page.Messages {
+				if id != "" || !strings.HasPrefix(row.ID, "m~") || len(row.ID) <= 2 {
+					return ""
+				}
+				id = row.ID
+			}
+		}
+		return id
+	}
 	wantVision := int32(1)
 	if batch {
 		wantVision = 3
@@ -74,9 +96,19 @@ func assertInlineVisionModel(t *testing.T, ctx context.Context, app *Application
 			fmt.Fprintf(w, `{"choices":[{"finish_reason":"stop","message":{"role":"assistant","content":"Synthetic visual observation %d"}}]}`, index)
 		case "planner-synthetic":
 			if plannerProbe {
+				phase := plannerCalls.Add(1)
+				if phase == 1 {
+					firstID.Store(projectedID(call))
+				}
+				replayID, _ := firstID.Load().(string)
+				if replayID == "" {
+					t.Error("expected exactly one stable message reference in Planner input")
+					http.Error(w, "invalid message reference", 400)
+					return
+				}
 				tool := "participation__decide"
 				var args any = map[string]any{"action": "reply", "reasonCode": "fixture", "targetMessageIds": []string{replayID}}
-				phase := plannerCalls.Add(1)
+
 				switch phase {
 				case 1:
 				case 2, 3:
@@ -275,6 +307,10 @@ func assertInlineVisionModel(t *testing.T, ctx context.Context, app *Application
 		}
 	}
 	if plannerProbe {
+		replayID := projectedID(decision)
+		if replayID == "" {
+			t.Fatal("decision missing unambiguous stable message reference")
+		}
 		awaitCall("planner-synthetic") // request that asks the exact message tool
 		for range 2 {
 			continuation := awaitCall("planner-synthetic")

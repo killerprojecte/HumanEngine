@@ -6,10 +6,12 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"net/http"
 	"net/http/httptest"
 	"os"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/killerprojecte/HumanEngine/backend/internal/experienceservice"
 	"github.com/killerprojecte/HumanEngine/backend/internal/jsjson"
@@ -220,5 +222,155 @@ func TestExperienceConstructorIsolation(t *testing.T) {
 	preview.ServeHTTP(w, r)
 	if w.Code != 503 {
 		t.Fatal("preview enabled writes")
+	}
+}
+
+func TestPublishedExperienceReadReturnsPopulatedSceneWithoutWriter(t *testing.T) {
+	s, db, authority := experienceHTTP(t)
+	seedExperienceHTTP(t, db, experienceFixture(t).Initial)
+	get := func(ctx context.Context) *httptest.ResponseRecorder {
+		req := httptest.NewRequest("GET", experiencePrefix+"?sceneId=s&status=candidate", nil).WithContext(ctx)
+		req.Header.Set("Authorization", "Bearer "+fixtureToken)
+		w := httptest.NewRecorder()
+		s.ServeHTTP(w, req)
+		return w
+	}
+	want := get(t.Context())
+	if want.Code != http.StatusOK || !strings.Contains(want.Body.String(), `"id":"p"`) {
+		t.Fatalf("native writer control: %d %s", want.Code, want.Body)
+	}
+	publisher, err := recovery.NewReadPublisher(t.Context(), db, authority)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer publisher.CloseAndWait(context.Background())
+	if err := s.WithProjectionPublisher(publisher); err != nil {
+		t.Fatal(err)
+	}
+	conn, err := db.Conn(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	if _, err := conn.ExecContext(t.Context(), "BEGIN IMMEDIATE"); err != nil {
+		t.Fatal(err)
+	}
+	defer conn.ExecContext(context.Background(), "ROLLBACK")
+	ctx, cancel := context.WithTimeout(t.Context(), 900*time.Millisecond)
+	defer cancel()
+	got := get(ctx)
+	if got.Code != want.Code || got.Body.String() != want.Body.String() || ctx.Err() != nil {
+		t.Fatalf("published view: %d %s, error %v; want %d %s", got.Code, got.Body, ctx.Err(), want.Code, want.Body)
+	}
+}
+
+func TestPublishedExperienceLifecycleDoesNotWaitForWriter(t *testing.T) {
+	s, db, authority := experienceHTTP(t)
+	seedExperienceHTTP(t, db, experienceFixture(t).Initial)
+	for _, query := range []string{
+		`UPDATE memory_experience_trials SET value=json_set(value,
+			'$.createdAt','2020-01-01T00:00:00.000Z','$.expiresAt','2020-01-07T00:00:00.000Z') WHERE policy='p'`,
+		`INSERT INTO memory_experience_policies SELECT 'z-due',scene,1,
+			json_set(value,'$.id','z-due','$.status','active','$.expiresAt','2020-01-07T00:00:00.000Z')
+			FROM memory_experience_policies WHERE id='p'`,
+	} {
+		if _, err := db.Exec(query); err != nil {
+			t.Fatal(err)
+		}
+	}
+	publisher, err := recovery.NewReadPublisher(t.Context(), db, authority)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer publisher.CloseAndWait(context.Background())
+	if err := s.WithProjectionPublisher(publisher); err != nil {
+		t.Fatal(err)
+	}
+	failures := make(chan error, 20)
+	worker := s.experience.StartHTTPListLifecycle(func(err error) {
+		select {
+		case failures <- err:
+		default:
+		}
+	})
+	defer worker.CloseAndWait(context.Background())
+	head, err := authority.Head(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	conn, err := db.Conn(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	if _, err := conn.ExecContext(t.Context(), "BEGIN IMMEDIATE"); err != nil {
+		t.Fatal(err)
+	}
+	defer conn.ExecContext(context.Background(), "ROLLBACK")
+	get := func(status string) string {
+		t.Helper()
+		ctx, cancel := context.WithTimeout(t.Context(), 900*time.Millisecond)
+		defer cancel()
+		req := httptest.NewRequest("GET", experiencePrefix+"?sceneId=s&limit=1&status="+status, nil).WithContext(ctx)
+		req.Header.Set("Authorization", "Bearer "+fixtureToken)
+		w := httptest.NewRecorder()
+		start := time.Now()
+		s.ServeHTTP(w, req)
+		t.Logf("%s: %s", status, time.Since(start))
+		if w.Code != http.StatusOK || ctx.Err() != nil {
+			t.Fatalf("GET %s waited for lifecycle writer: %d %s, %v", status, w.Code, w.Body, ctx.Err())
+		}
+		return w.Body.String()
+	}
+	if got := get("candidate"); !strings.Contains(got, `"id":"p"`) || !strings.Contains(got, `"phase":"expired"`) ||
+		strings.Contains(got, "z-due") || strings.Contains(got, `"version":2`) {
+		t.Fatalf("candidate page or trial version changed: %s", got)
+	}
+	if got := get("active"); !strings.Contains(got, `"items":[]`) {
+		t.Fatalf("inactive policy leaked into the active filter: %s", got)
+	}
+	if got := get("suspended"); !strings.Contains(got, `"id":"z-due"`) || !strings.Contains(got, `"version":1`) {
+		t.Fatalf("effective suspension did not preserve the stored version: %s", got)
+	}
+	if current, err := authority.Head(t.Context()); err != nil || current != head {
+		t.Fatalf("GET wrote authority while writer held: head=%+v err=%v", current, err)
+	}
+	if _, err := conn.ExecContext(t.Context(), "ROLLBACK"); err != nil {
+		t.Fatal(err)
+	}
+	if err := conn.Close(); err != nil {
+		t.Fatal(err)
+	}
+	deadline, cancel := context.WithTimeout(t.Context(), 3*time.Second)
+	defer cancel()
+	for {
+		var phase, status string
+		var trialVersion, policyVersion int
+		err = db.QueryRowContext(deadline, `SELECT json_extract(t.value,'$.phase'),t.version,
+			json_extract(p.value,'$.status'),p.version
+			FROM memory_experience_trials t, memory_experience_policies p WHERE t.policy='p' AND p.id='z-due'`).
+			Scan(&phase, &trialVersion, &status, &policyVersion)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if phase == "expired" && status == "suspended" {
+			if trialVersion != 2 || policyVersion != 2 {
+				t.Fatalf("lifecycle wrote more than once: trial=%d policy=%d", trialVersion, policyVersion)
+			}
+			break
+		}
+		select {
+		case err := <-failures:
+			t.Fatal(err)
+		case <-deadline.Done():
+			t.Fatalf("lifecycle did not settle: phase=%s status=%s", phase, status)
+		case <-time.After(10 * time.Millisecond):
+		}
+	}
+	get("candidate")
+	get("active")
+	get("suspended")
+	if current, err := authority.Head(t.Context()); err != nil || current.Sequence != head.Sequence+2 {
+		t.Fatalf("expected exactly two lifecycle events, current=%+v initial=%+v err=%v", current, head, err)
 	}
 }

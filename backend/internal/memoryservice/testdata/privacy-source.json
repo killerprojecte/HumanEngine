@@ -16,7 +16,7 @@
     "src/memory/lifecycle/proof-invalidation.ts": "89b08b2002228436e34e64f03bedaa8a1e3ffc6d583e8fd8ebc585a3cbd6ca35",
     "src/memory/write/revision-coordinator.ts": "751d74fc03dece31760ccbe371d175879a571f4fa7eebf1a9dacb538cabf3f35",
     "src/memory/storage/assertion-repository.ts": "fe51160c09c4bc3eb9d308bc1cb167551d6b251dd764042adad1b8caa4dfc54b",
-    "package-lock.json": "c91aa97fcae8b66a305958ef5b7df9ff86fcbc2a6df1ec491fb4715de01875c4"
+    "package-lock.json": "f71c2a831327715df3081eeae1b3d65aea471822d49b3be7cdc90a9f1c774ba0"
   },
   "schemas": {
     "config": "CREATE TABLE config (key TEXT PRIMARY KEY, value TEXT NOT NULL)",

@@ -2,57 +2,23 @@
 import type { components } from '~/types/api'
 import { memoryViewRequest } from '~/utils/memoryViewRequest'
 type Scene = components['schemas']['Scene']
-type Person = { personId: string; displayName?: string; recordCount: number }
-type PersonRecord = {
-  id: string
-  content: string
-  kind: string
-  learnedAt: string
-  observedAt?: string
-  subjectEvidence?: {
-    coverage: 'complete' | 'limited'
-    witnesses: Array<{
-      kind: string
-      personId?: string
-      subjectDisplayName?: string
-      sources: Array<{
-        sceneId: string
-        messageId: string
-        senderId: string
-        senderDisplayName?: string
-      }>
-      observations: Array<{
-        sceneId: string
-        messageId: string
-        senderId: string
-        sentAt?: string
-        receivedAt?: string
-      }>
-    }>
-  }
-  occurredAt?: string
-  validFrom?: string
-  epistemicKind?: string
-  validUntil?: string
-  status: string
-  origin: string
-  lineageStatus?: string
-  sources: Array<{ sceneId: string; messageId: string; senderId: string }>
-}
-type Profile = {
-  subjectEvidenceCoverage: 'complete' | 'limited'
-  sceneId: string
-  personId: string
-  displayName?: string
-  records: PersonRecord[]
-}
+type Person = components['schemas']['MemoryPerson']
+type Profile = components['schemas']['PersonMemoryProfile']
 const props = defineProps<{ scenes: Scene[] }>()
 const { t, locale } = useI18n()
 const { authenticatedFetch, authenticated } = useApi()
 const sceneId = ref(''),
   selectedId = ref('')
-const people = ref<Person[]>([]),
-  profile = ref<Profile>()
+const people = shallowRef<Person[]>([]),
+  profile = shallowRef<Profile>()
+const profilePanel = ref<HTMLElement>()
+let requestedPage = 1
+const page = ref(1)
+const pageSize = 20
+const firstIndex = computed(() => (page.value - 1) * pageSize)
+const visiblePeople = computed(() =>
+  people.value.slice(firstIndex.value, firstIndex.value + pageSize),
+)
 const listBusy = ref(false),
   detailBusy = ref(false),
   listError = ref(false),
@@ -86,6 +52,7 @@ async function loadPeople() {
   listController?.abort()
   clearDetail()
   people.value = []
+  page.value = 1
   selectedId.value = ''
   listError.value = false
   listBusy.value = false
@@ -108,7 +75,8 @@ async function loadPeople() {
     if (epoch === listEpoch) listBusy.value = false
   }
 }
-async function loadProfile() {
+async function loadProfile(pageNumber = 1) {
+  requestedPage = pageNumber
   clearDetail()
   if (disposed || !authenticated.value || !sceneId.value || !selectedId.value) return
   const epoch = detailEpoch
@@ -119,7 +87,7 @@ async function loadProfile() {
   try {
     const value = await memoryViewRequest<Profile>(
       authenticatedFetch,
-      `/api/memory-people/profile?${new URLSearchParams({ sceneId: currentScene, personId: currentPerson })}`,
+      `/api/memory-people/profile?${new URLSearchParams({ sceneId: currentScene, personId: currentPerson, page: String(pageNumber), limit: String(pageSize) })}`,
       detailController,
     )
     if (disposed || epoch !== detailEpoch || !authenticated.value) return
@@ -131,6 +99,13 @@ async function loadProfile() {
   } finally {
     if (epoch === detailEpoch) detailBusy.value = false
   }
+}
+function changeProfilePage(next: number) {
+  // The control unmounts while the request is pending. Keep keyboard
+  // focus and scroll position in this person's panel, never on the body.
+  profilePanel.value?.focus({ preventScroll: true })
+  profilePanel.value?.scrollIntoView({ block: 'start' })
+  void loadProfile(next)
 }
 watch([sceneId, authenticated], () => void loadPeople())
 watch(selectedId, () => void loadProfile())
@@ -186,7 +161,7 @@ defineExpose({ refresh: loadPeople })
     <div v-else-if="people.length" class="grid md:grid-cols-[220px_minmax(0,1fr)] gap-4">
       <nav class="space-y-1" :aria-label="t('mpPersonList')">
         <button
-          v-for="(person, index) in people"
+          v-for="(person, index) in visiblePeople"
           :key="person.personId"
           type="button"
           class="block w-full rounded-md border p-3 text-left"
@@ -196,21 +171,57 @@ defineExpose({ refresh: loadPeople })
           :aria-pressed="selectedId === person.personId"
           @click="selectedId = person.personId"
         >
-          <span class="block font-medium break-words">{{ personName(person, index) }}</span>
+          <span class="block font-medium break-words">{{
+            personName(person, firstIndex + index)
+          }}</span>
           <span class="text-xs text-muted">{{
             t('mpRecordCount', { count: person.recordCount })
           }}</span>
         </button>
+        <UPagination
+          v-if="people.length > pageSize"
+          v-model:page="page"
+          :items-per-page="pageSize"
+          :total="people.length"
+          :sibling-count="0"
+          :show-edges="false"
+          size="sm"
+        />
       </nav>
-      <div class="min-w-0 space-y-3">
+      <div ref="profilePanel" tabindex="-1" class="min-w-0 space-y-3 scroll-mt-4">
         <p v-if="!selectedId" class="text-sm text-muted">{{ t('mpChoosePerson') }}</p>
         <p v-else-if="detailBusy" role="status">{{ t('uxLoading') }}</p>
         <div v-else-if="detailError" role="alert" class="text-error text-sm">
           {{ t('networkError') }}
-          <UButton variant="link" @click="loadProfile">{{ t('mpRetry') }}</UButton>
+          <UButton variant="link" @click="loadProfile(requestedPage)">{{ t('mpRetry') }}</UButton>
         </div>
         <template v-else-if="profile">
-          <h3 class="font-semibold">{{ selectedName }}</h3>
+          <div class="flex flex-wrap gap-2 items-center justify-between">
+            <h3 class="font-semibold break-words">{{ selectedName }}</h3>
+            <span
+              v-if="profile.page && profile.limit && profile.total !== undefined"
+              class="text-xs text-muted tabular-nums"
+              aria-live="polite"
+            >
+              {{
+                t('mxPageRange', {
+                  from: profile.total ? (profile.page - 1) * profile.limit + 1 : 0,
+                  to: Math.min(profile.page * profile.limit, profile.total),
+                  total: profile.total,
+                })
+              }}
+            </span>
+          </div>
+          <UPagination
+            v-if="profile.total && profile.limit && profile.total > profile.limit"
+            :page="profile.page"
+            :items-per-page="profile.limit"
+            :total="profile.total"
+            :sibling-count="0"
+            :show-edges="false"
+            size="sm"
+            @update:page="changeProfilePage"
+          />
           <p class="text-xs text-muted">{{ t('mpTimelineHelp') }}</p>
           <p v-if="profile.subjectEvidenceCoverage === 'limited'" class="text-xs text-muted">
             {{ t('mpSubjectBatchLimited') }}

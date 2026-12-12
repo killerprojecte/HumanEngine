@@ -1,7 +1,6 @@
 package httpapi
 
 import (
-	"database/sql"
 	"errors"
 	"github.com/killerprojecte/HumanEngine/backend/internal/jsjson"
 	"github.com/killerprojecte/HumanEngine/backend/internal/observability"
@@ -44,7 +43,7 @@ func (s *Server) serveUsage(w http.ResponseWriter, r *http.Request, available bo
 	}
 	w.Header().Set("Cache-Control", "no-store")
 	w.Header().Set("X-Content-Type-Options", "nosniff")
-	err := s.usagePublisher.Publish(r.Context(), func(conn *sql.Conn) ([]byte, error) {
+	err := s.usagePublisher.PublishPrepared(r.Context(), func(conn *recovery.WorkingSetReadSession) ([]byte, error) {
 		if habitRoutingPath(r) != "/api/usage" || (r.Method != "GET" && r.Method != "HEAD") {
 			response.status = 404
 			response.header.Set("Content-Type", "text/plain; charset=UTF-8")
@@ -55,7 +54,7 @@ func (s *Server) serveUsage(w http.ResponseWriter, r *http.Request, available bo
 			response.status = 400
 			return []byte(`{"error":"Invalid request"}`), nil
 		}
-		page, err := s.usage.QueryOn(r.Context(), conn, query)
+		page, err := s.usage.QueryPrepared(conn, query)
 		if err != nil {
 			return nil, err
 		}

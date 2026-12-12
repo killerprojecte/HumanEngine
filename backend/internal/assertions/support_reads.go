@@ -15,8 +15,8 @@ const (
 )
 
 // Only compiled statements are retained, never a row, decoded JSON or an
-// authority decision. These are the source repository's two fixed operations,
-// not a resource/admission cap.
+// authority decision. Reuse is local to the current read scope; statement
+// identity is the SQL shape, never a scene, a filter value or a row ID.
 type preparedRead interface {
 	Query(...any) (Rows, error)
 	Close() error
@@ -31,8 +31,9 @@ type supportReadScope struct {
 }
 
 // WithSupportReadStatements runs one synchronous refresh with independent,
-// lazily prepared Get/Supports statements. Use the supplied reader in fn. Nested
-// refreshes own separate handles; returning restores use of the outer reader.
+// lazily prepared Get/Supports and rank lookup statements. Use the supplied
+// reader in fn. Nested refreshes own separate handles; returning restores
+// use of the outer reader.
 // Every call still reads SQL and parses a fresh value, and Get still checks
 // readiness before reading. Scope exit, including panic, expires the supplied
 // reader and closes only its statements, never the borrowed main connection.
@@ -92,9 +93,13 @@ func (scope *supportReadScope) clear() (err error) {
 	return err
 }
 
-func (r *Reader) supportOne(query, id string, dest ...any) (found bool, err error) {
+func (r *Reader) supportOne(query, id string, dest ...any) (bool, error) {
+	return r.preparedOne(query, []any{id}, dest...)
+}
+
+func (r *Reader) preparedOne(query string, args []any, dest ...any) (found bool, err error) {
 	if r.supportReads == nil {
-		return r.one(query, []any{id}, dest...)
+		return r.one(query, args, dest...)
 	}
 	if err = r.check(); err != nil {
 		return false, err
@@ -120,13 +125,13 @@ func (r *Reader) supportOne(query, id string, dest ...any) (found bool, err erro
 		if temporary || handle.retired {
 			err = errors.Join(err, handle.statement.Close())
 		}
-		// Read/step/scan/close failures invalidate both handles. JSON parse and
+		// Read/step/scan/close failures invalidate all handles. JSON parse and
 		// readiness failures happen outside this function and do not evict.
 		if err != nil {
 			err = errors.Join(err, scope.clear())
 		}
 	}()
-	rows, err := handle.statement.Query(id)
+	rows, err := handle.statement.Query(args...)
 	if err != nil {
 		return false, err
 	}

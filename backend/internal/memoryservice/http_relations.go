@@ -16,42 +16,21 @@ type RelationsQuery struct {
 	List    relations.ListOptions
 }
 
-// PublishRelations keeps the lifecycle write used by memory.list outside the
-// assertion reader. The final publication rechecks scene admission and joins
-// current graph evidence, assertion content and scene-local names in one scope.
+// PublishRelations joins current graph evidence, assertion content and
+// scene-local names in one authority snapshot.
 func (a *AdminRead) PublishRelations(ctx context.Context, q *RelationsQuery, schemas *contract.Schemas, emit func(int, []byte) error) (bool, error) {
 	status := http.StatusOK
-	if q != nil {
-		var real, admitted bool
-		err := a.memory.d.Assertions.Read(ctx, func(r *assertions.Reader) (err error) {
-			admitted = true
-			real, err = realPeopleScene(r, q.SceneID)
-			return err
-		})
-		if err != nil {
-			return admitted, err
-		}
-		if !real {
-			status = http.StatusNotFound
-		} else if err := a.memory.RefreshSupport(ctx); err != nil {
-			return true, err
-		}
-	}
 	return a.publishBody(ctx, func(r *assertions.Reader) ([]byte, error) {
 		if q == nil {
 			status = http.StatusBadRequest
 			return []byte(`{"error":"Invalid request"}`), nil
 		}
-		if status == http.StatusOK {
-			real, err := realPeopleScene(r, q.SceneID)
-			if err != nil {
-				return nil, err
-			}
-			if !real {
-				status = http.StatusNotFound
-			}
+		real, err := realPeopleScene(r, q.SceneID)
+		if err != nil {
+			return nil, err
 		}
-		if status == http.StatusNotFound {
+		if !real {
+			status = http.StatusNotFound
 			return []byte(`{"error":"Scene unavailable"}`), nil
 		}
 

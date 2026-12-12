@@ -244,3 +244,54 @@ test('page preserves JS duplicate-key interpretation instead of SQL prefilter se
     await f.close()
   }
 })
+
+test('optional page labels require current same-scene records and never enumerate an unrelated directory', async () => {
+  const f = fixture()
+  try {
+    for (const id of ['a', 'b']) {
+      f.store.saveScene({
+        id,
+        kind: 'group',
+        adapterId: 'fixture',
+        accountId: 'synthetic',
+        platformSceneId: id,
+        name: id,
+        learningEnabled: false,
+        participationEnabled: false,
+        proactiveEnabled: false,
+      })
+      f.store.set(`identity:${id}:shared`, {
+        senderDisplayName: ` ${id}-shared\n`,
+        senderPlatformId: 'PRIVATE',
+      })
+    }
+    f.store.set('identity:a:other', { senderDisplayName: 'OFFPAGE' })
+    f.store.set('identity:b:future', { senderDisplayName: 'FUTURE' })
+    f.add('other')
+    const scope = (sceneId: string) => ({ kind: 'scene' as const, sceneId, personId: 'shared' })
+    const current = f.add('off-page', scope('a'))
+    const inactive = f.add('visible-inactive', scope('a'))
+    f.engine.memory.update(inactive.id, { status: 'invalidated' })
+    f.add('visible-b', scope('b'))
+    f.add('visible-b-more', scope('b'))
+    const future = f.add('visible-future', { kind: 'scene', sceneId: 'b', personId: 'future' })
+    f.engine.memory.update(future.id, { validFrom: '2099-01-01T00:00:00Z' })
+    const url = '/api/memories/page?q=visible'
+    const labels = async () =>
+      (await (await f.get(url + '&labels=page')).json()).personLabels.sort(
+        (a: { sceneId: string }, b: { sceneId: string }) => a.sceneId.localeCompare(b.sceneId),
+      )
+    const expected = ['a', 'b'].map((sceneId) => ({
+      sceneId,
+      personId: 'shared',
+      displayName: sceneId + '-shared',
+    }))
+    assert.equal((await (await f.get(url)).json()).personLabels, undefined)
+    assert.equal((await f.get(url + '&labels=random')).status, 400)
+    assert.deepEqual(await labels(), expected)
+    f.engine.memory.delete(current.id)
+    assert.deepEqual(await labels(), [expected[1]])
+  } finally {
+    await f.close()
+  }
+})

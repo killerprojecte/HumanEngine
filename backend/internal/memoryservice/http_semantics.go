@@ -2,7 +2,6 @@ package memoryservice
 
 import (
 	"context"
-	"errors"
 	"math"
 	"net/http"
 	"time"
@@ -45,7 +44,7 @@ func (s *Service) BindSemanticsAdminRead(publisher *recovery.ReadPublisher, sche
 		knowledge   func(bool) *knowledge.Reader
 	}
 	type run func(*semantic.ModelReader) error
-	withReader := func(cur scope, settings map[string]any, prepared map[any]bool, fn run) error {
+	withReader := func(cur scope, settings map[string]any, fn run) error {
 		a := semantic.PrivacyAuthority{
 			AssertReady: cur.commitments.AssertReady,
 			Current: func(c semantic.Context, ref *Object) (*Object, error) {
@@ -60,9 +59,6 @@ func (s *Service) BindSemanticsAdminRead(publisher *recovery.ReadPublisher, sche
 			},
 		}
 		a.PartitionKey = func(c semantic.Context, person any) (string, error) {
-			if !prepared[person] {
-				return "", errors.New("semantic_admin_partition_changed")
-			}
 			return semanticPartitionInReadScope(cur.assertions, opts, a.Current, c, person)
 		}
 		a.EpisodeAnchor = func(c semantic.Context, anchor *Object, parents []any, key string) (bool, error) {
@@ -103,29 +99,6 @@ func (s *Service) BindSemanticsAdminRead(publisher *recovery.ReadPublisher, sche
 	}
 	return func(ctx context.Context, q *SemanticsQuery, emit func(int, []byte) error) (bool, error) {
 		var admitted bool
-		prepared := map[any]bool{}
-		if q != nil {
-			var persons []any
-			err := publish(ctx, func(r *assertions.Reader, c *commitments.ReadService, query commitments.PublicationQuery, k func(bool) *knowledge.Reader) ([]byte, error) {
-				admitted = true
-				flags, err := settings(r, q.SceneID)
-				if err != nil || flags["memorySemanticEnabled"] != true {
-					return nil, err
-				}
-				return nil, withReader(scope{r, c, query, k}, flags, prepared, func(read *semantic.ModelReader) (err error) {
-					persons, err = read.SelectedAdminPartitions(semantic.Context{SceneID: q.SceneID}, q.Limit)
-					return err
-				})
-			}, func([]byte) error { return nil })
-			if err != nil {
-				return admitted, err
-			}
-			if len(persons) != 0 {
-				if err := s.prepareSemanticAdminPartitions(ctx, q.SceneID, persons, prepared, settings); err != nil {
-					return true, err
-				}
-			}
-		}
 		code := http.StatusOK
 		err := publish(ctx, func(r *assertions.Reader, c *commitments.ReadService, query commitments.PublicationQuery, k func(bool) *knowledge.Reader) ([]byte, error) {
 			admitted = true
@@ -145,7 +118,7 @@ func (s *Service) BindSemanticsAdminRead(publisher *recovery.ReadPublisher, sche
 				return []byte(`{"enabled":false,"coverage":"complete","items":[],"unavailable":[]}`), nil
 			}
 			var page *Object
-			if err := withReader(scope{r, c, query, k}, flags, prepared, func(read *semantic.ModelReader) (err error) {
+			if err := withReader(scope{r, c, query, k}, flags, func(read *semantic.ModelReader) (err error) {
 				page, err = read.AdminList(semantic.Context{SceneID: q.SceneID}, q.Limit)
 				return err
 			}); err != nil {
@@ -155,29 +128,6 @@ func (s *Service) BindSemanticsAdminRead(publisher *recovery.ReadPublisher, sche
 		}, func(body []byte) error { return emit(code, body) })
 		return admitted, err
 	}, nil
-}
-
-func (s *Service) prepareSemanticAdminPartitions(ctx context.Context, scene string, persons []any, prepared map[any]bool, settings func(*assertions.Reader, string) (map[string]any, error)) error {
-	return s.revisions.Transaction(ctx, func(tx *assertions.RevisionTxn) error {
-		var enabled bool
-		if err := tx.Store.Read(ctx, func(r *assertions.Reader) error {
-			flags, err := settings(r, scene)
-			enabled = flags["memorySemanticEnabled"] == true
-			return err
-		}); err != nil || !enabled {
-			return err
-		}
-		return tx.Store.WithWriteSession(func(session *recovery.WriteSession) error {
-			a := s.semanticPrivacyAuthority(ctx, tx, session)
-			for _, person := range persons {
-				if _, err := a.PartitionKey(semantic.Context{SceneID: scene}, person); err != nil {
-					return err
-				}
-				prepared[person] = true
-			}
-			return nil
-		})
-	})
 }
 
 func projectSemanticAdmin(page *Object, schemas *contract.Schemas) ([]byte, error) {

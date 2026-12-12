@@ -1,12 +1,12 @@
 {
   "node": "v24.22.1",
   "sourceHashes": {
-    "src/api.ts": "ad4b1abf9d71081a103ead76bde9b9b12bda02b982573968795eac79261fecae",
+    "src/api.ts": "98d51191f3508cf32c29098a641891d1a55772c3b93a9e6edcf676f86f933321",
     "src/store.ts": "a181a5f0c2b5362873662f1f33e79055a284322b2cc7fa28cabbaf6bc6b0ac71",
     "src/schema.ts": "adbb3398a8269ca43a084f61b2ad749e4b7ac5de4ec0220a7f1a9ddc038d04ed",
     "src/model-roles.ts": "d7014ef6614cc315df94c5773e54e5c990195ac98c2e7064833616a31412ab83",
-    "src/engine.ts": "e880e6ad003d4906b25435b066b66f0486ebfa0711c2994a3c1d402aac6aa025",
-    "package-lock.json": "c91aa97fcae8b66a305958ef5b7df9ff86fcbc2a6df1ec491fb4715de01875c4",
+    "src/engine.ts": "90df02978f742e7836519f736cc33a9296d4ac94ff827aa515018d70d312d226",
+    "package-lock.json": "f71c2a831327715df3081eeae1b3d65aea471822d49b3be7cdc90a9f1c774ba0",
     "src/secrets/store.ts": "489d4cda773e2c7ddc3062823f4e18f54bf818b66757da11015a918a2bb08393",
     "src/config-read-values.ts": "87adb541bbbc9fbaa9e0eab2d2c22802dd890713300bc6d63911a271ec772188",
     "src/budget/settings.ts": "63998711c972aea0fb449d777b8a63c64bc48d9c8215117684e41194e2c6261d",

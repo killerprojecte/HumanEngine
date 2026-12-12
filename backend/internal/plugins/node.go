@@ -2,17 +2,19 @@ package plugins
 
 import (
 	"bufio"
+	"container/list"
 	"context"
 	_ "embed"
 	"encoding/json"
 	"errors"
 	"fmt"
-	"github.com/killerprojecte/HumanEngine/backend/internal/quiescence"
 	"io"
 	"net/url"
 	"os/exec"
 	"strconv"
 	"sync"
+
+	"github.com/killerprojecte/HumanEngine/backend/internal/quiescence"
 )
 
 //go:embed v1-host.mjs
@@ -56,9 +58,10 @@ type nodeProcess struct {
 	exitWatch  sync.Once
 	cmd        *exec.Cmd
 	stdin      io.WriteCloser
-	write      sync.Mutex
-	writeQueue [][]byte
+	writeQueue list.List
 	writeWake  chan struct{}
+	writeSlot  chan struct{}
+	writerDone chan struct{}
 	writeErr   error
 	mu         sync.Mutex
 	next       uint64
@@ -170,7 +173,8 @@ func startNode(ctx context.Context, node string, diagnostics io.Writer, onWorker
 	if err != nil {
 		return nil, err
 	}
-	p := &nodeProcess{cmd: cmd, stdin: input, pending: map[string]chan nodeReply{}, done: make(chan struct{}), writeWake: make(chan struct{}, 1)}
+	p := newNodeProcess(input)
+	p.cmd = cmd
 	if err = cmd.Start(); err != nil {
 		return nil, err
 	}
@@ -217,11 +221,9 @@ func startNode(ctx context.Context, node string, diagnostics io.Writer, onWorker
 		p.mu.Lock()
 		p.err = err
 		p.mu.Unlock()
-		p.write.Lock()
-		p.writeErr = errors.New("v1_host_exited")
-		p.writeQueue = nil
+		p.stopWrites(errors.New("v1_host_exited"), false)
+		<-p.writerDone
 		close(p.done)
-		p.write.Unlock()
 	}()
 	go p.writeLoop()
 	if _, err = p.call(ctx, map[string]any{"op": "initialize", "source": nodeConfigSource + "\n" + managementSource + "\n" + nodeModelErrorClassifier + "\n" + nodeAdapterSDK + "\n" + nodeAdapterSource + "\n" + nodeWorkerSource, "modelProtocolSDK": nodeModelProtocolSDK, "modelProtocolModuleURLs": moduleURLs}); err != nil {
@@ -232,81 +234,6 @@ func startNode(ctx context.Context, node string, diagnostics io.Writer, onWorker
 	return p, nil
 }
 
-// The unbounded control queue keeps admission independent of pipe backpressure.
-// One writer preserves queue order; process exit closes the pipe and frees pending work.
-func (p *nodeProcess) writeLoop() {
-	for {
-		select {
-		case <-p.done:
-			return
-		case <-p.writeWake:
-		}
-		for {
-			p.write.Lock()
-			batch := p.writeQueue
-			p.writeQueue = nil
-			p.write.Unlock()
-			if len(batch) == 0 {
-				break
-			}
-			for _, bytes := range batch {
-				if _, err := p.stdin.Write(bytes); err != nil {
-					p.write.Lock()
-					p.writeErr = err
-					p.writeQueue = nil
-					p.write.Unlock()
-					p.mu.Lock()
-					for _, reply := range p.pending {
-						select {
-						case reply <- nodeReply{Failed: true, Error: "v1_host_pipe_failed"}:
-						default:
-						}
-					}
-					p.mu.Unlock()
-					_ = p.stdin.Close()
-					return
-				}
-			}
-		}
-	}
-}
-
-type pendingNodeCall struct {
-	process *nodeProcess
-	id      string
-	reply   chan nodeReply
-}
-
-func (p *nodeProcess) begin(message map[string]any) (*pendingNodeCall, error) {
-	p.mu.Lock()
-	p.next++
-	id := strconv.FormatUint(p.next, 10)
-	message["id"] = id
-	channel := make(chan nodeReply, 1)
-	p.pending[id] = channel
-	p.mu.Unlock()
-	pending := &pendingNodeCall{p, id, channel}
-	bytes, err := json.Marshal(message)
-	if err == nil {
-		p.write.Lock()
-		err = p.writeErr
-		if err == nil {
-			p.writeQueue = append(p.writeQueue, append(bytes, '\n'))
-		}
-		p.write.Unlock()
-		if err == nil {
-			select {
-			case p.writeWake <- struct{}{}:
-			default:
-			}
-		}
-	}
-	if err != nil {
-		pending.remove()
-		return nil, err
-	}
-	return pending, nil
-}
 func (c *pendingNodeCall) remove() {
 	c.process.mu.Lock()
 	delete(c.process.pending, c.id)
@@ -314,21 +241,30 @@ func (c *pendingNodeCall) remove() {
 }
 func (c *pendingNodeCall) wait(ctx context.Context) (json.RawMessage, error) {
 	defer c.remove()
-	select {
-	case <-ctx.Done():
-		return nil, ctx.Err()
-	case <-c.process.done:
-		// The control process may exit immediately after its close acknowledgement.
+	retired := c.retired
+	for {
+		var reply nodeReply
 		select {
-		case reply := <-c.reply:
-			if reply.Failed {
-				return nil, nodeReplyError(reply)
+		case <-ctx.Done():
+			c.withdraw()
+			return nil, ctx.Err()
+		case <-retired:
+			if c.withdraw() {
+				return nil, ErrNotLoaded
 			}
-			return reply.Result, nil
-		default:
-			return nil, errors.New("v1_host_exited")
+			// Once claimed, delivery may already have occurred. Keep the
+			// original waiter for a receipt or the worker's actual exit.
+			retired = nil
+			continue
+		case <-c.process.done:
+			// The control process may exit immediately after its close acknowledgement.
+			select {
+			case reply = <-c.reply:
+			default:
+				return nil, errors.New("v1_host_exited")
+			}
+		case reply = <-c.reply:
 		}
-	case reply := <-c.reply:
 		if reply.Failed {
 			return nil, nodeReplyError(reply)
 		}
@@ -339,15 +275,25 @@ func (p *nodeProcess) call(ctx context.Context, message map[string]any) (json.Ra
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	pending, err := p.begin(message)
+	var pending *pendingNodeCall
+	var err error
+	switch message["op"] {
+	case "initialize", "disable", "retire", "terminate", "close":
+		pending, err = p.begin(message)
+	default:
+		var slot nodeWriteSlot
+		slot, err = p.reserve(ctx, nil)
+		if err == nil {
+			defer slot.release()
+			pending, err = slot.begin(message)
+		}
+	}
 	if err != nil {
 		return nil, err
 	}
 	result, err := pending.wait(ctx)
 	if ctx.Err() != nil && message["op"] == "invoke" {
-		// Cancel this invocation, not the whole plugin or other concurrent calls.
-		_, cancelErr := p.call(context.Background(), map[string]any{"op": "cancel_invoke", "plugin": message["plugin"], "invocationId": pending.id})
-		return nil, errors.Join(ctx.Err(), cancelErr)
+		return nil, errors.Join(ctx.Err(), pending.cancelInvocation())
 	}
 	return result, err
 }
@@ -546,13 +492,18 @@ func (h *V1Host) callLease(ctx context.Context, id string, expected *nodeLease, 
 	if err != nil {
 		return nil, err
 	}
+	slot, err := leaseForHandle.reserveInvocation(ctx)
+	if err != nil {
+		return nil, err
+	}
+	defer slot.release()
 	h.lifecycle.Lock()
 	if err := ctx.Err(); err != nil {
 		h.lifecycle.Unlock()
 		return nil, err
 	}
 	lease := h.enabled[id]
-	if h.closed || lease == nil || lease.closing || !lease.ready || !protocolProcessLive(lease) || expected != nil && lease != expected {
+	if h.closed || lease != leaseForHandle || lease.closing || !lease.ready || !protocolProcessLive(lease) || expected != nil && lease != expected {
 		h.lifecycle.Unlock()
 		return nil, ErrNotLoaded
 	}
@@ -560,7 +511,7 @@ func (h *V1Host) callLease(ctx context.Context, id string, expected *nodeLease, 
 		h.lifecycle.Unlock()
 		return nil, errTypedModelCompletionRequired
 	}
-	pending, err := lease.process.begin(map[string]any{"op": "invoke", "plugin": lease.key, "handle": handle, "args": json.RawMessage(encodedArgs), "retainTurnSignal": (lease.handles[handle] == "sendHook" || lease.handles[handle] == "modelMethod") && ctx.Done() != nil})
+	pending, err := slot.begin(map[string]any{"op": "invoke", "plugin": lease.key, "handle": handle, "args": json.RawMessage(encodedArgs), "retainTurnSignal": (lease.handles[handle] == "sendHook" || lease.handles[handle] == "modelMethod") && ctx.Done() != nil})
 	if err != nil {
 		h.lifecycle.Unlock()
 		return nil, err
@@ -573,14 +524,14 @@ func (h *V1Host) callLease(ctx context.Context, id string, expected *nodeLease, 
 			h.lifecycle.Lock()
 			delete(lease.turnStops, pending.id)
 			h.lifecycle.Unlock()
-			_, _ = lease.process.call(context.Background(), map[string]any{"op": "cancel_invoke", "plugin": lease.key, "invocationId": pending.id})
+			_ = pending.cancelInvocation()
 		})
 	}
 	h.lifecycle.Unlock()
 	defer h.endAdapterCall(lease, pending.id)
 	result, err := pending.wait(ctx)
 	if ctx.Err() != nil {
-		_, cancelErr := lease.process.call(context.Background(), map[string]any{"op": "cancel_invoke", "plugin": lease.key, "invocationId": pending.id})
+		cancelErr := pending.cancelInvocation()
 		err = errors.Join(ctx.Err(), cancelErr)
 		result = nil
 	}

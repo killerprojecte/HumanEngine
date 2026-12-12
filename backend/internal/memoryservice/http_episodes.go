@@ -11,6 +11,7 @@ import (
 	"github.com/killerprojecte/HumanEngine/backend/internal/contract"
 	"github.com/killerprojecte/HumanEngine/backend/internal/experienceview"
 	"github.com/killerprojecte/HumanEngine/backend/internal/jsjson"
+	"github.com/killerprojecte/HumanEngine/backend/internal/memoryread"
 	"github.com/killerprojecte/HumanEngine/backend/internal/memoryworkspace"
 	"github.com/killerprojecte/HumanEngine/backend/internal/recovery"
 	"github.com/killerprojecte/HumanEngine/backend/internal/workingset"
@@ -43,11 +44,10 @@ func loadEpisodesFlags(r *assertions.Reader, schemas *contract.Schemas, scene, f
 	return flags, nil
 }
 
-// BindEpisodesAdminRead composes the source GET's legacy capture and synchronous
-// metadata refresh before a fresh, source-qualified publication. No model or
-// independent writer is introduced.
+// BindEpisodesAdminRead projects current evidence, independently of working-set
+// maintenance. Publication still verifies every selected revision.
 func (s *Service) BindEpisodesAdminRead(publisher *recovery.ReadPublisher, schemas *contract.Schemas) (EpisodesAdminRead, error) {
-	publish, err := s.d.Commitments.BindPublishedCurrent(publisher, s.d.Assertions, s.d.Authority)
+	publish, err := s.d.Commitments.BindPreparedCurrent(publisher, s.d.Assertions, s.d.Authority)
 	if err != nil {
 		return nil, err
 	}
@@ -63,7 +63,7 @@ func (s *Service) BindEpisodesAdminRead(publisher *recovery.ReadPublisher, schem
 			}
 			if initial.real && initial.enabled {
 				var err error
-				page, err = s.prepareEpisodes(ctx, *q, initial.commitments)
+				page, err = s.prepareEpisodes(ctx, *q, initial.commitments, false)
 				if err != nil {
 					return true, err
 				}
@@ -75,6 +75,8 @@ func (s *Service) BindEpisodesAdminRead(publisher *recovery.ReadPublisher, schem
 			return allowPlans, nil
 		}, func(r *assertions.Reader, read *commitments.ReadService, _ commitments.PublicationQuery) ([]byte, error) {
 			started = true
+			status = http.StatusOK
+			allowPlans = false
 			if q == nil {
 				status = http.StatusBadRequest
 				return []byte(`{"error":"Invalid request"}`), nil
@@ -121,47 +123,96 @@ type workspaceCandidates struct {
 	selections                        []workingset.Selection
 }
 
-func (s *Service) prepareEpisodes(ctx context.Context, q EpisodesQuery, allowPlans bool) (*Object, error) {
-	input, err := s.prepareWorkspaceCandidates(ctx, q, true, allowPlans, nil)
+func (s *Service) prepareEpisodes(ctx context.Context, q EpisodesQuery, allowPlans, maintain bool) (*Object, error) {
+	input, err := s.prepareWorkspaceCandidates(ctx, q, true, allowPlans, nil, maintain)
 	if err != nil {
 		return nil, err
 	}
 	page, err := experienceview.Project(epObj("sceneId", q.SceneID, "simulation", false, "assertions", input.assertions,
 		"commitments", input.plans, "upstreamCoverage", epObj("assertions", input.assertionsCoverage, "commitments", input.plansCoverage)))
-	if err != nil {
-		return nil, err
+	if err != nil || !maintain {
+		return page, err
 	}
 	return page, s.refreshWorkspaceMetadata(ctx, q.SceneID, input.selections)
 }
 
-func (s *Service) prepareWorkspaceCandidates(ctx context.Context, q EpisodesQuery, experienceOnly, allowPlans bool, lifecycle *string) (out workspaceCandidates, err error) {
+func (s *Service) prepareWorkspaceCandidates(ctx context.Context, q EpisodesQuery, experienceOnly, allowPlans bool, lifecycle *string, maintain bool) (out workspaceCandidates, err error) {
 	scene := Context{SceneID: q.SceneID}
-	candidates, err := s.List(ctx, scene, "")
-	if err != nil {
-		return out, err
+	input := memoryread.Input{SceneID: q.SceneID, PersonID: q.PersonID, SceneOnly: true}
+	if experienceOnly {
+		input.Kind = "experience"
 	}
-	candidates = episodeCandidates(candidates, q, experienceOnly)
-	var compareErr error
-	sort.SliceStable(candidates, func(i, j int) bool {
+	if maintain {
+		if err := s.RefreshSupport(ctx); err != nil {
+			return out, err
+		}
+	}
+	limited := false
+	selectRows := func(candidates []*Object) ([]*Object, error) {
+		candidates = episodeCandidates(candidates, q, experienceOnly)
+		var compareErr error
+		sort.SliceStable(candidates, func(i, j int) bool {
+			if compareErr != nil {
+				return false
+			}
+			a, b := candidates[i], candidates[j]
+			var order int
+			var err error
+			if left, right := text(b, "learnedAt"), text(a, "learnedAt"); left != right {
+				order, err = s.d.Authority.Compare(left, right)
+			}
+			if err == nil && order == 0 {
+				order, err = s.d.Authority.Compare(text(a, "id"), text(b, "id"))
+			}
+			compareErr = err
+			return order < 0
+		})
 		if compareErr != nil {
-			return false
+			return nil, compareErr
 		}
-		a, b := candidates[i], candidates[j]
-		order, err := s.d.Authority.Compare(text(b, "learnedAt"), text(a, "learnedAt"))
-		if err == nil && order == 0 {
-			order, err = s.d.Authority.Compare(text(a, "id"), text(b, "id"))
-		}
-		compareErr = err
-		return order < 0
-	})
-	if compareErr != nil {
-		return out, compareErr
+		limited = len(candidates) > 28
+		return candidates[:min(len(candidates), 28)], nil
 	}
-	limited := len(candidates) > 28
-	candidates = candidates[:min(len(candidates), 28)]
-	refs, err := s.capture(ctx, scene, candidates, false)
+	var candidates []*Object
+	var refs []Reference
+	refsReady := false
+	if maintain {
+		candidates, err = s.read(ctx, s.d.Assertions, input)
+		if err == nil {
+			candidates, err = selectRows(candidates)
+		}
+	} else {
+		rank := func(r *assertions.Reader) error {
+			read, e := memoryread.New(r, s.d.Authority)
+			if e != nil {
+				return e
+			}
+			candidates, limited, e = read.WorkspacePage(input, 28, func(record *Object) bool {
+				return workspaceRecordMatches(record, q, experienceOnly)
+			})
+			if e != nil || s.d.Assertions != s.publishedStore {
+				return e
+			}
+			// These records were just fully qualified in this very view.
+			// Read their exact state before giving up the snapshot. Legacy
+			// imports still go through the original checked writer path.
+			refs, refsReady, e = workspaceRankedReferences(r, candidates)
+			return e
+		}
+		if s.d.Assertions != s.publishedStore {
+			err = s.readAssertions(ctx, s.d.Assertions, rank)
+		} else {
+			err = s.publishPrepared(ctx, func(r *assertions.Reader) ([]byte, error) { return nil, rank(r) }, func([]byte) error { return nil })
+		}
+	}
 	if err != nil {
 		return out, err
+	}
+	if !refsReady {
+		refs, err = s.capture(ctx, scene, candidates, false)
+		if err != nil {
+			return out, err
+		}
 	}
 	byID := make(map[string]*Object, len(candidates))
 	for _, record := range candidates {
@@ -179,6 +230,11 @@ func (s *Service) prepareWorkspaceCandidates(ctx context.Context, q EpisodesQuer
 		if err != nil {
 			return err
 		}
+		ids := make([]string, len(refs))
+		for i, ref := range refs {
+			ids[i] = ref.ID
+		}
+		read.PrimeWorkspaceAssertions(ids)
 		assertionItems := make([]any, 0, len(refs))
 		workingRefs := make([]workingset.Reference, 0, len(refs))
 		for _, ref := range refs {
@@ -211,6 +267,11 @@ func (s *Service) prepareWorkspaceCandidates(ctx context.Context, q EpisodesQuer
 				workingRefs = append(workingRefs, workingset.Reference{Kind: "commitment", ID: text(ref, "id"), Version: episodeNumber(ref, "version"), DeletionEpoch: episodeNumber(ref, "deletionEpoch"), MutationVersion: &mutation})
 			}
 		}
+		if experienceOnly && !maintain {
+			out.assertions, out.plans = assertionItems, planItems
+			out.assertionsCoverage, out.plansCoverage = asCoverage, planCoverage
+			return nil
+		}
 		snapshots, err := resolver.Resolve(workingset.Context{SceneID: q.SceneID}, workingRefs)
 		if err != nil {
 			return err
@@ -224,6 +285,47 @@ func (s *Service) prepareWorkspaceCandidates(ctx context.Context, q EpisodesQuer
 		return nil
 	})
 	return out, err
+}
+
+// workspaceRankedReferences only consumes the trusted ranking output while
+// its exact read is active. The later plan resolver and response gate still
+// revalidate reference state, complete record equality and current proof.
+func workspaceRankedReferences(r *assertions.Reader, candidates []*Object) ([]Reference, bool, error) {
+	ids := make([]string, len(candidates))
+	for i, record := range candidates {
+		ids[i] = text(record, "id")
+	}
+	states, batchErr := r.AdminStates(ids)
+	out := make([]Reference, 0, len(ids))
+	for i, id := range ids {
+		var state assertions.State
+		if batchErr == nil {
+			state = states[i]
+		} else {
+			// A legacy row may have ended the original scan before a
+			// later corrupt value. Preserve that order on a batch error.
+			var err error
+			state, err = r.State(id)
+			if err != nil {
+				return nil, false, err
+			}
+		}
+		if state.Deleted {
+			continue
+		}
+		if state.Version == 0 && state.DeletionEpoch == 0 {
+			return nil, false, nil
+		}
+		if state.Version > 0 {
+			out = append(out, Reference{ID: id, Version: state.Version, DeletionEpoch: state.DeletionEpoch})
+		}
+	}
+	if batchErr != nil {
+		// No legacy cutoff explained the error. Do not hide a failed
+		// SQL operation even if every subsequent scalar read succeeded.
+		return nil, false, batchErr
+	}
+	return out, true, nil
 }
 
 func (s *Service) refreshWorkspaceMetadata(ctx context.Context, sceneID string, selections []workingset.Selection) error {
@@ -252,21 +354,31 @@ func (s *Service) refreshWorkspaceMetadata(ctx context.Context, sceneID string, 
 func episodeCandidates(records []*Object, q EpisodesQuery, experienceOnly bool) []*Object {
 	out := records[:0]
 	for _, record := range records {
-		scope := object(value(record, "scope"))
-		if (!experienceOnly || text(record, "kind") == "experience") && !truthy(value(record, "internalUse")) &&
-			text(scope, "kind") == "scene" && text(scope, "sceneId") == q.SceneID &&
-			(q.PersonID == "" || text(scope, "personId") == q.PersonID) {
+		if workspaceRecordMatches(record, q, experienceOnly) {
 			out = append(out, record)
 		}
 	}
 	return out
 }
 
+func workspaceRecordMatches(record *Object, q EpisodesQuery, experienceOnly bool) bool {
+	scope := object(value(record, "scope"))
+	return (!experienceOnly || text(record, "kind") == "experience") && !truthy(value(record, "internalUse")) &&
+		text(scope, "kind") == "scene" && text(scope, "sceneId") == q.SceneID &&
+		(q.PersonID == "" || text(scope, "personId") == q.PersonID)
+}
+
 func episodeNumber(o *Object, name string) float64 { n, _ := value(o, name).(float64); return n }
 
 func resolveEpisodeEntries(c commitments.Context, read *commitments.ReadService, resolver *memoryworkspace.Resolver, refs *Object) (*Object, error) {
 	assertions, plans := []any{}, []any{}
-	for _, raw := range epArr(value(refs, "assertions")) {
+	requested := epArr(value(refs, "assertions"))
+	ids := make([]string, len(requested))
+	for i, raw := range requested {
+		ids[i] = text(object(raw), "id")
+	}
+	read.PrimeWorkspaceAssertions(ids)
+	for _, raw := range requested {
 		ref := object(raw)
 		current, err := resolver.AssertionSnapshot(c, workingset.Reference{Kind: "assertion", ID: text(ref, "id"), Version: episodeNumber(ref, "version"), DeletionEpoch: episodeNumber(ref, "deletionEpoch")})
 		if err != nil {

@@ -64,6 +64,7 @@ func NewReadPublisherWithInitializer(ctx context.Context, main *sql.DB, authorit
 		readMain.Close()
 		return nil, err
 	}
+	readAuthority.origin = authority
 	r := &ReadPublisher{originMain: main, originAuthority: authority, main: readMain, authority: readAuthority}
 	// Verify exact path/gate/head binding before exposure. No successful read
 	// permissions survive this transaction; every Publish repeats current checks.
@@ -86,12 +87,53 @@ func (r *ReadPublisher) Publish(ctx context.Context, read func(*sql.Conn) ([]byt
 // PublishWithGate passes the verified gate from the projection's own WAL snapshot.
 // Each publication still checks the current authority and validates again before emit.
 func (r *ReadPublisher) PublishWithGate(ctx context.Context, read func(*sql.Conn, Gate) ([]byte, error), emit func([]byte) error) error {
+	return r.publish(ctx, read, emit, nil)
+}
+
+func (r *ReadPublisher) publish(ctx context.Context, read func(*sql.Conn, Gate) ([]byte, error), emit func([]byte) error, clock *preparedClock) error {
 	done, ok := r.work.Start()
 	if !ok {
 		return errors.New("recovery_read_publisher_closed")
 	}
 	defer done()
-	return r.authority.publish(ctx, r.main, read, emit)
+	// Only this reader uses its own unbounded read-only pool. Queue before
+	// checkout here so a blocked publication cannot pin a connection per waiter.
+	// Shared writer pools must still check out first (Authority.publish).
+	a := r.authority
+	if err := a.mu.LockContext(ctx); err != nil {
+		return err
+	}
+	conn, err := r.main.Conn(ctx)
+	if err != nil {
+		a.mu.Unlock()
+		return err
+	}
+	defer conn.Close()
+	if clock != nil && !clock.locked {
+		// Releases the lock as soon as the verified WAL snapshot is pinned.
+		read, err = r.prepareLocked(ctx, conn, read, clock)
+		if err != nil {
+			return err
+		}
+		if err = a.mu.LockContext(ctx); err != nil {
+			return err
+		}
+	}
+	defer a.mu.Unlock()
+	if clock != nil {
+		accept := emit
+		emit = func(body []byte) error {
+			ok, err := clock.valid(ctx, conn, true)
+			if err != nil {
+				return err
+			}
+			if !ok {
+				return errors.New("recovery_publication_clock_changed")
+			}
+			return accept(body)
+		}
+	}
+	return a.publishLocked(ctx, conn, read, emit)
 }
 
 // PublishSnapshot runs a read-only projection through a pool belonging to
@@ -124,13 +166,14 @@ func (r *ReadPublisher) AwaitLocalIntent(ctx context.Context, err error) bool {
 	if !errors.As(err, &ahead) {
 		return false
 	}
-	flight := r.originAuthority.intent.Load()
-	if flight == nil {
+	if ahead.issuer != r.authority || ahead.flight == nil {
 		return false
 	}
-	if expected := flight.expected.Load(); expected == nil || *expected != ahead.head {
+	// A nested read must not wait for its own writer to finish.
+	if op, _ := ctx.Value(operationContextKey{}).(*operationContext); op != nil && r.originAuthority.RequireAsyncRoot(ctx, r.originMain) != nil {
 		return false
 	}
+	flight := ahead.flight
 	select {
 	case <-flight.done:
 		return flight.committed && ctx.Err() == nil

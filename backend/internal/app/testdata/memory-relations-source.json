@@ -2,7 +2,7 @@
   "node": "v24.22.1",
   "timezone": "UTC",
   "sourceHashes": {
-    "src/api.ts": "ad4b1abf9d71081a103ead76bde9b9b12bda02b982573968795eac79261fecae",
+    "src/api.ts": "98d51191f3508cf32c29098a641891d1a55772c3b93a9e6edcf676f86f933321",
     "src/memory/interfaces/relation-routes.ts": "3d979c97ff0dbc0e427eec4f55beae15c628c0eca423067c323de3756f162ced",
     "src/memory/relations/candidates.ts": "b2b64530301888f43e666e926f33258d11b8359e984d1da34b9278e373243dc3"
   },

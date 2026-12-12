@@ -476,3 +476,88 @@ func BenchmarkObserveNewSourceEvent(b *testing.B) {
 		}
 	}
 }
+
+func TestPinnedSourcePairsMatchOriginalQueries(t *testing.T) {
+	f := newFixture(t, Options{})
+	ctx := t.Context()
+	type probe struct {
+		identity Identity
+		ref      Ref
+	}
+	source := func(message string) probe {
+		t.Helper()
+		c := ingress()
+		c.Identity.MessageID = message
+		got, err := f.store.Observe(ctx, c)
+		if err != nil || got.Ref == nil {
+			t.Fatalf("ingress %s: %+v %v", message, got, err)
+		}
+		return probe{c.Identity, *got.Ref}
+	}
+	live, malformed, mismatch := source("live"), source("malformed"), source("mismatch")
+	missingRevision, recalled := source("missing-revision"), source("recalled")
+	updated := edit(1)
+	updated.Identity = live.identity
+	observed, err := f.store.Observe(ctx, updated)
+	if err != nil || observed.Ref == nil {
+		t.Fatalf("edit: %+v %v", observed, err)
+	}
+	if _, err := f.main.ExecContext(ctx, `UPDATE source_event_heads SET value='invalid JSON' WHERE message_id='malformed';
+		UPDATE source_event_revisions SET value=json_set(value,'$.bodyHash',?) WHERE event_id=?;
+		DELETE FROM source_event_revisions WHERE event_id=?;
+		INSERT INTO source_event_tombstones VALUES(?,?)`, strings.Repeat("d", 64), mismatch.ref.EventID, missingRevision.ref.EventID,
+		recalled.identity.SceneID, recalled.identity.MessageID); err != nil {
+		t.Fatal(err)
+	}
+	absent := live
+	absent.identity.MessageID = "absent"
+	wrongSpeaker := live
+	wrongSpeaker.identity.SenderID = "another-sender"
+	probes := []probe{live, {live.identity, *observed.Ref}, malformed, mismatch, missingRevision, recalled, absent, wrongSpeaker}
+	pairs := make([]SnapshotPair, len(probes))
+	for i, p := range probes {
+		pairs[i] = SnapshotPair{p.identity.SceneID, p.identity.MessageID}
+	}
+	type response struct {
+		reg  *Metadata
+		rerr string
+		elig Eligibility
+		eerr string
+	}
+	check := func(v *View, p probe) (r response) {
+		m, e := v.Registered(p.identity.SceneID, p.identity.MessageID)
+		r.reg = m
+		if e != nil {
+			r.rerr = e.Error()
+		}
+		r.elig, e = v.Current(p.ref, p.identity)
+		if e != nil {
+			r.eerr = e.Error()
+		}
+		return r
+	}
+	if err := f.store.Read(ctx, func(v *View) error {
+		wanted := make([]response, len(probes))
+		for i, p := range probes {
+			wanted[i] = check(v, p)
+		}
+		if err := v.PrimePinnedSourcePairs(pairs); err != nil {
+			return err
+		}
+		if _, ok := v.pinnedPairs[pairs[0]]; !ok {
+			t.Fatal("canonical edited head was not batched")
+		}
+		if _, ok := v.pinnedPairs[pairs[2]]; ok {
+			t.Fatal("malformed head must take original path")
+		}
+		for i, p := range probes {
+			got := check(v, p)
+			if !reflect.DeepEqual(got, wanted[i]) {
+				t.Errorf("%s: batched %+v, original %+v", p.identity.MessageID, got, wanted[i])
+			}
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+}

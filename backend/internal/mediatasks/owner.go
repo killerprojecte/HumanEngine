@@ -5,7 +5,7 @@ package mediatasks
 import (
 	"context"
 	"errors"
-	"strings"
+	"slices"
 	"sync"
 )
 
@@ -20,11 +20,13 @@ var ErrPanicked = errors.New("media_task_panicked")
 // value is ready to use. Do not copy an Owner after first use.
 type Owner struct {
 	mu      sync.Mutex
-	index   map[string]*Task
-	jobs    map[*Task]struct{}
+	index   map[messageKey][]*Task
 	closed  bool
 	drained chan struct{}
 }
+
+// Scene and message IDs are opaque; neither may act as a key delimiter.
+type messageKey struct{ scene, message string }
 
 // Task completes only after run and its deferred cleanup return. A producer must
 // not detach work from run: scheduler waiting, processing, and cleanup all belong
@@ -51,8 +53,8 @@ func (t *Task) Wait(ctx context.Context) error {
 	}
 }
 
-// Accept registers before launching run. It intentionally does not cancel an
-// older same-key task: TypeScript Map.set overwrites only the cancellation index.
+// Accept registers before launching run. Multiple media items in a single
+// message can overlap. Each retains its own cancellation and completion.
 // No media parsing, personalization policy, fetching, or scheduling occurs here.
 func (o *Owner) Accept(sceneID, messageID string, run func(context.Context) error) (*Task, error) {
 	if run == nil {
@@ -64,14 +66,12 @@ func (o *Owner) Accept(sceneID, messageID string, run func(context.Context) erro
 		return nil, ErrClosed
 	}
 	if o.index == nil {
-		o.index = make(map[string]*Task)
-		o.jobs = make(map[*Task]struct{})
+		o.index = make(map[messageKey][]*Task)
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	task := &Task{cancel: cancel, done: make(chan struct{})}
-	key := sceneID + "|" + messageID
-	o.index[key] = task
-	o.jobs[task] = struct{}{}
+	key := messageKey{sceneID, messageID}
+	o.index[key] = append(o.index[key], task)
 	go func() {
 		defer func() {
 			if recover() != nil {
@@ -79,11 +79,15 @@ func (o *Owner) Accept(sceneID, messageID string, run func(context.Context) erro
 			}
 			cancel()
 			o.mu.Lock()
-			// Deliberately unconditional: old source finally deletes a replacement too.
-			delete(o.index, key)
-			delete(o.jobs, task)
+			tasks := o.index[key]
+			if len(tasks) == 1 {
+				delete(o.index, key)
+			} else {
+				i := slices.Index(tasks, task)
+				o.index[key] = slices.Delete(tasks, i, i+1)
+			}
 			close(task.done)
-			if o.closed && len(o.jobs) == 0 {
+			if o.closed && len(o.index) == 0 {
 				close(o.drained)
 			}
 			o.mu.Unlock()
@@ -93,49 +97,55 @@ func (o *Owner) Accept(sceneID, messageID string, run func(context.Context) erro
 	return task, nil
 }
 
-// CancelMessage matches source edit/recall: abort the indexed task, without
-// deleting its index or cancelling overwritten tasks.
+// CancelMessage aborts all work admitted for this message before edit/recall.
+// Never propagate cancellation through arbitrary context trees under the lock.
 func (o *Owner) CancelMessage(sceneID, messageID string) {
 	o.mu.Lock()
-	defer o.mu.Unlock()
-	if task := o.index[sceneID+"|"+messageID]; task != nil {
+	tasks := slices.Clone(o.index[messageKey{sceneID, messageID}])
+	o.mu.Unlock()
+	cancelTasks(tasks)
+}
+
+func (o *Owner) CancelScene(sceneID string) {
+	o.mu.Lock()
+	var tasks []*Task
+	for key, group := range o.index {
+		if key.scene == sceneID {
+			tasks = append(tasks, group...)
+		}
+	}
+	o.mu.Unlock()
+	cancelTasks(tasks)
+}
+
+func cancelTasks(tasks []*Task) {
+	for _, task := range tasks {
 		task.cancel()
 	}
 }
 
-// CancelScene uses the source string-prefix rule, including delimiter behavior.
-// The caller invokes this on learning disable, not every scene change.
-func (o *Owner) CancelScene(sceneID string) {
-	o.mu.Lock()
-	defer o.mu.Unlock()
-	for key, task := range o.index {
-		if strings.HasPrefix(key, sceneID+"|") {
-			task.cancel()
-		}
-	}
-}
-
-// Close synchronously seals admission and aborts only currently indexed tasks.
-// It is idempotent and does not wait for physical work or cleanup to finish.
+// Close seals admission and signals every physical job. It is idempotent and
+// does not wait for callbacks or cleanup.
 func (o *Owner) Close() {
 	o.mu.Lock()
-	defer o.mu.Unlock()
 	if o.closed {
+		o.mu.Unlock()
 		return
 	}
 	o.closed = true
 	o.drained = make(chan struct{})
-	for _, task := range o.index {
-		task.cancel()
+	var tasks []*Task
+	for _, group := range o.index {
+		tasks = append(tasks, group...)
 	}
-	if len(o.jobs) == 0 {
+	if len(o.index) == 0 {
 		close(o.drained)
 	}
+	o.mu.Unlock()
+	cancelTasks(tasks)
 }
 
-// CloseAndWait rejects further admission and cancels only indexed jobs, matching
-// source dispose. Overwritten/de-indexed jobs are not additionally cancelled.
-// Joining every physical job is a Go shutdown extension; source does not drain.
+// CloseAndWait joins all physical jobs, including overlapping media tasks.
 // A timeout does not release ownership; later calls resume waiting for cleanup.
 // Callback errors belong to Task.Wait, not shutdown. No callback runs under mu.
 func (o *Owner) CloseAndWait(ctx context.Context) error {

@@ -1882,6 +1882,29 @@
           "output"
         ]
       },
+      "DiagnosticSummary": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "at": {
+            "type": "string"
+          },
+          "modelId": {
+            "type": "string"
+          },
+          "role": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "at",
+          "modelId",
+          "role"
+        ]
+      },
       "SceneState": {
         "type": "object",
         "properties": {
@@ -2238,6 +2261,19 @@
             "items": {
               "$ref": "#/components/schemas/PersonMemoryRecord"
             }
+          },
+          "total": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "page": {
+            "type": "integer",
+            "exclusiveMinimum": 0
+          },
+          "limit": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 100
           },
           "subjectEvidenceCoverage": {
             "type": "string",
@@ -7041,6 +7077,28 @@
             "items": {
               "type": "string"
             }
+          },
+          "personLabels": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "sceneId": {
+                  "type": "string"
+                },
+                "personId": {
+                  "type": "string"
+                },
+                "displayName": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "sceneId",
+                "personId",
+                "displayName"
+              ]
+            }
           }
         },
         "required": [
@@ -9197,6 +9255,21 @@
     },
     "/api/logs": {
       "get": {
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "enum": [
+                "overview"
+              ],
+              "description": "Overview selects the five newest retained events."
+            },
+            "required": false,
+            "description": "Overview selects the five newest retained events.",
+            "name": "view",
+            "in": "query"
+          }
+        ],
         "responses": {
           "200": {
             "description": "Success",
@@ -9677,6 +9750,41 @@
     },
     "/api/diagnostics": {
       "get": {
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "enum": [
+                "summary"
+              ],
+              "description": "Omit input and output except on selected detail rows."
+            },
+            "required": false,
+            "description": "Omit input and output except on selected detail rows.",
+            "name": "view",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                }
+              ],
+              "description": "Repeat to include I/O for expanded IDs in summary view."
+            },
+            "required": false,
+            "description": "Repeat to include I/O for expanded IDs in summary view.",
+            "name": "detail",
+            "in": "query"
+          }
+        ],
         "responses": {
           "200": {
             "description": "Success",
@@ -9685,7 +9793,14 @@
                 "schema": {
                   "type": "array",
                   "items": {
-                    "$ref": "#/components/schemas/Diagnostic"
+                    "anyOf": [
+                      {
+                        "$ref": "#/components/schemas/Diagnostic"
+                      },
+                      {
+                        "$ref": "#/components/schemas/DiagnosticSummary"
+                      }
+                    ]
                   }
                 }
               }
@@ -11051,6 +11166,28 @@
             },
             "required": true,
             "name": "personId",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "pattern": "^[1-9][0-9]*$",
+              "description": "Return a page of records and their timeline; defaults to page 1 if limit is present."
+            },
+            "required": false,
+            "description": "Return a page of records and their timeline; defaults to page 1 if limit is present.",
+            "name": "page",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "pattern": "^[1-9][0-9]*$",
+              "description": "Page size, 1–100. Defaults to 20 with page, or all records when both parameters are omitted."
+            },
+            "required": false,
+            "description": "Page size, 1–100. Defaults to 20 with page, or all records when both parameters are omitted.",
+            "name": "limit",
             "in": "query"
           }
         ],
@@ -14942,6 +15079,17 @@
     "/api/memories/page": {
       "get": {
         "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "enum": [
+                "page"
+              ]
+            },
+            "required": false,
+            "name": "labels",
+            "in": "query"
+          },
           {
             "schema": {
               "type": "integer",

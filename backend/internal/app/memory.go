@@ -46,7 +46,8 @@ type memoryOwners struct {
 func (a *Application) composeMemory(ctx context.Context, o Owners, settings map[string]any, collator *topiccollation.Collator) (*memoryOwners, error) {
 	snapshot := new(settingsSnapshot)
 	snapshot.publish(settings)
-	options := assertionauthority.Options{DateParser: o.Dates, Compare: o.Compare}
+	locale := collator.Info().RequestedLocale
+	options := assertionauthority.Options{DateParser: o.Dates, Compare: o.Compare, CanonicalWorkspaceOrder: locale == "en-US" || locale == "en"}
 	plans, err := commitments.New(o.Main, o.Authority, commitments.Options{DateParser: o.Dates, Compare: o.Compare})
 	if err != nil {
 		return nil, err
@@ -92,7 +93,10 @@ func (a *Application) composeMemory(ctx context.Context, o Owners, settings map[
 	}
 	a.Maintenance, err = workingset.NewMaintenance(workingset.MaintenancePorts{
 		Enabled: func() (enabled bool, err error) {
-			err = o.Authority.Publish(context.Background(), o.Main, func(*sql.Conn) ([]byte, error) { enabled = workspaceEnabled(); return nil, nil }, func([]byte) error { return nil })
+			// Only the synchronous feature check is independent of W. The first
+			// queue discovery in maintenanceBatch must still observe the commit
+			// of any coalesced pre-commit NotifyInSession.
+			err = o.Authority.PublishSnapshot(context.Background(), o.Main, a.readPublisher, func(*sql.Conn) ([]byte, error) { enabled = workspaceEnabled(); return nil, nil }, func([]byte) error { return nil })
 			return
 		},
 		EnabledInSession: func(session *recovery.WriteSession) (bool, error) {

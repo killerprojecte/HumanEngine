@@ -7,11 +7,11 @@ import (
 	"database/sql"
 	"encoding/hex"
 	"errors"
-	"fmt"
 	"github.com/killerprojecte/HumanEngine/backend/internal/storage"
 	"os"
 	"path/filepath"
 	"regexp"
+	"strconv"
 	"strings"
 	"sync/atomic"
 	"unicode"
@@ -55,16 +55,32 @@ func ReadGate(ctx context.Context, q Query) (Gate, error) {
 
 type stamp struct{ data, schema, changes int64 }
 
-// authorityHeadAhead marks a verified read rejected before any callback ran.
-type authorityHeadAhead struct{ head Head }
+// ErrPublicationHeadChanged is safe to classify in diagnostics. It says
+// nothing about whether the update is local or safe to retry.
+var ErrPublicationHeadChanged = errors.New("recovery_authority_head_changed")
 
-func (*authorityHeadAhead) Error() string { return "recovery_authority_head_changed" }
+// authorityHeadAhead marks a verified read rejected before any callback ran.
+type authorityHeadAhead struct {
+	issuer *Authority
+	flight *intentFlight
+}
+
+func (*authorityHeadAhead) Error() string { return ErrPublicationHeadChanged.Error() }
+func (*authorityHeadAhead) Unwrap() error { return ErrPublicationHeadChanged }
 
 type intentFlight struct {
 	expected  atomic.Pointer[Head]
 	done      chan struct{}
 	committed bool // published by closing done
 }
+
+// Each full audit starts a new local append run. This is only a hint to
+// discard and recompute a pure projection, never a substitute for an audit.
+type appendRun struct {
+	audit uint64
+	head  Head
+}
+
 type Authority struct {
 	mu     authorityLock
 	pool   *sql.DB
@@ -76,6 +92,8 @@ type Authority struct {
 	stamp  stamp
 	scans  uint64
 	intent atomic.Pointer[intentFlight]
+	origin *Authority
+	local  atomic.Pointer[appendRun]
 }
 
 func Open(ctx context.Context, path string) (*Authority, error) {
@@ -133,6 +151,12 @@ func (a *Authority) publish(ctx context.Context, main *sql.DB, read func(*sql.Co
 		return err
 	}
 	defer a.mu.Unlock()
+	return a.publishLocked(ctx, conn, read, emit)
+}
+
+// withPublication reserves and audits the sidecar while the caller owns a.mu.
+// The reservation can cover either the initial WAL pin or the final enqueue.
+func (a *Authority) withPublication(ctx context.Context, fn func(Head) error) (err error) {
 	if err = beginOwned(ctx, a.conn, "BEGIN IMMEDIATE"); err != nil {
 		return err
 	}
@@ -152,58 +176,82 @@ func (a *Authority) publish(ctx context.Context, main *sql.DB, read func(*sql.Co
 	if _, err = a.conn.ExecContext(ctx, "UPDATE main.identity SET id=id WHERE 0"); err != nil {
 		return err
 	}
-	if err = beginOwned(ctx, conn, "BEGIN"); err != nil {
-		return err
-	}
-	defer func() { err = errors.Join(err, rollbackOwned(conn)) }()
+	return fn(head)
+}
+
+func (a *Authority) snapshotGate(ctx context.Context, conn *sql.Conn, head Head) (Gate, error) {
 	gate, err := ReadGate(ctx, conn)
 	if err != nil {
-		return err
+		return Gate{}, err
 	}
 	var mainMode, authorityMode string
 	if err = conn.QueryRowContext(ctx, "PRAGMA main.journal_mode").Scan(&mainMode); err != nil {
-		return err
+		return Gate{}, err
 	}
 	if err = a.conn.QueryRowContext(ctx, "PRAGMA main.journal_mode").Scan(&authorityMode); err != nil {
-		return err
+		return Gate{}, err
 	}
 	if mainMode != "wal" || authorityMode != "delete" {
-		return errors.New("recovery_read_journal_unsupported")
+		return Gate{}, errors.New("recovery_read_journal_unsupported")
 	}
 	if gate.Authority != a.path || gate.Head != head {
 		if gate.Authority == a.path && gate.Head.InstanceID == head.InstanceID && gate.Head.Sequence < head.Sequence {
-			return &authorityHeadAhead{head: head}
+			// Bind a gap to the exact writer and flight while this
+			// reservation still excludes the next sidecar append.
+			gap := &authorityHeadAhead{}
+			if owner := a.origin; owner != nil {
+				if flight := owner.intent.Load(); flight != nil {
+					if expected := flight.expected.Load(); expected != nil && *expected == head {
+						gap.issuer, gap.flight = a, flight
+					}
+				}
+			}
+			return Gate{}, gap
 		}
-		return errors.New("recovery_authority_head_changed")
+		return Gate{}, ErrPublicationHeadChanged
 	}
-	bytes, err := read(conn, gate)
-	if err != nil {
-		return err
-	}
-	// The authority reservation still excludes every writer. The main view is
-	// the same WAL snapshot used for the projection, not a fresh latest-state
-	// read (a later WAL commit is allowed). Final validation mirrors the TS
-	// host's observed-head/gate check immediately before its output enqueue.
-	for _, owned := range []*sql.Conn{a.conn, conn} {
-		active, stateErr := transactionActive(owned)
-		if stateErr != nil {
-			return stateErr
+	return gate, nil
+}
+
+func (a *Authority) publishLocked(ctx context.Context, conn *sql.Conn, read func(*sql.Conn, Gate) ([]byte, error), emit func([]byte) error) error {
+	return a.withPublication(ctx, func(head Head) (err error) {
+		if err = beginOwned(ctx, conn, "BEGIN"); err != nil {
+			return err
 		}
-		if !active {
-			return errors.New("recovery_publication_snapshot_lost")
+		defer func() { err = errors.Join(err, rollbackOwned(conn)) }()
+		gate, err := a.snapshotGate(ctx, conn, head)
+		if err != nil {
+			return err
 		}
-	}
-	finalGate, err := ReadGate(ctx, conn)
-	if err != nil {
-		return err
-	}
-	if finalGate != gate || finalGate.Head != head {
-		return errors.New("recovery_authority_head_changed")
-	}
-	if err = ctx.Err(); err != nil {
-		return err
-	}
-	return emit(bytes)
+		bytes, err := read(conn, gate)
+		if err != nil {
+			return err
+		}
+		// The authority reservation still excludes every writer. The main view is
+		// the WAL snapshot used for the projection or its exact revalidation
+		// (a later WAL commit is allowed). Final validation mirrors the TS
+		// host's observed-head/gate check immediately before its output enqueue.
+		for _, owned := range []*sql.Conn{a.conn, conn} {
+			active, stateErr := transactionActive(owned)
+			if stateErr != nil {
+				return stateErr
+			}
+			if !active {
+				return errors.New("recovery_publication_snapshot_lost")
+			}
+		}
+		finalGate, err := ReadGate(ctx, conn)
+		if err != nil {
+			return err
+		}
+		if finalGate != gate || finalGate.Head != head {
+			return ErrPublicationHeadChanged
+		}
+		if err = ctx.Err(); err != nil {
+			return err
+		}
+		return emit(bytes)
+	})
 }
 func (a *Authority) current(ctx context.Context) (Head, error) {
 	var identity string
@@ -217,14 +265,21 @@ func (a *Authority) current(ctx context.Context) (Head, error) {
 	if a.cached && a.stamp == s {
 		return a.head, nil
 	}
+	var verified Head
+	if a.cached {
+		verified = a.head
+	}
 	a.cached = false
-	head, err := a.scan(ctx)
+	head, err := a.scanChain(ctx, verified)
 	if err != nil {
 		return Head{}, err
 	}
 	a.head = head
 	a.stamp = s
 	a.cached = true
+	if a.writer {
+		a.local.Store(&appendRun{a.scans, head})
+	}
 	return head, nil
 }
 func (a *Authority) readStamp(ctx context.Context) (stamp, error) {
@@ -237,6 +292,10 @@ func (a *Authority) readStamp(ctx context.Context) (stamp, error) {
 	return s, nil
 }
 func (a *Authority) scan(ctx context.Context) (Head, error) {
+	return a.scanChain(ctx, Head{})
+}
+
+func (a *Authority) scanChain(ctx context.Context, verified Head) (Head, error) {
 	a.scans++
 	expected := map[string]string{"identity": "createtableidentity(idtextprimarykey,formatintegernotnull)", "revocations": "createtablerevocations(sequenceintegerprimarykey,previous_hashtextnotnull,payloadtextnotnull,hashtextnotnull)"}
 	rows, err := a.conn.QueryContext(ctx, "SELECT name,type,sql FROM main.sqlite_master WHERE name IN ('identity','revocations')")
@@ -278,24 +337,49 @@ func (a *Authority) scan(ctx context.Context) (Head, error) {
 	if countIdentity != 1 || format != 1 {
 		return h, errors.New("recovery_format_unsupported")
 	}
+	// The existing transaction pins the entire ledger. A matching digest
+	// at an already audited sequence can save JSON parsing only: every row,
+	// payload byte and predecessor still participates in the SHA-256 walk
+	// below. No cached prefix survives a different identity, fork or rewind.
+	var through int64
+	if verified.Sequence > 0 && verified.InstanceID == h.InstanceID {
+		var match bool
+		if err = a.conn.QueryRowContext(ctx, "SELECT EXISTS(SELECT 1 FROM main.revocations WHERE sequence=? AND hash=?)", verified.Sequence, verified.Hash).Scan(&match); err != nil {
+			return h, err
+		}
+		if match {
+			through = verified.Sequence
+		}
+	}
 	h.Hash = strings.Repeat("0", 64)
 	rows, err = a.conn.QueryContext(ctx, "SELECT sequence,previous_hash,payload,hash FROM main.revocations ORDER BY sequence")
 	if err != nil {
 		return h, err
 	}
 	defer rows.Close()
+	prefix := append([]byte(h.InstanceID), '|')
+	var encoded [2 * sha256.Size]byte
 	for rows.Next() {
 		var seq int64
 		var previous, payload, digest string
 		if err = rows.Scan(&seq, &previous, &payload, &digest); err != nil {
 			return h, err
 		}
-		sum := sha256.Sum256([]byte(fmt.Sprintf("%s|%d|%s|%s", h.InstanceID, seq, previous, payload)))
-		if seq != h.Sequence+1 || previous != h.Hash || hex.EncodeToString(sum[:]) != digest {
+		raw := strconv.AppendInt(prefix, seq, 10)
+		raw = append(raw, '|')
+		raw = append(raw, previous...)
+		raw = append(raw, '|')
+		raw = append(raw, payload...)
+		sum := sha256.Sum256(raw)
+		prefix = raw[:len(prefix)]
+		hex.Encode(encoded[:], sum[:])
+		if seq != h.Sequence+1 || previous != h.Hash || string(encoded[:]) != digest {
 			return h, errors.New("recovery_chain_invalid")
 		}
-		if err = ValidateEvent(payload); err != nil {
-			return h, err
+		if seq > through {
+			if err = ValidateEvent(payload); err != nil {
+				return h, err
+			}
 		}
 		h.Sequence = seq
 		h.Hash = digest

@@ -64,6 +64,7 @@ type Service struct {
 	revisions        *assertions.Coordinator
 	publishedStore   *assertions.Store
 	publish          func(context.Context, func(*assertions.Reader) ([]byte, error), func([]byte) error) error
+	publishPrepared  func(context.Context, func(*assertions.Reader) ([]byte, error), func([]byte) error) error
 	publishWorkspace func(context.Context, func(*workingset.Service) ([]byte, error), func([]byte) error) error
 	readCurrentPlans func(context.Context, func(*commitments.ReadService) error) error
 }
@@ -79,11 +80,18 @@ func New(d Dependencies) (*Service, error) {
 		if err != nil {
 			return nil, err
 		}
+		s.publishPrepared, err = d.Assertions.BindPreparedRead(d.ReadPublisher)
+		if err != nil {
+			return nil, err
+		}
 		s.publishWorkspace, err = d.WorkingSet.BindPublishedRead(d.ReadPublisher)
 		if err != nil {
 			return nil, err
 		}
-		plans, err := d.Commitments.BindPublishedCurrent(d.ReadPublisher, d.Assertions, d.Authority)
+		// Workspace candidate qualification is pure and can be refreshed before
+		// a separately fenced response. Do not hold the writer reservation
+		// during the optimistic read of its proofs, names or plan data.
+		plans, err := d.Commitments.BindPreparedCurrent(d.ReadPublisher, d.Assertions, d.Authority)
 		if err != nil {
 			return nil, err
 		}
@@ -182,18 +190,27 @@ func (s *Service) resolveCommitted(ws *recovery.WriteSession, c workingset.Conte
 
 // ResolveWorkingSet is the actual concrete readonly/write scope adapter used
 // when constructing workingset.Service. It never reenters a publication.
-func workingSetResolver(ctx context.Context, plans *commitments.Store, assertionsStore *assertions.Store, enabled func(commitments.Context) (bool, error), options assertionauthority.Options, scope *workingset.Scope, call func(*memoryworkspace.Resolver) error) error {
+func workingSetResolver(ctx context.Context, plans *commitments.Store, assertionsStore *assertions.Store, enabled func(commitments.Context) (bool, error), options assertionauthority.Options, scope *workingset.Scope, c workingset.Context, refs []workingset.Reference, call func(*memoryworkspace.Resolver) error) error {
 	return plans.ReadWorkingSetCurrent(ctx, scope, assertionsStore, enabled, options, func(read *commitments.ReadService) error {
 		resolver, err := memoryworkspace.NewResolver(read, options.DateParser)
 		if err != nil {
 			return err
+		}
+		if !c.Simulation && scope.PinnedReadSession() != nil && len(refs) <= 40 {
+			ids := make([]string, 0, len(refs))
+			for _, ref := range refs {
+				if ref.Kind == "assertion" {
+					ids = append(ids, ref.ID)
+				}
+			}
+			read.PrimeWorkspaceAssertions(ids)
 		}
 		return call(resolver)
 	})
 }
 func ResolveWorkingSet(plans *commitments.Store, assertionsStore *assertions.Store, enabled func(commitments.Context) (bool, error), options assertionauthority.Options) func(*workingset.Scope, workingset.Context, []workingset.Reference) ([]workingset.Snapshot, error) {
 	return func(scope *workingset.Scope, c workingset.Context, refs []workingset.Reference) (out []workingset.Snapshot, err error) {
-		err = workingSetResolver(context.Background(), plans, assertionsStore, enabled, options, scope, func(resolver *memoryworkspace.Resolver) error {
+		err = workingSetResolver(context.Background(), plans, assertionsStore, enabled, options, scope, c, refs, func(resolver *memoryworkspace.Resolver) error {
 			var err error
 			out, err = resolver.Resolve(c, refs)
 			return err
@@ -203,7 +220,7 @@ func ResolveWorkingSet(plans *commitments.Store, assertionsStore *assertions.Sto
 }
 func ResolveWorkingSetView(plans *commitments.Store, assertionsStore *assertions.Store, enabled func(commitments.Context) (bool, error), options assertionauthority.Options) func(*workingset.Scope, workingset.Context, []workingset.Reference) (workingset.ViewResolution, error) {
 	return func(scope *workingset.Scope, c workingset.Context, refs []workingset.Reference) (out workingset.ViewResolution, err error) {
-		err = workingSetResolver(context.Background(), plans, assertionsStore, enabled, options, scope, func(resolver *memoryworkspace.Resolver) error {
+		err = workingSetResolver(context.Background(), plans, assertionsStore, enabled, options, scope, c, refs, func(resolver *memoryworkspace.Resolver) error {
 			var err error
 			out, err = resolver.ResolveView(c, refs)
 			return err
@@ -387,11 +404,19 @@ func (s *Service) capture(ctx context.Context, c Context, returned []*Object, re
 		}
 		out := []Reference{}
 		var legacy bool
-		err := s.readAssertions(ctx, s.d.Assertions, func(r *assertions.Reader) error {
+		capture := func(r *assertions.Reader) error {
 			var err error
 			out, legacy, err = s.captureCurrent(r, c.SceneID, returned, nil)
 			return err
-		})
+		}
+		var err error
+		if refresh {
+			err = s.readAssertions(ctx, s.d.Assertions, capture)
+		} else {
+			err = s.publishPrepared(ctx, func(r *assertions.Reader) ([]byte, error) {
+				return nil, capture(r)
+			}, func([]byte) error { return nil })
+		}
 		if err != nil || !legacy {
 			return out, err
 		}
@@ -403,9 +428,14 @@ func (s *Service) capture(ctx context.Context, c Context, returned []*Object, re
 		if e := ready(ctx, tx.Store); e != nil {
 			return e
 		}
-		if e := tx.Transaction(ctx, s.refresh); e != nil {
-			return e
+		if refresh {
+			if e := tx.Transaction(ctx, s.refresh); e != nil {
+				return e
+			}
 		}
+		// Administrative capture imports only its selected, requalified
+		// legacy rows. Unrelated support maintenance never runs under
+		// this GET's writer lock.
 		return tx.Store.Read(ctx, func(r *assertions.Reader) error {
 			var err error
 			out, _, err = s.captureCurrent(r, c.SceneID, returned, tx.Store.ImportLegacy)

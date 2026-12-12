@@ -245,3 +245,26 @@ func TestRetainedLogsKeepsStructuredRootCausesAcrossModules(t *testing.T) {
 		t.Fatalf("summary %+v; model %+v", summary, model)
 	}
 }
+
+func TestRetainedLogsOverview(t *testing.T) {
+	s, _ := retainedFixture(t)
+	for i := 0; i < 7; i++ {
+		if err := s.logs.Emit(observability.Event{ID: fmt.Sprint(i), Level: "info", Code: "synthetic"}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for query, count := range map[string]int{"?view=overview": 5, "": 7, "?view=overview&view=overview": 0, "?view=unknown": 0} {
+		w := httptest.NewRecorder()
+		s.ServeHTTP(w, retainedRequest("GET", "/api/logs"+query))
+		if count == 0 {
+			if w.Code != 400 {
+				t.Fatal(query, w.Code)
+			}
+			continue
+		}
+		var rows []struct{ ID string }
+		if w.Code != 200 || json.Unmarshal(w.Body.Bytes(), &rows) != nil || len(rows) != count || rows[0].ID != "6" || rows[count-1].ID != fmt.Sprint(7-count) {
+			t.Fatal(query, w.Code, rows)
+		}
+	}
+}

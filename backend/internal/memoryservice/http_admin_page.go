@@ -10,10 +10,12 @@ import (
 	"github.com/killerprojecte/HumanEngine/backend/internal/assertions"
 	"github.com/killerprojecte/HumanEngine/backend/internal/jsjson"
 	"github.com/killerprojecte/HumanEngine/backend/internal/jsstring"
+	"github.com/killerprojecte/HumanEngine/backend/internal/memoryread"
 	"github.com/killerprojecte/HumanEngine/backend/internal/topiccollation"
 )
 
 type AdminPageQuery struct {
+	PageLabels                             bool
 	Page                                   int64
 	Limit                                  int
 	Scene, Person, Kind, Status, Q, Locale string
@@ -42,11 +44,11 @@ func (a *AdminRead) PublishPage(ctx context.Context, q *AdminPageQuery, emit fun
 		if err != nil {
 			return nil, err
 		}
-		return adminPage(records, *q, locale)
+		return a.adminPage(r, records, *q, locale)
 	}, func(body []byte) error { return emit(invalid, body) })
 }
 
-func adminPage(records []any, q AdminPageQuery, locale *topiccollation.RequestedLocale) ([]byte, error) {
+func (a *AdminRead) adminPage(r *assertions.Reader, records []any, q AdminPageQuery, locale *topiccollation.RequestedLocale) ([]byte, error) {
 	scene, scoped := strings.CutPrefix(q.Scene, "scene:")
 	if !scoped {
 		scene = ""
@@ -135,5 +137,80 @@ func adminPage(records []any, q AdminPageQuery, locale *topiccollation.Requested
 		jsjson.Member{Key: "limit", Value: float64(q.Limit)},
 		jsjson.Member{Key: "personIds", Value: facets},
 	)
+	if q.PageLabels {
+		labels, err := a.pageLabels(r, records, items)
+		if err != nil {
+			return nil, err
+		}
+		_ = result.Set("personLabels", labels)
+	}
 	return jsjson.Marshal(result)
+}
+
+// pageLabels qualifies only visible (scene, person) pairs under the same
+// publication as the page. A current record elsewhere on another page can
+// authorize the name on an inactive row, but never across scenes.
+func (a *AdminRead) pageLabels(r *assertions.Reader, records, items []any) ([]any, error) {
+	type scenePeople struct {
+		wanted map[string]bool
+		ids    []string
+	}
+	groups := map[string]*scenePeople{}
+	scenes := []string{}
+	for _, item := range items {
+		scope := object(value(item.(*Object), "scope"))
+		scene, person := text(scope, "sceneId"), text(scope, "personId")
+		if text(scope, "kind") != "scene" || scene == "" || person == "" {
+			continue
+		}
+		if groups[scene] == nil {
+			groups[scene] = &scenePeople{wanted: map[string]bool{}}
+			scenes = append(scenes, scene)
+		}
+		groups[scene].wanted[person] = true
+	}
+	labels := []any{}
+	if len(scenes) == 0 {
+		return labels, nil
+	}
+	for _, row := range records {
+		record := row.(*Object)
+		scope := object(value(record, "scope"))
+		group := groups[text(scope, "sceneId")]
+		if group != nil && text(scope, "kind") == "scene" && group.wanted[text(scope, "personId")] {
+			group.ids = append(group.ids, text(record, "id"))
+		}
+	}
+	read, err := memoryread.New(r, a.memory.d.Authority)
+	if err != nil {
+		return nil, err
+	}
+	for _, scene := range scenes {
+		real, err := realPeopleScene(r, scene)
+		if err != nil {
+			return nil, err
+		}
+		if !real {
+			continue
+		}
+		group := groups[scene]
+		visible, err := read.List(memoryread.Input{SceneID: scene, SceneOnly: true, IDs: group.ids})
+		if err != nil {
+			return nil, err
+		}
+		names := peopleNames{r, scene, map[string]string{}}
+		for _, row := range visible {
+			person := text(peopleScope(row, scene), "personId")
+			if !group.wanted[person] {
+				continue
+			}
+			delete(group.wanted, person)
+			label := personObject("sceneId", scene, "personId", person)
+			// A corrupt presentation hint cannot hide an administration row.
+			if err := names.set(label, "displayName", person); err == nil && text(label, "displayName") != "" {
+				labels = append(labels, label)
+			}
+		}
+	}
+	return labels, nil
 }

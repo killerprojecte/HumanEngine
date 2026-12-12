@@ -5,7 +5,6 @@ import (
 	"crypto/rand"
 	"errors"
 	"fmt"
-	"github.com/killerprojecte/HumanEngine/backend/internal/outboundmedia"
 	"io"
 	"net/http"
 	"sync"
@@ -14,6 +13,7 @@ import (
 
 	"github.com/coder/websocket"
 	"github.com/killerprojecte/HumanEngine/backend/internal/jsjson"
+	"github.com/killerprojecte/HumanEngine/backend/internal/outboundmedia"
 	"github.com/killerprojecte/HumanEngine/backend/internal/quiescence"
 	whatwg "github.com/nlnwa/whatwg-url/url"
 )
@@ -54,17 +54,17 @@ type wsPending struct {
 // WS owns the physical connection and correlates responses to actions.
 // The binding supplies the protocol decisions for the lifetime of the socket.
 type WS struct {
-	mu              sync.Mutex
-	config          WSConfig
-	callbacks       WSCallbacks
-	life            context.Context
-	cancel          context.CancelFunc
-	work            quiescence.Group
-	socket          *websocket.Conn
-	connecting      *connectAttempt
-	reconnect       *wsTimer
-	pending         map[string]*wsPending
-	ready, disposed bool
+	mu                        sync.Mutex
+	config                    WSConfig
+	callbacks                 WSCallbacks
+	life                      context.Context
+	cancel                    context.CancelFunc
+	work                      quiescence.Group
+	socket                    *websocket.Conn
+	connecting                *connectAttempt
+	reconnect                 *wsTimer
+	pending                   map[string]*wsPending
+	ready, draining, disposed bool
 }
 
 func NewWS(config WSConfig, callbacks WSCallbacks) *WS {
@@ -119,6 +119,12 @@ func (w *WS) Connect(ctx context.Context) error {
 			return ctx.Err()
 		}
 	}
+	// A peer can disappear with already accepted edits/recalls in flight.
+	// Do not let them run against a replacement socket or replay old actions.
+	if w.draining {
+		w.mu.Unlock()
+		return Failure("connection_closed", false)
+	}
 	done, ok := w.work.Start()
 	if !ok {
 		w.mu.Unlock()
@@ -167,7 +173,7 @@ func (w *WS) open(ctx context.Context) error {
 		w.scheduleReconnect()
 		return Failure("connection_failed", false)
 	}
-	socket.SetReadLimit(8 * 1024 * 1024)
+	socket.SetReadLimit(wsFrameBytes)
 	w.mu.Lock()
 	if w.disposed {
 		w.mu.Unlock()
@@ -213,7 +219,7 @@ func (w *WS) stopReconnectLocked() {
 func (w *WS) scheduleReconnect() {
 	w.mu.Lock()
 	defer w.mu.Unlock()
-	if w.disposed || w.socket != nil || w.reconnect != nil {
+	if w.disposed || w.draining || w.socket != nil || w.reconnect != nil {
 		return
 	}
 	done, ok := w.work.Start()
@@ -251,21 +257,35 @@ func (w *WS) scheduleReconnect() {
 	})
 }
 func (w *WS) readLoop(socket *websocket.Conn) {
+	// One FIFO consumer for this exact connection. The reader remains free
+	// to settle echoes while ingress runs plugin code or waits on storage.
+	queue := newIngress()
+	go queue.run(w)
 	defer func() {
 		socket.CloseNow()
+		close(queue.events)
 		w.mu.Lock()
 		if w.socket != socket {
 			w.mu.Unlock()
+			<-queue.done
 			return
 		}
 		w.socket = nil
 		w.ready = false
+		w.draining = true
 		for echo, p := range w.pending {
 			if p.socket == socket {
 				delete(w.pending, echo)
 				p.result <- wsResult{err: Failure("connection_closed", p.transmitted)}
 			}
 		}
+		w.mu.Unlock()
+		// Settle transmitted actions before joining ingress; a callback can
+		// itself be waiting for an action on this socket. The reader's existing
+		// work lease covers the consumer until physical cleanup is complete.
+		<-queue.done
+		w.mu.Lock()
+		w.draining = false
 		disposed := w.disposed
 		w.mu.Unlock()
 		if !disposed {
@@ -322,10 +342,8 @@ func (w *WS) readLoop(socket *websocket.Conn) {
 			pending.result <- wsResult{value: value, err: err}
 			continue
 		}
-		if ready && w.callbacks.Receive != nil {
-			if err := w.callbacks.Receive(w.life, text); err != nil {
-				w.report("invalid_event_or_callback_failed", err)
-			}
+		if ready && w.callbacks.Receive != nil && !queue.enqueue(w.life, text) {
+			return
 		}
 	}
 }

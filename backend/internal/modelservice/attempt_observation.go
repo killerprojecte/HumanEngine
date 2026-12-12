@@ -177,7 +177,7 @@ func attemptFailureReason(ctx context.Context, mode string, first *float64, err 
 	if mode == "stream" && first != nil && ctx.Err() == nil && !strings.HasPrefix(code, "provider_stream_") {
 		code = "provider_stream_interrupted"
 	}
-	if code == "provider_stream_idle_timeout" {
+	if code == "provider_stream_idle_timeout" || (model != nil && model.cause == streamCause("provider_stream_idle_timeout")) {
 		return "stream_idle_timeout"
 	}
 	if code == "provider_timeout" || code == "model_stage_timeout" || (context.Cause(ctx) != nil && context.Cause(ctx).Error() == "model_stage_timeout") {

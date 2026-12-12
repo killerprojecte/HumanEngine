@@ -87,10 +87,10 @@ func (r *ReadPublisher) Publish(ctx context.Context, read func(*sql.Conn) ([]byt
 // PublishWithGate passes the verified gate from the projection's own WAL snapshot.
 // Each publication still checks the current authority and validates again before emit.
 func (r *ReadPublisher) PublishWithGate(ctx context.Context, read func(*sql.Conn, Gate) ([]byte, error), emit func([]byte) error) error {
-	return r.publish(ctx, read, emit, false)
+	return r.publish(ctx, read, emit, nil)
 }
 
-func (r *ReadPublisher) publish(ctx context.Context, read func(*sql.Conn, Gate) ([]byte, error), emit func([]byte) error, prepare bool) error {
+func (r *ReadPublisher) publish(ctx context.Context, read func(*sql.Conn, Gate) ([]byte, error), emit func([]byte) error, clock *preparedClock) error {
 	done, ok := r.work.Start()
 	if !ok {
 		return errors.New("recovery_read_publisher_closed")
@@ -109,9 +109,9 @@ func (r *ReadPublisher) publish(ctx context.Context, read func(*sql.Conn, Gate) 
 		return err
 	}
 	defer conn.Close()
-	if prepare {
+	if clock != nil && !clock.locked {
 		// Releases the lock as soon as the verified WAL snapshot is pinned.
-		read, err = r.prepareLocked(ctx, conn, read)
+		read, err = r.prepareLocked(ctx, conn, read, clock)
 		if err != nil {
 			return err
 		}
@@ -120,6 +120,19 @@ func (r *ReadPublisher) publish(ctx context.Context, read func(*sql.Conn, Gate) 
 		}
 	}
 	defer a.mu.Unlock()
+	if clock != nil {
+		accept := emit
+		emit = func(body []byte) error {
+			ok, err := clock.valid(ctx, conn, true)
+			if err != nil {
+				return err
+			}
+			if !ok {
+				return errors.New("recovery_publication_clock_changed")
+			}
+			return accept(body)
+		}
+	}
 	return a.publishLocked(ctx, conn, read, emit)
 }
 

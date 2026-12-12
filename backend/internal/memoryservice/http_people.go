@@ -46,6 +46,9 @@ func (a *AdminRead) PublishPeople(ctx context.Context, q *PeopleQuery, emit func
 			return []byte(`{"error":"Scene unavailable"}`), nil
 		}
 
+		if err := r.PinPeopleClock(q.SceneID, q.PersonID, a.memory.d.Authority.NowMillis); err != nil {
+			return nil, err
+		}
 		read, err := memoryread.New(r, a.memory.d.Authority)
 		if err != nil {
 			return nil, err

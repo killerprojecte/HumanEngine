@@ -109,6 +109,18 @@ const WorkspaceCanonicalRankSQL = `CASE WHEN json_valid(value) THEN COALESCE((
  length(replace(id,'-',''))=32 AND replace(id,'-','') NOT GLOB '*[^0-9a-f]*'
 ),0) ELSE 0 END`
 
+// The sparse indexes contain one sortable boundary for each static timestamp,
+// including records which the current SQL window hides. Never feed "now" or
+// a relative date into an index. Zero means unknown: require a fenced read.
+const PeopleFromSQL = `CASE WHEN json_valid(value) THEN CASE
+ WHEN json_extract(value,'$.validFrom') IS NULL THEN NULL
+ WHEN json_extract(value,'$.validFrom') GLOB '[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]T[0-9][0-9]:[0-9][0-9]:[0-9][0-9].[0-9][0-9][0-9]Z' THEN COALESCE(julianday(json_extract(value,'$.validFrom')),0)
+ ELSE 0 END ELSE 0 END`
+const PeopleUntilSQL = `CASE WHEN json_valid(value) THEN CASE
+ WHEN json_extract(value,'$.validUntil') IS NULL THEN NULL
+ WHEN json_extract(value,'$.validUntil') GLOB '[0-9][0-9][0-9][0-9]-[0-9][0-9]-[0-9][0-9]T[0-9][0-9]:[0-9][0-9]:[0-9][0-9].[0-9][0-9][0-9]Z' THEN COALESCE(julianday(json_extract(value,'$.validUntil')),0)
+ ELSE 0 END ELSE 0 END`
+
 const memoryStorageDDL = `CREATE TABLE IF NOT EXISTS memories (
  id TEXT PRIMARY KEY, scope_key TEXT NOT NULL, person_id TEXT,
  content TEXT NOT NULL, fingerprint TEXT NOT NULL UNIQUE, value TEXT NOT NULL
@@ -120,6 +132,8 @@ CREATE INDEX IF NOT EXISTS memories_workspace_canonical ON memories(
 ) WHERE (` + WorkspaceCanonicalRankSQL + `)=1;
 CREATE INDEX IF NOT EXISTS memories_workspace_other ON memories(scope_key,person_id)
  WHERE (` + WorkspaceCanonicalRankSQL + `)=0;
+CREATE INDEX IF NOT EXISTS memories_people_from ON memories(scope_key,(` + PeopleFromSQL + `)) WHERE (` + PeopleFromSQL + `) IS NOT NULL;
+CREATE INDEX IF NOT EXISTS memories_people_until ON memories(scope_key,(` + PeopleUntilSQL + `)) WHERE (` + PeopleUntilSQL + `) IS NOT NULL;
 CREATE INDEX IF NOT EXISTS memories_directory_proof_free ON memories(
  scope_key,json_extract(value,'$.scope.sceneId'),json_extract(value,'$.scope.personId')
 ) WHERE (` + DirectoryProofFreeSQL + `)=1;

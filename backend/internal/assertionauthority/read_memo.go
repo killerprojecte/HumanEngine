@@ -22,6 +22,8 @@ type snapshotReads struct {
 	recalls        map[messageKey]bool
 	scenes         map[string]*Object
 	directoryProof map[string]*visibilityProof
+	directoryRoots map[string]directoryRoot
+	rootSlots      parentSlots[string]
 }
 type revisionKey struct {
 	id, scope string

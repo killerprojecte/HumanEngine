@@ -58,14 +58,7 @@ func (s *Service) ScenePersonCounts(scene string) ([]assertions.PersonMemoryCoun
 				}
 				for j, row := range batch {
 					record := decoded[j]
-					ok, err := a.Supported(record)
-					if err != nil {
-						return err
-					}
-					if !ok {
-						continue
-					}
-					ok, err = a.CurrentApplicable(record)
+					ok, err := a.DirectoryCurrent(record)
 					if err != nil {
 						return err
 					}

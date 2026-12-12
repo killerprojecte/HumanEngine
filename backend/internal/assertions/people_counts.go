@@ -46,7 +46,7 @@ func (r *Reader) DirectoryInputs(scene string) (prequalified []PersonMemoryCount
 	if err = r.ready(); err != nil {
 		return
 	}
-	from, args, err := memoryListFrom(ListRead{SceneID: scene, SceneOnly: true})
+	from, args, err := r.clock.memoryListFrom(ListRead{SceneID: scene, SceneOnly: true})
 	if err != nil {
 		return nil, nil, err
 	}

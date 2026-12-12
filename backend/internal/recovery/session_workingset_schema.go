@@ -100,6 +100,7 @@ func (s *WriteSession) EnsureWorkingSetSchema() error {
 // WorkingSetReadSession is an opaque, synchronous publication capability. It
 // never yields a raw connection or schema-control callback to its consumer.
 type WorkingSetReadSession struct {
+	clock      *preparedClock
 	mu         sync.Mutex
 	active     bool
 	ctx        context.Context

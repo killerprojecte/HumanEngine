@@ -34,6 +34,7 @@ type Options struct {
 	CanonicalWorkspaceOrder bool
 }
 type Authority struct {
+	clock   *assertions.PeopleClock
 	read    readPort
 	events  sourcePort
 	options Options
@@ -56,7 +57,10 @@ func New(reader *assertions.Reader, options Options) (*Authority, error) {
 	if e != nil {
 		return nil, e
 	}
-	a := &Authority{read: reader, events: events, options: options}
+	a := &Authority{read: reader, events: events, options: options, clock: reader.PreparedPeopleClock()}
+	if a.clock != nil {
+		a.options.NowMillis = a.clock.NowMillis
+	}
 	if reader.UsesPinnedRead() {
 		a.read, a.events = newSnapshotPorts(reader, events)
 	}
@@ -138,9 +142,13 @@ func (a *Authority) applicable(memory *Object, now int64, p path, cache positive
 		if !has(memory, field) {
 			continue
 		}
-		ms, valid, e := a.options.DateParser.ParseMillis(str(get(memory, field)))
+		raw := get(memory, field)
+		ms, valid, e := a.options.DateParser.ParseMillis(str(raw))
 		if e != nil {
 			return false, e
+		}
+		if a.clock != nil && raw != nil {
+			a.clock.Observe(ms, valid)
 		}
 		if valid && ((field == "validFrom" && ms > now) || (field == "validUntil" && ms <= now)) {
 			return false, nil

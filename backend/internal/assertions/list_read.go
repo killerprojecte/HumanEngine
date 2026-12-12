@@ -16,9 +16,14 @@ type ListRead struct {
 	Kind       string
 }
 
-const memoryListVisibility = " AND json_extract(memories.value,'$.internalUse') IS NULL AND COALESCE(json_extract(memories.value,'$.lineageStatus'),'') != 'quarantined' AND json_extract(memories.value,'$.status') IN ('active','disputed') AND (json_extract(memories.value,'$.validFrom') IS NULL OR julianday(json_extract(memories.value,'$.validFrom')) <= julianday('now')) AND (json_extract(memories.value,'$.validUntil') IS NULL OR julianday(json_extract(memories.value,'$.validUntil')) > julianday('now'))"
+const visibilityStart = " AND json_extract(memories.value,'$.internalUse') IS NULL AND COALESCE(json_extract(memories.value,'$.lineageStatus'),'') != 'quarantined' AND json_extract(memories.value,'$.status') IN ('active','disputed') AND (json_extract(memories.value,'$.validFrom') IS NULL OR julianday(json_extract(memories.value,'$.validFrom')) <= "
+const visibilityEnd = ") AND (json_extract(memories.value,'$.validUntil') IS NULL OR julianday(json_extract(memories.value,'$.validUntil')) > "
 
 func memoryListFrom(input ListRead) (string, []any, error) {
+	return (*PeopleClock)(nil).memoryListFrom(input)
+}
+
+func (clock *PeopleClock) memoryListFrom(input ListRead) (string, []any, error) {
 	scope := "(scope_key=? OR scope_key='shared:public')"
 	args := []any{"scene:" + input.SceneID}
 	if input.Simulation {
@@ -56,7 +61,17 @@ func memoryListFrom(input ListRead) (string, []any, error) {
 		prefix = "memories.id=wanted.value AND "
 		args = append([]any{raw}, args...)
 	}
-	return from + " WHERE " + prefix + scope + memoryListVisibility, args, nil
+	now := "julianday('now')"
+	if clock != nil {
+		if input.SceneID != clock.scene || input.PersonID != clock.person || input.Simulation || !input.SceneOnly {
+			return "", nil, errors.New("assertion_people_clock_scope")
+		}
+		if !clock.unknownSQL {
+			now = "?"
+			args = append(args, clock.sqlAt, clock.sqlAt)
+		}
+	}
+	return from + " WHERE " + prefix + scope + visibilityStart + now + visibilityEnd + now + ")", args, nil
 }
 
 // MemoryListCandidates applies source SQLite filters without granting authority.
@@ -66,7 +81,7 @@ func (r *Reader) MemoryListCandidates(input ListRead) (out []*Object, err error)
 		return nil, err
 	}
 	out = []*Object{}
-	from, args, err := memoryListFrom(input)
+	from, args, err := r.clock.memoryListFrom(input)
 	if err != nil || from == "" {
 		return out, err
 	}

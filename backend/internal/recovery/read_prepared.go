@@ -11,18 +11,29 @@ import (
 // Close every borrowed row/statement before leaving the first WAL view: an
 // unfinished SQLite cursor can otherwise keep a snapshot alive past ROLLBACK.
 func (r *ReadPublisher) PublishPrepared(ctx context.Context, project func(*WorkingSetReadSession) ([]byte, error), emit func([]byte) error) error {
-	read := workingSetReadProjection(ctx, project)
-	offered := false
-	err := r.publish(ctx, func(c *sql.Conn, _ Gate) ([]byte, error) {
-		return read(c)
-	}, func(b []byte) error {
-		offered = true
-		return emit(b)
-	}, true)
+	var clock preparedClock
+	read := workingSetReadProjection(ctx, func(scope *WorkingSetReadSession) ([]byte, error) {
+		clock.check = nil
+		scope.clock = &clock
+		return project(scope)
+	})
+	offered, projectFailed := false, false
+	publish := func() error {
+		return r.publish(ctx, func(c *sql.Conn, _ Gate) ([]byte, error) {
+			body, err := read(c)
+			projectFailed = err != nil
+			return body, err
+		}, func(b []byte) error {
+			offered = true
+			return emit(b)
+		}, &clock)
+	}
+	err := publish()
 	// A verified local intent gap may wait for its ACK only after dropping
 	// all connections. Neither an adapter error nor a sink failure is replayed.
-	if err != nil && !offered && r.AwaitLocalIntent(ctx, err) {
-		return r.Publish(ctx, read, emit)
+	if err != nil && !offered && !projectFailed && r.AwaitLocalIntent(ctx, err) {
+		clock.locked = true
+		return publish()
 	}
 	return err
 }
@@ -30,7 +41,7 @@ func (r *ReadPublisher) PublishPrepared(ctx context.Context, project func(*Worki
 // prepareLocked consumes the private authority lock. Pin main under the same
 // reservation and audit as an ordinary read, but do not hold authority while
 // computing. The returned closure only runs under a second full publication.
-func (r *ReadPublisher) prepareLocked(ctx context.Context, conn *sql.Conn, project func(*sql.Conn, Gate) ([]byte, error)) (_ func(*sql.Conn, Gate) ([]byte, error), err error) {
+func (r *ReadPublisher) prepareLocked(ctx context.Context, conn *sql.Conn, project func(*sql.Conn, Gate) ([]byte, error), clock *preparedClock) (_ func(*sql.Conn, Gate) ([]byte, error), err error) {
 	a := r.authority
 	var observed Gate
 	var audit stamp
@@ -87,6 +98,13 @@ func (r *ReadPublisher) prepareLocked(ctx context.Context, conn *sql.Conn, proje
 			return nil, e
 		}
 		if fresh != version {
+			return project(current, gate)
+		}
+		ok, e := clock.valid(ctx, current, false)
+		if e != nil {
+			return nil, e
+		}
+		if !ok {
 			return project(current, gate)
 		}
 		return body, nil

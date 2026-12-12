@@ -311,12 +311,8 @@ func (v *View) eligibility(ref Ref, i Identity, historical bool, verifiedHead *H
 	if m.Ref != ref || m.Identity != i {
 		return Eligibility{}, ErrCorrupt
 	}
-	if head.Metadata.Ref == ref {
-		a, _ := jsjson.Stringify(m.Value())
-		b, _ := jsjson.Stringify(head.Metadata.Value())
-		if a != b {
-			return Eligibility{}, ErrCorrupt
-		}
+	if head.Metadata.Ref == ref && !sameParsedMetadata(m, head.Metadata) {
+		return Eligibility{}, ErrCorrupt
 	}
 	reason := "current"
 	if historical {
@@ -324,6 +320,21 @@ func (v *View) eligibility(ref Ref, i Identity, historical bool, verifiedHead *H
 	}
 	return Eligibility{true, reason, &m}, nil
 }
+
+// sameParsedMetadata is equivalent to comparing Stringify(Metadata.Value())
+// after ParseHead/ParseMetadata: strings are canonical WTF-8, reference
+// integers are JS-safe, bodyCoverage is constant, and only occurredAt is
+// nullable. Compare the exact timestamp text, not the represented instant.
+func sameParsedMetadata(a, b Metadata) bool {
+	if a.OccurredAt != b.OccurredAt {
+		if a.OccurredAt == nil || b.OccurredAt == nil || *a.OccurredAt != *b.OccurredAt {
+			return false
+		}
+		b.OccurredAt = a.OccurredAt
+	}
+	return a == b
+}
+
 func (v *View) HasEdits(i Identity) (bool, error) {
 	exists, e := v.exists()
 	if e != nil || !exists {

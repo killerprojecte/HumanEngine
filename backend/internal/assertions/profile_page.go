@@ -9,7 +9,7 @@ func (r *Reader) UnconditionalProfileCount(input ListRead) (total int, ok bool, 
 	if err = r.ready(); err != nil {
 		return
 	}
-	from, args, err := memoryListFrom(input)
+	from, args, err := r.clock.memoryListFrom(input)
 	if err != nil || from == "" {
 		return 0, false, err
 	}

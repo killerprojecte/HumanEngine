@@ -37,6 +37,8 @@ type Store struct {
 	options      Options
 }
 type Reader struct {
+	clock        *PeopleClock
+	guardClock   func(func(float64, bool) bool) error
 	query        func(string, ...any) (Rows, error)
 	ready        func() error
 	check        func() error
@@ -196,6 +198,7 @@ func (s *Store) BindPreparedRead(publisher *recovery.ReadPublisher) (func(contex
 			if err != nil {
 				return nil, err
 			}
+			r.guardClock = scope.GuardPreparedClock
 			return fn(r)
 		}, emit)
 	}, nil

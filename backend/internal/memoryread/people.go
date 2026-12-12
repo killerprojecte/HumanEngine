@@ -27,49 +27,66 @@ func (s *Service) ScenePersonCounts(scene string) ([]assertions.PersonMemoryCoun
 			if err != nil {
 				return err
 			}
-			for start, row := range remaining {
-				const stride = 96
-				if r.UsesPinnedRead() && start%stride == 0 {
-					ids := make([]string, 0, stride)
-					for _, candidate := range remaining[start:min(start+stride, len(remaining))] {
-						if lineage, _ := candidate.Record.Get("lineageStatus"); lineage == "verified" {
-							id, _ := candidate.Record.Get("id")
-							if value, ok := id.(string); ok && value != "" {
-								if _, err := jsjson.UTF8Text(value); err == nil {
-									ids = append(ids, value)
-								}
-							}
+			// DirectoryInputs has closed its SQL cursor. Only decode one batch
+			// while verifying current supports; no authorization survives the read.
+			decoded := make([]*assertions.Object, len(remaining[0]))
+			ids := make([]string, 0, len(decoded))
+			for index, batch := range remaining {
+				ids = ids[:0]
+				for j, row := range batch {
+					record, err := row.Decode()
+					if err != nil {
+						return err
+					}
+					decoded[j] = record
+					if !r.UsesPinnedRead() {
+						continue
+					}
+					lineage, _ := record.Get("lineageStatus")
+					if lineage != "verified" {
+						continue
+					}
+					id, _ := record.Get("id")
+					if value, ok := id.(string); ok && value != "" {
+						if _, err := jsjson.UTF8Text(value); err == nil {
+							ids = append(ids, value)
 						}
 					}
+				}
+				if r.UsesPinnedRead() {
 					a.PrimeDirectoryProofs(ids)
 				}
-				record := row.Record
-				ok, err := a.Supported(record)
-				if err != nil {
-					return err
+				for j, row := range batch {
+					record := decoded[j]
+					ok, err := a.Supported(record)
+					if err != nil {
+						return err
+					}
+					if !ok {
+						continue
+					}
+					ok, err = a.CurrentApplicable(record)
+					if err != nil {
+						return err
+					}
+					if !ok {
+						continue
+					}
+					person := scenePerson(record, scene)
+					if person == "" {
+						continue
+					}
+					i, seen := byID[person]
+					if !seen {
+						byID[person] = len(counts)
+						counts = append(counts, assertions.PersonMemoryCount{PersonID: person, Count: 1, NewestRowID: row.RowID})
+						continue
+					}
+					counts[i].Count++
+					counts[i].NewestRowID = max(counts[i].NewestRowID, row.RowID)
 				}
-				if !ok {
-					continue
-				}
-				ok, err = a.CurrentApplicable(record)
-				if err != nil {
-					return err
-				}
-				if !ok {
-					continue
-				}
-				person := scenePerson(record, scene)
-				if person == "" {
-					continue
-				}
-				i, seen := byID[person]
-				if !seen {
-					byID[person] = len(counts)
-					counts = append(counts, assertions.PersonMemoryCount{PersonID: person, Count: 1, NewestRowID: row.RowID})
-					continue
-				}
-				counts[i].Count++
-				counts[i].NewestRowID = max(counts[i].NewestRowID, row.RowID)
+				clear(decoded[:len(batch)])
+				remaining[index] = nil
 			}
 			return nil
 		})

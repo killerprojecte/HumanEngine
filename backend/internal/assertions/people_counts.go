@@ -2,7 +2,10 @@ package assertions
 
 import (
 	"database/sql"
+	"encoding/json"
 	"errors"
+	"strings"
+	"unicode/utf8"
 
 	"github.com/killerprojecte/HumanEngine/backend/internal/jsjson"
 	"github.com/killerprojecte/HumanEngine/backend/internal/recovery"
@@ -14,16 +17,32 @@ type PersonMemoryCount struct {
 	NewestRowID int64
 }
 
+const directoryBatchSize = 96
+
 type RankedPersonRecord struct {
-	RowID  int64
-	Record *Object
+	RowID int64
+	raw   string
+}
+
+// Decode uses the same JSON.parse semantics as the full memory read. The
+// directory never authorizes from a subset of fields extracted by SQLite.
+func (row RankedPersonRecord) Decode() (*Object, error) {
+	value, e := jsjson.Parse(row.raw)
+	if e != nil {
+		return nil, e
+	}
+	record, ok := value.(*Object)
+	if !ok {
+		return nil, errors.New("assertion_record_object_required")
+	}
+	return record, nil
 }
 
 // DirectoryInputs aggregates unconditional, source-free manual roots. Their
 // active/disputed status is checked by memoryListFrom. With no validity window,
 // lineage proof or sources, the check has no dependent state to consult. Every
 // other row remains a full input to the ordinary assertion authority.
-func (r *Reader) DirectoryInputs(scene string) (prequalified []PersonMemoryCount, remaining []RankedPersonRecord, err error) {
+func (r *Reader) DirectoryInputs(scene string) (prequalified []PersonMemoryCount, remaining [][]RankedPersonRecord, err error) {
 	if err = r.ready(); err != nil {
 		return
 	}
@@ -54,6 +73,7 @@ func (r *Reader) DirectoryInputs(scene string) (prequalified []PersonMemoryCount
 			prequalified, remaining = nil, nil
 		}
 	}()
+	var scratch []byte
 	for rows.Next() {
 		var person, raw sql.NullString
 		var v PersonMemoryCount
@@ -65,15 +85,22 @@ func (r *Reader) DirectoryInputs(scene string) (prequalified []PersonMemoryCount
 			prequalified = append(prequalified, v)
 			continue
 		}
-		value, e := jsjson.Parse(raw.String)
-		if e != nil {
-			return nil, nil, e
+		// Keep all root validation ahead of support traversal. Strict UTF-8
+		// object syntax needs no materialization yet. Use the original parser
+		// for non-standard inputs (including WTF-8) and its exact errors.
+		row := RankedPersonRecord{v.NewestRowID, raw.String}
+		scratch = append(scratch[:0], raw.String...)
+		if !strings.HasPrefix(strings.TrimLeft(raw.String, " \r\n\t"), "{") ||
+			!utf8.ValidString(raw.String) || !json.Valid(scratch) {
+			if _, e := row.Decode(); e != nil {
+				return nil, nil, e
+			}
 		}
-		record, ok := value.(*Object)
-		if !ok {
-			return nil, nil, errors.New("assertion_record_object_required")
+		if len(remaining) == 0 || len(remaining[len(remaining)-1]) == directoryBatchSize {
+			remaining = append(remaining, make([]RankedPersonRecord, 0, directoryBatchSize))
 		}
-		remaining = append(remaining, RankedPersonRecord{v.NewestRowID, record})
+		i := len(remaining) - 1
+		remaining[i] = append(remaining[i], row)
 	}
 	return prequalified, remaining, rows.Err()
 }

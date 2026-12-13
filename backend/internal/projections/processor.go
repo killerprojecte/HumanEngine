@@ -47,10 +47,10 @@ func NewProcessor(ctx context.Context, outbox *Outbox, readEligible EligibleRead
 		// Node rollback and older Go images do not maintain the locator.
 		// Rebuild once under exclusive installation ownership, then commit
 		// each FTS update and its locator in the same scoped transaction.
-		if _, e := b.exec("DELETE FROM memory_fts_row_locator"); e != nil {
+		if _, e := b.exec(recovery.ClearProjectionLocatorSQL); e != nil {
 			return e
 		}
-		_, e := b.exec("INSERT INTO memory_fts_row_locator SELECT assertion_id,rowid FROM memory_fts WHERE assertion_id IS NOT NULL")
+		_, e := b.exec(recovery.PopulateProjectionLocatorSQL)
 		return e
 	})
 	if e != nil {

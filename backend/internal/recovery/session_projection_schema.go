@@ -30,6 +30,14 @@ CREATE TABLE IF NOT EXISTS memory_person_projection_state (
  scope_key TEXT NOT NULL, person_id TEXT, refreshed_at INTEGER NOT NULL
 );`
 
+// Rebuild in both exclusive installation and quarantine initialization.
+// Older images may replace virtual rows without maintaining their locator.
+// Every rowid matters: an assertion can have several legacy FTS rows.
+const (
+	ClearProjectionLocatorSQL    = `DELETE FROM memory_fts_row_locator`
+	PopulateProjectionLocatorSQL = `INSERT INTO memory_fts_row_locator SELECT assertion_id,rowid FROM memory_fts WHERE assertion_id IS NOT NULL`
+)
+
 // These capabilities execute fixed schema only. No caller SQL or callback is
 // run with schema privileges. Construction never backfills or drains work.
 func (s *WriteSession) EnsureProjectionOutboxSchema() error {

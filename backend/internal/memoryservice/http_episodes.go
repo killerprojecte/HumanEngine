@@ -43,9 +43,8 @@ func loadEpisodesFlags(r *assertions.Reader, schemas *contract.Schemas, scene, f
 	return flags, nil
 }
 
-// BindEpisodesAdminRead composes the source GET's legacy capture and synchronous
-// metadata refresh before a fresh, source-qualified publication. No model or
-// independent writer is introduced.
+// BindEpisodesAdminRead retains support cleanup and legacy capture before
+// requalifying the detached page. The admin route does not warm the workspace.
 func (s *Service) BindEpisodesAdminRead(publisher *recovery.ReadPublisher, schemas *contract.Schemas) (EpisodesAdminRead, error) {
 	publish, err := s.d.Commitments.BindPublishedCurrent(publisher, s.d.Assertions, s.d.Authority)
 	if err != nil {
@@ -63,7 +62,7 @@ func (s *Service) BindEpisodesAdminRead(publisher *recovery.ReadPublisher, schem
 			}
 			if initial.real && initial.enabled {
 				var err error
-				page, err = s.prepareEpisodes(ctx, *q, initial.commitments)
+				page, _, err = s.prepareEpisodePage(ctx, *q, initial.commitments)
 				if err != nil {
 					return true, err
 				}
@@ -122,16 +121,21 @@ type workspaceCandidates struct {
 }
 
 func (s *Service) prepareEpisodes(ctx context.Context, q EpisodesQuery, allowPlans bool) (*Object, error) {
-	input, err := s.prepareWorkspaceCandidates(ctx, q, true, allowPlans, nil)
+	page, selections, err := s.prepareEpisodePage(ctx, q, allowPlans)
 	if err != nil {
 		return nil, err
+	}
+	return page, s.refreshWorkspaceMetadata(ctx, q.SceneID, selections)
+}
+
+func (s *Service) prepareEpisodePage(ctx context.Context, q EpisodesQuery, allowPlans bool) (*Object, []workingset.Selection, error) {
+	input, err := s.prepareWorkspaceCandidates(ctx, q, true, allowPlans, nil)
+	if err != nil {
+		return nil, nil, err
 	}
 	page, err := experienceview.Project(epObj("sceneId", q.SceneID, "simulation", false, "assertions", input.assertions,
 		"commitments", input.plans, "upstreamCoverage", epObj("assertions", input.assertionsCoverage, "commitments", input.plansCoverage)))
-	if err != nil {
-		return nil, err
-	}
-	return page, s.refreshWorkspaceMetadata(ctx, q.SceneID, input.selections)
+	return page, input.selections, err
 }
 
 func (s *Service) prepareWorkspaceCandidates(ctx context.Context, q EpisodesQuery, experienceOnly, allowPlans bool, lifecycle *string) (out workspaceCandidates, err error) {

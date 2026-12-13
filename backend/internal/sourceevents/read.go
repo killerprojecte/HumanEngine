@@ -288,6 +288,10 @@ func (v *View) eligibility(ref Ref, i Identity, historical bool, verifiedHead *H
 	if !historical && head.Metadata.Ref.Revision != ref.Revision {
 		return no("revision_changed")
 	}
+	if usePinned && pinned.sameRevision && head.Metadata.Ref == ref {
+		m := cloneMetadata(head.Metadata)
+		return Eligibility{true, "current", &m}, nil
+	}
 	var value string
 	if usePinned {
 		value, exists = pinned.revisionRaw.String, pinned.revisionRaw.Valid
@@ -339,6 +343,9 @@ func (v *View) HasEdits(i Identity) (bool, error) {
 	exists, e := v.exists()
 	if e != nil || !exists {
 		return false, e
+	}
+	if hit, ok := v.pinnedPairs[SnapshotPair{i.SceneID, i.MessageID}]; v.stable && ok && hit.head != nil && hit.head.Metadata.Identity == i {
+		return hit.head.Metadata.Ref.Revision > 1, nil
 	}
 	h, e := v.head(i)
 	return h != nil && h.Metadata.Ref.Revision > 1, e

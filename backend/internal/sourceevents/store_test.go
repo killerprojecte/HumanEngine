@@ -488,6 +488,8 @@ func TestPinnedSourcePairsMatchOriginalQueries(t *testing.T) {
 		t.Helper()
 		c := ingress()
 		c.Identity.MessageID = message
+		stamp := "2026-10-27T00:00:00.000Z"
+		c.OccurredAt = &stamp
 		got, err := f.store.Observe(ctx, c)
 		if err != nil || got.Ref == nil {
 			t.Fatalf("ingress %s: %+v %v", message, got, err)
@@ -496,6 +498,7 @@ func TestPinnedSourcePairsMatchOriginalQueries(t *testing.T) {
 	}
 	live, malformed, mismatch := source("live"), source("malformed"), source("mismatch")
 	missingRevision, recalled := source("missing-revision"), source("recalled")
+	canonical, legacy := source("canonical"), source("legacy")
 	updated := edit(1)
 	updated.Identity = live.identity
 	observed, err := f.store.Observe(ctx, updated)
@@ -505,7 +508,8 @@ func TestPinnedSourcePairsMatchOriginalQueries(t *testing.T) {
 	if _, err := f.main.ExecContext(ctx, `UPDATE source_event_heads SET value='invalid JSON' WHERE message_id='malformed';
 		UPDATE source_event_revisions SET value=json_set(value,'$.bodyHash',?) WHERE event_id=?;
 		DELETE FROM source_event_revisions WHERE event_id=?;
-		INSERT INTO source_event_tombstones VALUES(?,?)`, strings.Repeat("d", 64), mismatch.ref.EventID, missingRevision.ref.EventID,
+		UPDATE source_event_revisions SET value='  ' || value WHERE event_id=?;
+		INSERT INTO source_event_tombstones VALUES(?,?)`, strings.Repeat("d", 64), mismatch.ref.EventID, missingRevision.ref.EventID, legacy.ref.EventID,
 		recalled.identity.SceneID, recalled.identity.MessageID); err != nil {
 		t.Fatal(err)
 	}
@@ -513,16 +517,18 @@ func TestPinnedSourcePairsMatchOriginalQueries(t *testing.T) {
 	absent.identity.MessageID = "absent"
 	wrongSpeaker := live
 	wrongSpeaker.identity.SenderID = "another-sender"
-	probes := []probe{live, {live.identity, *observed.Ref}, malformed, mismatch, missingRevision, recalled, absent, wrongSpeaker}
+	probes := []probe{live, {live.identity, *observed.Ref}, malformed, mismatch, missingRevision, recalled, absent, wrongSpeaker, canonical, legacy}
 	pairs := make([]SnapshotPair, len(probes))
 	for i, p := range probes {
 		pairs[i] = SnapshotPair{p.identity.SceneID, p.identity.MessageID}
 	}
 	type response struct {
-		reg  *Metadata
-		rerr string
-		elig Eligibility
-		eerr string
+		reg    *Metadata
+		rerr   string
+		elig   Eligibility
+		eerr   string
+		edited bool
+		herr   string
 	}
 	check := func(v *View, p probe) (r response) {
 		m, e := v.Registered(p.identity.SceneID, p.identity.MessageID)
@@ -533,6 +539,10 @@ func TestPinnedSourcePairsMatchOriginalQueries(t *testing.T) {
 		r.elig, e = v.Current(p.ref, p.identity)
 		if e != nil {
 			r.eerr = e.Error()
+		}
+		r.edited, e = v.HasEdits(p.identity)
+		if e != nil {
+			r.herr = e.Error()
 		}
 		return r
 	}
@@ -550,14 +560,40 @@ func TestPinnedSourcePairsMatchOriginalQueries(t *testing.T) {
 		if _, ok := v.pinnedPairs[pairs[2]]; ok {
 			t.Fatal("malformed head must take original path")
 		}
+		if !v.pinnedPairs[SnapshotPair{canonical.identity.SceneID, canonical.identity.MessageID}].sameRevision {
+			t.Fatal("expected identical ingress revision to reuse validated metadata")
+		}
+		if v.pinnedPairs[SnapshotPair{legacy.identity.SceneID, legacy.identity.MessageID}].sameRevision {
+			t.Fatal("legacy encoding should use the standard parser")
+		}
 		for i, p := range probes {
 			got := check(v, p)
 			if !reflect.DeepEqual(got, wanted[i]) {
 				t.Errorf("%s: batched %+v, original %+v", p.identity.MessageID, got, wanted[i])
 			}
 		}
+		got, err := v.Current(canonical.ref, canonical.identity)
+		if err != nil || got.Metadata == nil || got.Metadata.OccurredAt == nil {
+			t.Fatalf("missing canonical metadata: %+v %v", got, err)
+		}
+		*got.Metadata.OccurredAt = "changed by caller"
+		if later := check(v, canonical); !reflect.DeepEqual(later, wanted[len(probes)-2]) {
+			t.Fatal("returned metadata aliases the pinned head")
+		}
 		return nil
 	}); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestExactIngressRevisionRequiresWholeJSON(t *testing.T) {
+	const suffix = `,"sequence":null,"orderMode":null,"deleted":false}`
+	valid := `{"identity":{},"delimiters":"},sequence:"}`
+	if !exactIngressRevision(`{"metadata":`+valid+suffix, valid) {
+		t.Fatal("valid metadata object did not match")
+	}
+	overflow := `{"identity":{}},"sequence":null`
+	if exactIngressRevision(`{"metadata":`+overflow+suffix, overflow) {
+		t.Fatal("invalid revision spills into the surrounding head envelope")
 	}
 }

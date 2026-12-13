@@ -2,6 +2,7 @@ package sourceevents
 
 import (
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"strings"
 
@@ -11,9 +12,10 @@ import (
 type SnapshotPair struct{ SceneID, MessageID string }
 
 type pinnedSourcePair struct {
-	head        *Head
-	revisionRaw sql.NullString
-	revoked     bool
+	head         *Head
+	revisionRaw  sql.NullString
+	sameRevision bool
+	revoked      bool
 }
 
 // PrimePinnedSourcePairs gathers the raw rows needed by Registered and Current
@@ -103,7 +105,26 @@ func (v *View) PrimePinnedSourcePairs(pairs []SnapshotPair) (err error) {
 		if e != nil || identity != key.String || head.Metadata.Ref.EventID != event.String || head.Metadata.Ref.Revision != rev.Int64 {
 			continue
 		}
-		result[p] = pinnedSourcePair{head: &head, revisionRaw: revData, revoked: revoked}
+		pair := pinnedSourcePair{head: &head, revisionRaw: revData, revoked: revoked}
+		if revData.Valid && exactIngressRevision(raw.String, revData.String) {
+			pair.sameRevision = true
+			pair.revisionRaw = sql.NullString{}
+		}
+		result[p] = pair
 	}
 	return rows.Err()
+}
+
+// For a canonical unedited head, the immutable revision is normally the
+// exact metadata object already validated by ParseHead. Check the entire
+// envelope and that the embedded bytes are one standalone JSON value:
+// a prefix alone could match a corrupt revision spilling into head fields.
+// Other encodings still use the ordinary revision parser.
+func exactIngressRevision(head, revision string) bool {
+	body, ok := strings.CutPrefix(head, `{"metadata":`)
+	if !ok {
+		return false
+	}
+	suffix, ok := strings.CutPrefix(body, revision)
+	return ok && suffix == `,"sequence":null,"orderMode":null,"deleted":false}` && json.Valid([]byte(revision))
 }

@@ -11,6 +11,7 @@ import (
 	"github.com/killerprojecte/HumanEngine/backend/internal/contract"
 	"github.com/killerprojecte/HumanEngine/backend/internal/experienceview"
 	"github.com/killerprojecte/HumanEngine/backend/internal/jsjson"
+	"github.com/killerprojecte/HumanEngine/backend/internal/memoryread"
 	"github.com/killerprojecte/HumanEngine/backend/internal/memoryworkspace"
 	"github.com/killerprojecte/HumanEngine/backend/internal/recovery"
 	"github.com/killerprojecte/HumanEngine/backend/internal/workingset"
@@ -43,9 +44,8 @@ func loadEpisodesFlags(r *assertions.Reader, schemas *contract.Schemas, scene, f
 	return flags, nil
 }
 
-// BindEpisodesAdminRead composes the source GET's legacy capture and synchronous
-// metadata refresh before a fresh, source-qualified publication. No model or
-// independent writer is introduced.
+// BindEpisodesAdminRead retains legacy capture and requalifies the detached
+// page immediately before publication. GET does not own workspace maintenance.
 func (s *Service) BindEpisodesAdminRead(publisher *recovery.ReadPublisher, schemas *contract.Schemas) (EpisodesAdminRead, error) {
 	publish, err := s.d.Commitments.BindPublishedCurrent(publisher, s.d.Assertions, s.d.Authority)
 	if err != nil {
@@ -63,7 +63,7 @@ func (s *Service) BindEpisodesAdminRead(publisher *recovery.ReadPublisher, schem
 			}
 			if initial.real && initial.enabled {
 				var err error
-				page, err = s.prepareEpisodes(ctx, *q, initial.commitments)
+				page, err = s.prepareAdminEpisodes(ctx, *q, initial.commitments)
 				if err != nil {
 					return true, err
 				}
@@ -121,13 +121,31 @@ type workspaceCandidates struct {
 	selections                        []workingset.Selection
 }
 
+func (input workspaceCandidates) episodePage(sceneID string) (*Object, error) {
+	return experienceview.Project(epObj("sceneId", sceneID, "simulation", false, "assertions", input.assertions,
+		"commitments", input.plans, "upstreamCoverage", epObj("assertions", input.assertionsCoverage, "commitments", input.plansCoverage)))
+}
+
+func (s *Service) prepareAdminEpisodes(ctx context.Context, q EpisodesQuery, allowPlans bool) (*Object, error) {
+	// Same authorized listing as List, without its global support cleanup.
+	// A selected v0 record still goes through capture's rechecked writer.
+	rows, err := s.read(ctx, s.d.Assertions, memoryread.Input{SceneID: q.SceneID})
+	if err != nil {
+		return nil, err
+	}
+	input, err := s.selectWorkspaceCandidates(ctx, q, true, allowPlans, nil, rows)
+	if err != nil {
+		return nil, err
+	}
+	return input.episodePage(q.SceneID)
+}
+
 func (s *Service) prepareEpisodes(ctx context.Context, q EpisodesQuery, allowPlans bool) (*Object, error) {
 	input, err := s.prepareWorkspaceCandidates(ctx, q, true, allowPlans, nil)
 	if err != nil {
 		return nil, err
 	}
-	page, err := experienceview.Project(epObj("sceneId", q.SceneID, "simulation", false, "assertions", input.assertions,
-		"commitments", input.plans, "upstreamCoverage", epObj("assertions", input.assertionsCoverage, "commitments", input.plansCoverage)))
+	page, err := input.episodePage(q.SceneID)
 	if err != nil {
 		return nil, err
 	}
@@ -135,11 +153,15 @@ func (s *Service) prepareEpisodes(ctx context.Context, q EpisodesQuery, allowPla
 }
 
 func (s *Service) prepareWorkspaceCandidates(ctx context.Context, q EpisodesQuery, experienceOnly, allowPlans bool, lifecycle *string) (out workspaceCandidates, err error) {
-	scene := Context{SceneID: q.SceneID}
-	candidates, err := s.List(ctx, scene, "")
+	candidates, err := s.List(ctx, Context{SceneID: q.SceneID}, "")
 	if err != nil {
 		return out, err
 	}
+	return s.selectWorkspaceCandidates(ctx, q, experienceOnly, allowPlans, lifecycle, candidates)
+}
+
+func (s *Service) selectWorkspaceCandidates(ctx context.Context, q EpisodesQuery, experienceOnly, allowPlans bool, lifecycle *string, candidates []*Object) (out workspaceCandidates, err error) {
+	scene := Context{SceneID: q.SceneID}
 	candidates = episodeCandidates(candidates, q, experienceOnly)
 	var compareErr error
 	sort.SliceStable(candidates, func(i, j int) bool {

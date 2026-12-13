@@ -213,21 +213,23 @@ func TestMemoryEpisodesActualSource(t *testing.T) {
 			t.Fatalf("workspace maintenance triggered during read: %q %v", body, err)
 		}
 	})
-
 }
 
-// The ordinary admin read must neither wait for the only writer nor consume
-// unrelated maintenance work. Legacy import is deliberately still a write.
+// A clean, versioned read should not wait for the only writer. Pending
+// invalidation and a selected v0 record still require the real writer.
 func TestEpisodeAdminColdWriter(t *testing.T) {
 	app, db := memoryDeleteApplication(t, "synthetic-token")
 	ctx := t.Context()
 	if err := app.Maintenance.CloseAndWait(ctx); err != nil {
 		t.Fatal(err)
 	}
-	appRequest(t, app, http.MethodPut, "/api/scenes/fresh", json.RawMessage(`{
-        "id":"fresh","adapterId":"fixture","accountId":"fixture","platformSceneId":"fresh",
-        "kind":"group","name":"Fixture","learningEnabled":false,"participationEnabled":false,
-        "proactiveEnabled":false,"memoryReadEnabled":true,"personalizationEnabled":true}`))
+	for _, id := range []string{"fresh", "foreign"} {
+		appRequest(t, app, http.MethodPut, "/api/scenes/"+id, map[string]any{
+			"id": id, "adapterId": "fixture", "accountId": "fixture", "platformSceneId": id,
+			"kind": "group", "name": "Fixture", "learningEnabled": true, "participationEnabled": false,
+			"proactiveEnabled": false, "memoryReadEnabled": true, "personalizationEnabled": true,
+		})
+	}
 	settings := appRequest(t, app, http.MethodGet, "/api/settings", nil).(*jsjson.Object)
 	_ = settings.Set("memoryEpisodesEnabled", true)
 	_ = settings.Set("memoryWorkingSetEnabled", true)
@@ -261,58 +263,57 @@ func TestEpisodeAdminColdWriter(t *testing.T) {
 		}
 		return
 	}
-	for _, scene := range []string{"", "foreign", "fresh"} {
-		name := "cold-clean"
-		if scene != "" {
-			name = "cold-unsupported-" + scene
+	t.Run("cold-clean", func(t *testing.T) {
+		before := workspace(t)
+		if before[0] != "[]" || before[1] == "[]" {
+			t.Fatal("expected genuine pending metadata")
 		}
-		t.Run(name, func(t *testing.T) {
-			if scene != "" {
-				id := "unsupported-" + scene
-				if _, err := db.Exec(`INSERT INTO memories(id,scope_key,person_id,content,fingerprint,value)
-                    VALUES (?,?,'authorized','unqualified',?,json_object('id',?,'scope',json_object('kind','scene','sceneId',?,'personId','authorized'),'origin','learned','lineageStatus','verified','status','active','kind','experience','content','unqualified','sources',json_array(),'learnedAt','2026-01-02T00:00:00.000Z'))`, id, "scene:"+scene, id, id, scene); err != nil {
-					t.Fatal(err)
-				}
-				defer func() {
-					if _, err := db.Exec("DELETE FROM memories WHERE id=?", id); err != nil {
-						t.Error(err)
-					}
-				}()
+		func() {
+			conn, err := db.Conn(t.Context())
+			if err != nil {
+				t.Fatal(err)
 			}
-			before := workspace(t)
-			if before[0] != "[]" || before[1] == "[]" {
-				t.Fatal("expected genuine pending metadata")
+			defer conn.Close()
+			if _, err = conn.ExecContext(t.Context(), "BEGIN IMMEDIATE"); err != nil {
+				t.Fatal(err)
 			}
-			func() {
-				conn, err := db.Conn(t.Context())
-				if err != nil {
-					t.Fatal(err)
-				}
-				defer conn.Close()
-				if _, err = conn.ExecContext(t.Context(), "BEGIN IMMEDIATE"); err != nil {
-					t.Fatal(err)
-				}
-				defer conn.ExecContext(context.Background(), "ROLLBACK")
-				request, cancel := context.WithTimeout(t.Context(), 900*time.Millisecond)
-				defer cancel()
-				start := time.Now()
-				out := get(request, "authorized")
-				t.Logf("elapsed=%s context=%v bodyBytes=%d", time.Since(start), request.Err(), out.Body.Len())
-				var response struct {
-					Enabled bool
-					Items   []struct{ Record struct{ ID, Content string } }
-				}
-				if request.Err() != nil || out.Code != http.StatusOK || json.Unmarshal(out.Body.Bytes(), &response) != nil ||
-					!response.Enabled || len(response.Items) != 1 || response.Items[0].Record.ID != field(record, "id") ||
-					response.Items[0].Record.Content != want || strings.Contains(out.Body.String(), "unqualified") {
-					t.Errorf("writer held: %d %s", out.Code, out.Body)
-				}
-			}()
-			if after := workspace(t); after != before {
-				t.Fatal("GET mutated workspace jobs or items")
+			defer conn.ExecContext(context.Background(), "ROLLBACK")
+			request, cancel := context.WithTimeout(t.Context(), 900*time.Millisecond)
+			defer cancel()
+			start := time.Now()
+			out := get(request, "authorized")
+			t.Logf("elapsed=%s context=%v bodyBytes=%d", time.Since(start), request.Err(), out.Body.Len())
+			var response struct {
+				Enabled bool
+				Items   []struct{ Record struct{ ID, Content string } }
 			}
-			t.Log("workspace unchanged: no items, pending jobs identical")
-		})
+			if request.Err() != nil || out.Code != http.StatusOK || json.Unmarshal(out.Body.Bytes(), &response) != nil ||
+				!response.Enabled || len(response.Items) != 1 || response.Items[0].Record.ID != field(record, "id") ||
+				response.Items[0].Record.Content != want {
+				t.Errorf("writer held: %d %s", out.Code, out.Body)
+			}
+		}()
+		if after := workspace(t); after != before {
+			t.Fatal("GET mutated workspace jobs or items")
+		}
+		t.Log("workspace unchanged: no items, pending jobs identical")
+	})
+
+	waitingForWriter := func(t *testing.T, request context.Context, person string) <-chan *httptest.ResponseRecorder {
+		t.Helper()
+		before := db.Stats().WaitCount
+		done := make(chan *httptest.ResponseRecorder, 1)
+		go func() { done <- get(request, person) }()
+		for db.Stats().WaitCount == before {
+			select {
+			case out := <-done:
+				t.Fatalf("expected writer wait: %d %s", out.Code, out.Body)
+			case <-request.Done():
+				t.Fatal(request.Err())
+			case <-time.After(time.Millisecond):
+			}
+		}
+		return done
 	}
 
 	// Make the old version visible to the read snapshot, then change the body
@@ -334,18 +335,7 @@ func TestEpisodeAdminColdWriter(t *testing.T) {
 		if _, err = tx.Exec(`UPDATE memories SET content='after', value=json_set(value,'$.content','after') WHERE id='legacy'`); err != nil {
 			t.Fatal(err)
 		}
-		before := db.Stats().WaitCount
-		done := make(chan *httptest.ResponseRecorder, 1)
-		go func() { done <- get(request, "legacy-person") }()
-		for db.Stats().WaitCount == before {
-			select {
-			case out := <-done:
-				t.Fatalf("legacy import did not wait for writer: %d %s", out.Code, out.Body)
-			case <-request.Done():
-				t.Fatal(request.Err())
-			case <-time.After(time.Millisecond):
-			}
-		}
+		done := waitingForWriter(t, request, "legacy-person")
 		if err = tx.Commit(); err != nil {
 			t.Fatal(err)
 		}
@@ -366,4 +356,89 @@ func TestEpisodeAdminColdWriter(t *testing.T) {
 		}
 		t.Log("committed mid-read edit: old value neither exposed nor imported; fresh read imported edited body at version 1")
 	})
+
+	// B depends on A but has an independent second proof. When A loses
+	// support, purging B's history changes its epoch, invalidating C's
+	// reference. A per-record qualification alone would still return C.
+	for _, scene := range []string{"foreign", "fresh"} {
+		t.Run("pending-cascade-"+scene, func(t *testing.T) {
+			save := func(message, content, parent string) string {
+				t.Helper()
+				source := memoryToolObject("sceneId", scene, "messageId", message, "senderId", "linked")
+				evidence := source.Clone()
+				_ = evidence.Set("available", true)
+				_ = evidence.Set("isBot", false)
+				in := memoryToolObject("sceneId", scene, "simulation", false, "provenance", "source-only",
+					"sourceEvidence", []any{evidence})
+				if parent != "" {
+					var v, epoch int
+					if err := db.QueryRow("SELECT version,deletion_epoch FROM memory_assertion_state WHERE assertion_id=?", parent).Scan(&v, &epoch); err != nil {
+						t.Fatal(err)
+					}
+					_ = in.Set("provenance", "contextual")
+					_ = in.Set("dependencyMemoryIds", []any{parent})
+					_ = in.Set("dependencyParentReferences", []any{memoryToolObject("id", parent, "version", float64(v), "deletionEpoch", float64(epoch))})
+				}
+				input := memoryToolObject("kind", "experience", "content", content,
+					"subject", memoryToolObject("kind", "self", "sourceMessageId", message), "sources", []any{source})
+				result, err := app.Semantic.Memory.Propose(t.Context(), in, input, memoryservice.ProposalOptions{})
+				if err != nil || result.Status != "saved" {
+					t.Fatalf("proposal %s: %+v %v", message, result, err)
+				}
+				return field(result.Memory, "id").(string)
+			}
+			a := save("one", "root-A", "")
+			b := save("two", "surviving-B", a)
+			if save("three", "surviving-B", "") != b {
+				t.Fatal("alternative proof did not merge")
+			}
+			save("four", "bound-C", b)
+			person, expectedID, expectedBody := "authorized", field(record, "id").(string), want
+			if scene == "fresh" {
+				person, expectedID, expectedBody = "linked", b, "surviving-B"
+				if out := get(t.Context(), person); out.Code != http.StatusOK || !strings.Contains(out.Body.String(), `"content":"bound-C"`) {
+					t.Fatalf("missing pre-recall child: %d %s", out.Code, out.Body)
+				}
+			}
+			// Simulate a legacy pending tombstone, not the current atomic Recall.
+			if _, err := db.Exec("INSERT INTO recall_tombstones VALUES(?, 'one', '2026-10-28T12:00:00.000Z')", scene); err != nil {
+				t.Fatal(err)
+			}
+			request, cancel := context.WithTimeout(t.Context(), 4*time.Second)
+			defer cancel()
+			tx, err := db.BeginTx(request, nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer tx.Rollback()
+			if _, err = tx.Exec("UPDATE memories SET content=content WHERE id=?", a); err != nil {
+				t.Fatal(err)
+			}
+			start := time.Now()
+			done := waitingForWriter(t, request, person)
+			if err = tx.Rollback(); err != nil {
+				t.Fatal(err)
+			}
+			out := <-done
+			var response struct {
+				Enabled bool
+				Items   []struct{ Record struct{ ID, Content string } }
+			}
+			if request.Err() != nil || out.Code != http.StatusOK || json.Unmarshal(out.Body.Bytes(), &response) != nil ||
+				!response.Enabled || len(response.Items) != 1 || response.Items[0].Record.ID != expectedID || response.Items[0].Record.Content != expectedBody {
+				t.Fatalf("cleanup not respected: %v %d %s", request.Err(), out.Code, out.Body)
+			}
+			var version, epoch int
+			if err := db.QueryRow("SELECT version,deletion_epoch FROM memory_assertion_state WHERE assertion_id=?", b).Scan(&version, &epoch); err != nil || version != 3 || epoch != 1 {
+				t.Fatalf("expected B v3 epoch1 after purge, got v%d epoch%d %v", version, epoch, err)
+			}
+			t.Logf("waited for cleanup, writer released: %v, B v%d epoch%d, returned %s", time.Since(start), version, epoch, expectedBody)
+			// The cascade itself can leave C pending after its parent epoch
+			// changes. Don't let that cause the next case's writer wait.
+			if err := app.Semantic.Memory.RefreshSupport(t.Context()); err != nil {
+				t.Fatal(err)
+			}
+		})
+	}
+
 }

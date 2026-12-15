@@ -20,6 +20,11 @@ type RelationsQuery struct {
 // scene-local names in one authority snapshot.
 func (a *AdminRead) PublishRelations(ctx context.Context, q *RelationsQuery, schemas *contract.Schemas, emit func(int, []byte) error) (bool, error) {
 	status := http.StatusOK
+	if q != nil {
+		if real, err := a.refreshRealSceneSupport(ctx, q.SceneID); err != nil {
+			return real, err
+		}
+	}
 	return a.publishBody(ctx, func(r *assertions.Reader) ([]byte, error) {
 		if q == nil {
 			status = http.StatusBadRequest

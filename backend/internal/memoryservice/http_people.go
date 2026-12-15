@@ -25,10 +25,30 @@ func realPeopleScene(r *assertions.Reader, sceneID string) (bool, error) {
 	return kind == "group" || kind == "private", err
 }
 
+// refreshRealSceneSupport keeps pending legacy dependency invalidations out
+// of ranked reads. The final publication still rechecks scene admission.
+func (a *AdminRead) refreshRealSceneSupport(ctx context.Context, scene string) (bool, error) {
+	var real bool
+	if err := a.memory.readAssertions(ctx, a.memory.d.Assertions, func(r *assertions.Reader) (err error) {
+		real, err = realPeopleScene(r, scene)
+		return err
+	}); err != nil {
+		return false, err
+	}
+	if !real {
+		return false, nil
+	}
+	return true, a.memory.RefreshSupport(ctx)
+}
+
 // PublishPeople qualifies records and their proofs in the requested scene.
-// Refreshing the global support lifecycle is a separate writer operation.
 func (a *AdminRead) PublishPeople(ctx context.Context, q *PeopleQuery, emit func(int, []byte) error) (bool, error) {
 	status := http.StatusOK
+	if q != nil {
+		if _, err := a.refreshRealSceneSupport(ctx, q.SceneID); err != nil {
+			return false, err
+		}
+	}
 	started := false
 	err := a.prepared(ctx, func(r *assertions.Reader) ([]byte, error) {
 		started = true

@@ -42,6 +42,9 @@ func (s *Service) BindWorkingSetAdminRead(publisher *recovery.ReadPublisher, sch
 				return false, err
 			}
 			if initial.real && initial.enabled {
+				if err := s.RefreshSupport(ctx); err != nil {
+					return true, err
+				}
 				open := "open"
 				var err error
 				candidates, err = s.prepareWorkspaceCandidates(ctx, q.EpisodesQuery, false, initial.commitments, &open, false)

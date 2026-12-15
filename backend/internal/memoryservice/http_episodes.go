@@ -44,8 +44,8 @@ func loadEpisodesFlags(r *assertions.Reader, schemas *contract.Schemas, scene, f
 	return flags, nil
 }
 
-// BindEpisodesAdminRead projects current evidence, independently of working-set
-// maintenance. Publication still verifies every selected revision.
+// BindEpisodesAdminRead retains support cleanup and projects current evidence
+// without warming the working set. Publication verifies each selected revision.
 func (s *Service) BindEpisodesAdminRead(publisher *recovery.ReadPublisher, schemas *contract.Schemas) (EpisodesAdminRead, error) {
 	publish, err := s.d.Commitments.BindPreparedCurrent(publisher, s.d.Assertions, s.d.Authority)
 	if err != nil {
@@ -62,6 +62,9 @@ func (s *Service) BindEpisodesAdminRead(publisher *recovery.ReadPublisher, schem
 				return false, err
 			}
 			if initial.real && initial.enabled {
+				if err := s.RefreshSupport(ctx); err != nil {
+					return true, err
+				}
 				var err error
 				page, err = s.prepareEpisodes(ctx, *q, initial.commitments, false)
 				if err != nil {

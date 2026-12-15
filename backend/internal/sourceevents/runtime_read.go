@@ -19,6 +19,7 @@ func (a *RuntimeAuthority) WithReadPublisher(reader *recovery.ReadPublisher) *Ru
 	reads := *a.runtimeReads
 	reads.reader = reader
 	bound.runtimeReads = &reads
+	bound.routing = a.routing.WithReadPublisher(reader)
 	return &bound
 }
 

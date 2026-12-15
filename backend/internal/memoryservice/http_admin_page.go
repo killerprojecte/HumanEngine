@@ -40,6 +40,10 @@ func (a *AdminRead) PublishPage(ctx context.Context, q *AdminPageQuery, emit fun
 		if localeErr != nil {
 			return nil, localeErr
 		}
+		if q.Scene == "all" && q.Kind == "all" && q.Status == "all" &&
+			jsstring.Trim(q.Q) == "" && jsstring.Trim(q.Person) == "" {
+			return a.adminTypedPage(r, *q, locale)
+		}
 		records, err := adminRecords(r)
 		if err != nil {
 			return nil, err
@@ -129,9 +133,13 @@ func (a *AdminRead) adminPage(r *assertions.Reader, records []any, q AdminPageQu
 	for _, selected := range matching[start:min(start+q.Limit, count)] {
 		items = append(items, selected.record)
 	}
+	return a.finishAdminPage(r, q, records, items, facets, len(records), count, page)
+}
+
+func (a *AdminRead) finishAdminPage(r *assertions.Reader, q AdminPageQuery, records, items, facets []any, total, count, page int) ([]byte, error) {
 	result, _ := jsjson.NewObject(
 		jsjson.Member{Key: "items", Value: items},
-		jsjson.Member{Key: "total", Value: float64(len(records))},
+		jsjson.Member{Key: "total", Value: float64(total)},
 		jsjson.Member{Key: "matched", Value: float64(count)},
 		jsjson.Member{Key: "page", Value: float64(page)},
 		jsjson.Member{Key: "limit", Value: float64(q.Limit)},
@@ -154,6 +162,8 @@ func (a *AdminRead) pageLabels(r *assertions.Reader, records, items []any) ([]an
 	type scenePeople struct {
 		wanted map[string]bool
 		ids    []string
+		probe  []string
+		probed map[string]int
 	}
 	groups := map[string]*scenePeople{}
 	scenes := []string{}
@@ -164,7 +174,7 @@ func (a *AdminRead) pageLabels(r *assertions.Reader, records, items []any) ([]an
 			continue
 		}
 		if groups[scene] == nil {
-			groups[scene] = &scenePeople{wanted: map[string]bool{}}
+			groups[scene] = &scenePeople{wanted: map[string]bool{}, probed: map[string]int{}}
 			scenes = append(scenes, scene)
 		}
 		groups[scene].wanted[person] = true
@@ -177,8 +187,16 @@ func (a *AdminRead) pageLabels(r *assertions.Reader, records, items []any) ([]an
 		record := row.(*Object)
 		scope := object(value(record, "scope"))
 		group := groups[text(scope, "sceneId")]
-		if group != nil && text(scope, "kind") == "scene" && group.wanted[text(scope, "personId")] {
-			group.ids = append(group.ids, text(record, "id"))
+		person := text(scope, "personId")
+		if group != nil && text(scope, "kind") == "scene" && group.wanted[person] {
+			id := text(record, "id")
+			group.ids = append(group.ids, id)
+			// adminRecords and List share newest-row-first storage order.
+			// A few witnesses are sufficient only if every person is proven.
+			if group.probed[person] < 4 {
+				group.probed[person]++
+				group.probe = append(group.probe, id)
+			}
 		}
 	}
 	read, err := memoryread.New(r, a.memory.d.Authority)
@@ -194,9 +212,26 @@ func (a *AdminRead) pageLabels(r *assertions.Reader, records, items []any) ([]an
 			continue
 		}
 		group := groups[scene]
-		visible, err := read.List(memoryread.Input{SceneID: scene, SceneOnly: true, IDs: group.ids})
+		input := memoryread.Input{SceneID: scene, SceneOnly: true, IDs: group.probe}
+		visible, err := read.List(input)
 		if err != nil {
 			return nil, err
+		}
+		if len(group.probe) != len(group.ids) {
+			proven := make(map[string]bool, len(group.wanted))
+			for _, row := range visible {
+				person := text(peopleScope(row, scene), "personId")
+				if group.wanted[person] {
+					proven[person] = true
+				}
+			}
+			if len(proven) != len(group.wanted) {
+				input.IDs = group.ids
+				visible, err = read.List(input)
+				if err != nil {
+					return nil, err
+				}
+			}
 		}
 		names := peopleNames{r, scene, map[string]string{}}
 		for _, row := range visible {

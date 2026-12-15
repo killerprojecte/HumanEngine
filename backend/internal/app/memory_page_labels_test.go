@@ -31,6 +31,13 @@ func TestAdminPageLabelsUseOnlyVisibleCurrentScenePeople(t *testing.T) {
 	add("a", "shared", "offpage", "active", old)
 	add("a", "other", "other", "active", old)
 	add("a", "shared", "visible-inactive", "invalidated", old)
+	// The only current witness is older than the positive probe window.
+	// These private newer rows must not hide the last current witness or
+	// authorize its name after that witness disappears.
+	add("a", "shared", "a-shadow-1", "invalidated", old)
+	add("a", "shared", "a-shadow-2", "invalidated", old)
+	add("a", "shared", "a-shadow-3", "active", "2099-01-01")
+	add("a", "shared", "a-shadow-4", "invalidated", old)
 	add("b", "shared", "visible-other", "active", old)
 	add("b", "shared", "visible-duplicate", "active", old)
 	add("b", "future", "visible-future", "active", "2099-01-01")

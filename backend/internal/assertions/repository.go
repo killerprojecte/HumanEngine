@@ -257,3 +257,26 @@ func (r *Repository) Write(record *Object) error {
 	}
 	return nil
 }
+
+// WalkAdminValues visits the original rows in the same physical order as All.
+// It shares the permission-checked native read and will not expose its cursor.
+func (r *Reader) WalkAdminValues(visit func(string) error) (err error) {
+	if err = r.ready(); err != nil {
+		return
+	}
+	rows, err := r.query("SELECT value FROM memories ORDER BY rowid DESC")
+	if err != nil {
+		return
+	}
+	defer func() { err = errors.Join(err, rows.Close()) }()
+	for rows.Next() {
+		var raw string
+		if err = rows.Scan(&raw); err != nil {
+			return
+		}
+		if err = visit(raw); err != nil {
+			return
+		}
+	}
+	return rows.Err()
+}

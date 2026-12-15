@@ -9,6 +9,16 @@ import (
 	"github.com/killerprojecte/HumanEngine/backend/internal/assertions"
 )
 
+type revisionCountingStatement struct {
+	assertions.PreparedRead
+	reads *int
+}
+
+func (s revisionCountingStatement) Query(args ...any) (assertions.Rows, error) {
+	*s.reads++
+	return s.PreparedRead.Query(args...)
+}
+
 // Each 96-row page sees a different subset of 256 parents. Reusing a
 // parent must not change which readiness callback fails or the next
 // analysis's view of the parent, epoch, revision or tombstone.
@@ -55,7 +65,17 @@ func TestSupportParentsStayInsideOneAnalysis(t *testing.T) {
 			revReads++
 		}
 		return tx.Query(q, args...)
-	}, func(q string) (assertions.PreparedRead, error) { s, e := tx.Prepare(q); return analysisStatement{s}, e })
+	}, func(q string) (assertions.PreparedRead, error) {
+		s, e := tx.Prepare(q)
+		if e != nil {
+			return nil, e
+		}
+		statement := analysisStatement{s}
+		if strings.Contains(q, "FROM memory_assertion_revisions") {
+			return revisionCountingStatement{statement, &revReads}, nil
+		}
+		return statement, nil
+	})
 	if e != nil {
 		t.Fatal(e)
 	}

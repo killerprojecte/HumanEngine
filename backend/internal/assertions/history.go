@@ -29,9 +29,16 @@ func safe(v any, min float64) bool {
 	return ok && !math.IsNaN(n) && !math.IsInf(n, 0) && n >= min && n <= 9007199254740991 && math.Trunc(n) == n
 }
 func digest(s string) string { b := sha256.Sum256([]byte(s)); return fmt.Sprintf("%x", b) }
+
+// These two fixed history queries share the existing short-lived support SQL
+// capability. Only their compiled statements are reused; every lookup still
+// reads and validates fresh, typed SQLite values in its owning snapshot.
+const historyStateSQL = "SELECT version,deletion_epoch,deleted FROM memory_assertion_state WHERE assertion_id=?"
+const historyRevisionSQL = "SELECT value FROM memory_assertion_revisions WHERE assertion_id=? AND version=? AND scope_key=? AND value IS NOT NULL"
+
 func (r *Reader) State(id string) (state State, err error) {
 	var deleted int
-	_, err = r.one("SELECT version,deletion_epoch,deleted FROM memory_assertion_state WHERE assertion_id=?", []any{id}, &state.Version, &state.DeletionEpoch, &deleted)
+	_, err = r.supportOne(historyStateSQL, id, &state.Version, &state.DeletionEpoch, &deleted)
 	state.Deleted = deleted != 0
 	return
 }
@@ -73,7 +80,7 @@ func (r *Reader) revisionSized(id string, version float64, key string, size *int
 		return nil, e
 	}
 	var raw string
-	found, e := r.one("SELECT value FROM memory_assertion_revisions WHERE assertion_id=? AND version=? AND scope_key=? AND value IS NOT NULL", []any{id, int64(version), key}, &raw)
+	found, e := r.preparedOne(historyRevisionSQL, []any{id, int64(version), key}, &raw)
 	if e != nil || !found {
 		return nil, e
 	}

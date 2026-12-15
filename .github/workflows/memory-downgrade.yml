@@ -1,0 +1,60 @@
+name: Memory downgrade
+on:
+  pull_request:
+    branches: [master]
+    paths:
+      - 'backend/**'
+      - 'Dockerfile'
+      - 'package-lock.json'
+      - '.github/workflows/memory-downgrade.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: memory-downgrade-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  first-read:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      - name: Build production and disposable seeder locally (no push)
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          options=(--platform linux/amd64 --load --build-arg SOURCE_REVISION="$GITHUB_SHA")
+          docker buildx build "${options[@]}" -t he-memory:candidate .
+          # The test binary and synthetic seed never enter the runtime image.
+          cat Dockerfile - <<'EOF' | docker buildx build "${options[@]}" -t he-memory:seed --target memory-seed -f - .
+
+          FROM build AS memory-seed-build
+          WORKDIR /src/backend
+          RUN . .native-build/icu/env.sh && make wasm && go test -c \
+            -tags sqlite_fts5,humanengine_icu,bundled_wasm,memory_downgrade_fixture \
+            -o /out/memory.seed ./internal/app
+          FROM runtime AS memory-seed
+          COPY --from=memory-seed-build /out/memory.seed /opt/seed/memory.seed
+          COPY --from=build /src/node_modules/sqlite-vec-linux-x64/vec0.so /opt/seed/node_modules/sqlite-vec-linux-x64/vec0.so
+          COPY --from=build /src/backend/internal/app/testdata/application.mjs /opt/seed/testdata/application.mjs
+          ENV REQUIRE_ICU=1 HE_SOURCE_ROOT=/opt/seed HE_IMAGE_LIBRARY=/opt/humanengine/lib/libvips-cpp.so.8.18.7 HE_MEMORY_ROLLBACK_ROOT=/app
+          WORKDIR /opt/seed
+          ENTRYPOINT ["/opt/seed/memory.seed","-test.run=^TestSeedMemoryDowngrade$"]
+          CMD []
+          EOF
+      - name: Check first reads after signed recall on both released images
+        run: |
+          python3 backend/packaging/runtime-preview/memory_downgrade.py \
+            --go-image he-memory:candidate --go-revision "$GITHUB_SHA" \
+            --seed-image he-memory:seed --evidence "$RUNNER_TEMP/memory-downgrade.json"
+      - name: Summarize synthetic receipts
+        if: always()
+        run: |
+          if test -f "$RUNNER_TEMP/memory-downgrade.json"; then
+            echo '### Memory downgrade' >> "$GITHUB_STEP_SUMMARY"
+            sed 's/^/    /' "$RUNNER_TEMP/memory-downgrade.json" >> "$GITHUB_STEP_SUMMARY"
+          fi

@@ -36,9 +36,16 @@ func digest(s string) string { b := sha256.Sum256([]byte(s)); return fmt.Sprintf
 const historyStateSQL = "SELECT version,deletion_epoch,deleted FROM memory_assertion_state WHERE assertion_id=?"
 const historyRevisionSQL = "SELECT value FROM memory_assertion_revisions WHERE assertion_id=? AND version=? AND scope_key=? AND value IS NOT NULL"
 
+func (r *Reader) historyOne(query string, args []any, dest ...any) (bool, error) {
+	if r.prepareHistory {
+		return r.preparedOne(query, args, dest...)
+	}
+	return r.one(query, args, dest...)
+}
+
 func (r *Reader) State(id string) (state State, err error) {
 	var deleted int
-	_, err = r.supportOne(historyStateSQL, id, &state.Version, &state.DeletionEpoch, &deleted)
+	_, err = r.historyOne(historyStateSQL, []any{id}, &state.Version, &state.DeletionEpoch, &deleted)
 	state.Deleted = deleted != 0
 	return
 }
@@ -80,7 +87,7 @@ func (r *Reader) revisionSized(id string, version float64, key string, size *int
 		return nil, e
 	}
 	var raw string
-	found, e := r.preparedOne(historyRevisionSQL, []any{id, int64(version), key}, &raw)
+	found, e := r.historyOne(historyRevisionSQL, []any{id, int64(version), key}, &raw)
 	if e != nil || !found {
 		return nil, e
 	}

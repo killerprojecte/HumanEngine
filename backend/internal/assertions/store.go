@@ -37,16 +37,19 @@ type Store struct {
 	options      Options
 }
 type Reader struct {
-	clock         *PeopleClock
-	guardClock    func(func(float64, bool) bool) error
-	query         func(string, ...any) (Rows, error)
-	ready         func() error
-	check         func() error
-	prepare       func(string) (preparedRead, error)
-	supportReads  *supportReadScope
-	pinnedRead    bool
-	splitRanks    bool
-	stableSupport func(func(*Reader) error) (bool, error)
+	clock        *PeopleClock
+	guardClock   func(func(float64, bool) bool) error
+	query        func(string, ...any) (Rows, error)
+	ready        func() error
+	check        func() error
+	prepare      func(string) (preparedRead, error)
+	supportReads *supportReadScope
+	pinnedRead   bool
+	splitRanks   bool
+	// Generic borrowed readers can prepare only a restricted SQL catalog.
+	// History opt-in is reserved for the native owner and its pure projection.
+	prepareHistory bool
+	stableSupport  func(func(*Reader) error) (bool, error)
 }
 
 func New(main *sql.DB, authority *recovery.Authority, options Options) (*Store, error) {
@@ -163,7 +166,8 @@ func (s *Store) reader() *Reader {
 		}
 		return s.session.Query(q, bind(args)...)
 	}}
-	if s.session != nil && s.maintenance == nil && s.options.AssertReady == nil {
+	r.prepareHistory = s.session != nil && s.maintenance == nil
+	if r.prepareHistory && s.options.AssertReady == nil {
 		r.stableSupport = func(analyze func(*Reader) error) (bool, error) {
 			return s.session.WithStableSupportRead(func(scope *recovery.WorkingSetReadSession) error {
 				// Keep the ordinary support input adapters. Only the
@@ -180,6 +184,7 @@ func (s *Store) reader() *Reader {
 				if err != nil {
 					return err
 				}
+				reader.prepareHistory = true
 				return analyze(reader)
 			})
 		}

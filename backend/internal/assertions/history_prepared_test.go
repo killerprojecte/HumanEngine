@@ -59,3 +59,51 @@ func TestScopedHistoryStatementsReadFreshValues(t *testing.T) {
 		t.Fatalf("scoped query escaped its original owner: %v", e)
 	}
 }
+
+// Runtime exposure shares a borrowed Reader with a deliberately restricted
+// native SQL catalog. Scoped history must still use its ordinary exact query.
+func TestScopedBorrowedHistoryKeepsNarrowPreparedCatalog(t *testing.T) {
+	f := newFixture(t)
+	ctx := t.Context()
+	err := f.store.Transaction(ctx, func(s *Store) error {
+		if _, e := s.Append(fixtureInput(t, 0)); e != nil {
+			return e
+		}
+		owner := s.reader()
+		var historyQueries, supportPrepares int
+		borrowed, e := BorrowReadScope(owner.check, owner.ready, func(q string, args ...any) (Rows, error) {
+			if q == historyStateSQL || q == historyRevisionSQL {
+				historyQueries++
+			}
+			return owner.query(q, args...)
+		}, func(q string) (PreparedRead, error) {
+			if q != supportRecordSQL && q != supportProofSQL {
+				return nil, errors.New("test_runtime_prepared_catalog")
+			}
+			supportPrepares++
+			return owner.prepare(q)
+		})
+		if e != nil {
+			return e
+		}
+		e = borrowed.WithSupportReadStatements(func(r *Reader) error {
+			state, e := r.State("assertion")
+			if e != nil || state.Version != 1 {
+				t.Fatalf("borrowed State: %+v %v", state, e)
+			}
+			rev, e := r.Revision("assertion", 1, "scene:scene")
+			if e != nil || get(get(rev, "record"), "content") != "Synthetic 0" {
+				t.Fatalf("borrowed Revision: %v %v", rev, e)
+			}
+			_, e = r.Proofs("assertion")
+			return e
+		})
+		if e == nil && (historyQueries != 3 || supportPrepares != 1) {
+			t.Fatalf("native catalog calls: ordinary history %d, prepared support %d", historyQueries, supportPrepares)
+		}
+		return e
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+}

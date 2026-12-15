@@ -82,6 +82,18 @@ func (r *Reader) WithSupportReadStatements(fn func(*Reader) error) (err error) {
 	return fn(&child)
 }
 
+// WithStableSupportRead is solely for tentative pure provenance. The
+// caller must discard any computed result if the enclosing check fails.
+func (r *Reader) WithStableSupportRead(analyze func(*Reader) error) (bool, error) {
+	if err := r.check(); err != nil {
+		return false, err
+	}
+	if r.stableSupport == nil {
+		return false, nil
+	}
+	return r.stableSupport(analyze)
+}
+
 func (scope *supportReadScope) clear() (err error) {
 	for key, handle := range scope.handles {
 		delete(scope.handles, key)

@@ -242,7 +242,11 @@ func (s *WriteSession) saveGate(raw *jsjson.Object) (err error) {
 	_, err = s.conn.ExecContext(s.ctx, "INSERT INTO main.recovery_gate VALUES(1,?) ON CONFLICT(id) DO UPDATE SET value=excluded.value", text)
 	return s.after(err)
 }
-func (s *WriteSession) ready(g Gate) (err error) {
+func (s *WriteSession) ready(g Gate) error { return s.readySnapshot(g, nil) }
+
+// readySnapshot has the same independent-ledger checks as ready. An optional
+// witness captures only the exact, already audited sidecar generation.
+func (s *WriteSession) readySnapshot(g Gate, observation *readyObservation) (err error) {
 	a := s.authority
 	if err = a.mu.LockContext(s.ctx); err != nil {
 		return err
@@ -267,6 +271,9 @@ func (s *WriteSession) ready(g Gate) (err error) {
 	head, err := s.readiness.head(s.ctx, a)
 	if err == nil && head != g.Head {
 		err = errors.New("recovery_authority_head_changed")
+	}
+	if err == nil && observation != nil {
+		*observation = readyObservation{a.stamp, a.scans}
 	}
 	return err
 }

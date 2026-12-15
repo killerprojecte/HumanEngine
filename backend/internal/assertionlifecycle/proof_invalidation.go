@@ -8,6 +8,7 @@ import (
 
 	"github.com/killerprojecte/HumanEngine/backend/internal/assertionauthority"
 	"github.com/killerprojecte/HumanEngine/backend/internal/assertions"
+	"github.com/killerprojecte/HumanEngine/backend/internal/recovery"
 )
 
 type Object = assertions.Object
@@ -297,27 +298,38 @@ func (p *ProofInvalidation) InvalidateLegacyDependents(id string) error {
 // Unsupported checks one borrowed authority snapshot without writing. The
 // caller must re-run this analysis in the writer before applying any cleanup.
 func Unsupported(r *assertions.Reader, options assertionauthority.Options) (out []*Object, err error) {
-	err = r.WithSupportReadStatements(func(r *assertions.Reader) error {
-		candidates, e := r.SupportRefreshCandidates()
-		if e != nil || len(candidates) == 0 {
-			return e
-		}
-		authority, e := assertionauthority.New(r, options)
-		if e != nil {
-			return e
-		}
-		available, e := authority.AnalyzeSupported(candidates)
-		if e != nil {
-			return e
-		}
-		for i, record := range candidates {
-			if !available[i] {
-				out = append(out, record)
+	var provisional []*Object
+	analyze := func(r *assertions.Reader) error {
+		provisional = nil
+		return r.WithSupportReadStatements(func(r *assertions.Reader) error {
+			candidates, e := r.SupportRefreshCandidates()
+			if e != nil || len(candidates) == 0 {
+				return e
 			}
-		}
-		return nil
-	})
-	return
+			authority, e := assertionauthority.New(r, options)
+			if e != nil {
+				return e
+			}
+			available, e := authority.AnalyzeSupported(candidates)
+			if e != nil {
+				return e
+			}
+			for i, record := range candidates {
+				if !available[i] {
+					provisional = append(provisional, record)
+				}
+			}
+			return nil
+		})
+	}
+	used, err := r.WithStableSupportRead(analyze)
+	if (err == nil && !used) || errors.Is(err, recovery.ErrSupportReadWindowChanged) {
+		err = analyze(r)
+	}
+	if err != nil {
+		return nil, err
+	}
+	return provisional, nil
 }
 
 // RefreshSupport must run inside the caller's revision transaction. Complete

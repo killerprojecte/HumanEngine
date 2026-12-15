@@ -37,15 +37,16 @@ type Store struct {
 	options      Options
 }
 type Reader struct {
-	clock        *PeopleClock
-	guardClock   func(func(float64, bool) bool) error
-	query        func(string, ...any) (Rows, error)
-	ready        func() error
-	check        func() error
-	prepare      func(string) (preparedRead, error)
-	supportReads *supportReadScope
-	pinnedRead   bool
-	splitRanks   bool
+	clock         *PeopleClock
+	guardClock    func(func(float64, bool) bool) error
+	query         func(string, ...any) (Rows, error)
+	ready         func() error
+	check         func() error
+	prepare       func(string) (preparedRead, error)
+	supportReads  *supportReadScope
+	pinnedRead    bool
+	splitRanks    bool
+	stableSupport func(func(*Reader) error) (bool, error)
 }
 
 func New(main *sql.DB, authority *recovery.Authority, options Options) (*Store, error) {
@@ -137,7 +138,7 @@ func (s *Store) Initialize(ctx context.Context) error {
 	})
 }
 func (s *Store) reader() *Reader {
-	return &Reader{ready: s.ready, check: s.requireTransaction, prepare: func(q string) (preparedRead, error) {
+	r := &Reader{ready: s.ready, check: s.requireTransaction, prepare: func(q string) (preparedRead, error) {
 		if e := s.requireTransaction(); e != nil {
 			return nil, e
 		}
@@ -162,6 +163,28 @@ func (s *Store) reader() *Reader {
 		}
 		return s.session.Query(q, bind(args)...)
 	}}
+	if s.session != nil && s.maintenance == nil && s.options.AssertReady == nil {
+		r.stableSupport = func(analyze func(*Reader) error) (bool, error) {
+			return s.session.WithStableSupportRead(func(scope *recovery.WorkingSetReadSession) error {
+				// Keep the ordinary support input adapters. Only the
+				// physical read/ready capability has been borrowed.
+				reader, err := s.BorrowReader(scope.CheckScope, func(q string, args ...any) (Rows, error) {
+					return scope.Query(q, args...)
+				}, func(q string) (PreparedRead, error) {
+					stmt, err := scope.PrepareQuery(q)
+					if err != nil {
+						return nil, err
+					}
+					return preparedProjectionStatement{stmt}, nil
+				})
+				if err != nil {
+					return err
+				}
+				return analyze(reader)
+			})
+		}
+	}
+	return r
 }
 func (s *Store) Read(ctx context.Context, fn func(*Reader) error) error {
 	if s.bindingError != nil {

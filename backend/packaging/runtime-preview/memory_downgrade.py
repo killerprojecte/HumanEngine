@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Exercise the first HTTP body following a synthetic, signed old-image withdrawal."""
+"""Verify signed synthetic withdrawals on the running candidate and across image changes."""
 import argparse
 import json
 from pathlib import Path
@@ -31,6 +31,8 @@ ROUTES = {
 
 
 class MemoryDrill(BindDrill):
+    packaged_root = "/opt/humanengine/plugins"
+
     def seed(self):
         self.phase = "seed-empty-installation"
         self.report["images"]["seed"] = self.image(self.args.seed_image, self.args.go_revision)
@@ -84,20 +86,36 @@ class MemoryDrill(BindDrill):
         for route in ROUTES:
             self.check(route, False)
         require(self.probe_receipt(STATE, self.keys, 10) == [2, 0, False], "incorrect before state")
-        self.stop()
 
-        self.leg = "old-writer"
-        self.start_old()
+        package = None
+        if self.old == "candidate":
+            # Keep the warmed candidate alive through the signed recall and first reads.
+            self.leg = "candidate-writer"
+            package = dict(self.report["image_packages"]["snowluma"], root=self.packaged_root)
+        else:
+            self.stop()
+            self.leg = "old-writer"
+            self.start_old()
         self.verify_unicode_memory(memory_id, self.leg)
         self.verify_snowluma_disabled()
-        self.phase = "old-image-recall"
+        self.phase = "candidate-image-recall" if package else "old-image-recall"
         receipt = self.probe_receipt((HERE / "memory_downgrade_recall.cjs").read_text(), {
             **self.keys, "actionPort": SNOW_ACTION_PORT, "eventPort": SNOW_EVENT_PORT,
-            "token": self.snow_token, "eventToken": self.snow_event_token,
+            "token": self.snow_token, "eventToken": self.snow_event_token, "candidatePackage": package,
         }, 60)
-        require(receipt == {"login": True, "admitted": 204, "tombstone": True}, "recall not confirmed")
+        expected = {"login": True, "admitted": 204, "tombstone": True}
+        if package:
+            expected["connected"] = "snowluma"
+        require(receipt == expected, "recall not confirmed")
         self.record(self.phase)
-        self.report["before_old_shutdown"] = self.probe_receipt(STATE, self.keys, 10)
+        if package:
+            self.report["candidate_recall"] = receipt
+            self.report["candidate_state"] = self.probe_receipt(STATE, self.keys, 10)
+            require(self.report["candidate_state"] == [3, 1, True], "incorrect candidate recall state")
+            for route in ROUTES:
+                self.check(route, True)
+        else:
+            self.report["before_old_shutdown"] = self.probe_receipt(STATE, self.keys, 10)
         self.stop()
 
         self.leg = "reopen"
@@ -127,8 +145,8 @@ def main():
             for image in (GO_IMAGE, TS_IMAGE):
                 subprocess.run(["docker", "pull", "--platform", "linux/amd64", image],
                                check=True, timeout=180)
-            for old in ("oldgo", "ts"):
-                for first in ROUTES:
+            for old in ("candidate", "oldgo", "ts"):
+                for first in (("profile",) if old == "candidate" else ROUTES):
                     report = {"old": old, "first": first, "checks": []}
                     evidence["runs"].append(report)
                     drill = MemoryDrill(args, report)

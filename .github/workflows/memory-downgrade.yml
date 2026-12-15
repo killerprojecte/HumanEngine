@@ -46,7 +46,7 @@ jobs:
           ENTRYPOINT ["/opt/seed/memory.seed","-test.run=^TestSeedMemoryDowngrade$"]
           CMD []
           EOF
-      - name: Check first reads after signed recall on both released images
+      - name: Check signed recall on candidate and both released images
         run: |
           python3 backend/packaging/runtime-preview/memory_downgrade.py \
             --go-image he-memory:candidate --go-revision "$GITHUB_SHA" \

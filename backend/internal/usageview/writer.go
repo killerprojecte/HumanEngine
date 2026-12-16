@@ -16,6 +16,7 @@ type Writer struct {
 	now          func() time.Time
 	mu           sync.Mutex
 	compactedDay string
+	retention    *Retention
 }
 
 func NewWriter(db *sql.DB) *Writer { return &Writer{db: db, now: time.Now} }
@@ -37,12 +38,12 @@ var insertUsage, insertUsageEvent, compactUsage = func() (string, string, string
 	return "INSERT INTO model_usage (" + all + ") VALUES (" + placeholders + ")" + conflict,
 		"INSERT INTO model_usage_events (" + all + ",at) VALUES (" + placeholders + ",?)",
 		"INSERT INTO model_usage_history (" + all + ") SELECT " + keys + "," + strings.Join(sums, ",") +
-			" FROM model_usage_events WHERE at < ? GROUP BY " + keys + conflict
+			" FROM model_usage_events WHERE " + oldestEvents + " GROUP BY " + keys + conflict
 }()
 
 // Record receives one physical Policy result. Both accumulators commit
-// together, timestamped at the sink like Store.recordModel. The shared writer
-// serializes only database work and advances the daily compaction on COMMIT.
+// together, timestamped at the sink like Store.recordModel. Do not hold
+// a process mutex across SQLite checkout or a disk write.
 func (s *Writer) Record(ctx context.Context, e modelservice.AttemptObservation, prices map[string]float64) error {
 	if e.Role == "models" {
 		return nil
@@ -65,8 +66,6 @@ func (s *Writer) Record(ctx context.Context, e modelservice.AttemptObservation, 
 	args := usageArguments(day, e, prices)
 	stamp := at.Format("2006-01-02T15:04:05.000Z")
 
-	s.mu.Lock()
-	defer s.mu.Unlock()
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return err
@@ -78,18 +77,28 @@ func (s *Writer) Record(ctx context.Context, e modelservice.AttemptObservation, 
 	if _, err = tx.ExecContext(ctx, insertUsageEvent, append(args, stamp)...); err != nil {
 		return err
 	}
-	if s.compactedDay != day {
-		cutoff := at.AddDate(0, 0, -90).Format(time.DateOnly)
-		if _, err = tx.ExecContext(ctx, compactUsage, cutoff); err != nil {
-			return err
-		}
-		if _, err = tx.ExecContext(ctx, "DELETE FROM model_usage_events WHERE at < ?", cutoff); err != nil {
+	s.mu.Lock()
+	due := s.compactedDay != day
+	s.mu.Unlock()
+	more := false
+	if due && s.retention == nil {
+		// A standalone writer has no application-managed worker. Preserve
+		// atomic cleanup but only one batch per record until caught up.
+		more, err = compactBatch(ctx, tx, at.AddDate(0, 0, -90).Format(time.DateOnly))
+		if err != nil {
 			return err
 		}
 	}
 	if err = tx.Commit(); err != nil {
 		return err
 	}
-	s.compactedDay = day
+	if due && !more {
+		s.mu.Lock()
+		s.compactedDay = day
+		s.mu.Unlock()
+		if s.retention != nil {
+			s.retention.Request()
+		}
+	}
 	return nil
 }

@@ -37,11 +37,19 @@ type Store struct {
 	options      Options
 }
 type Reader struct {
+	clock        *PeopleClock
+	guardClock   func(func(float64, bool) bool) error
 	query        func(string, ...any) (Rows, error)
 	ready        func() error
 	check        func() error
 	prepare      func(string) (preparedRead, error)
 	supportReads *supportReadScope
+	pinnedRead   bool
+	splitRanks   bool
+	// Generic borrowed readers can prepare only a restricted SQL catalog.
+	// History opt-in is reserved for the native owner and its pure projection.
+	prepareHistory bool
+	stableSupport  func(func(*Reader) error) (bool, error)
 }
 
 func New(main *sql.DB, authority *recovery.Authority, options Options) (*Store, error) {
@@ -133,7 +141,7 @@ func (s *Store) Initialize(ctx context.Context) error {
 	})
 }
 func (s *Store) reader() *Reader {
-	return &Reader{ready: s.ready, check: s.requireTransaction, prepare: func(q string) (preparedRead, error) {
+	r := &Reader{ready: s.ready, check: s.requireTransaction, prepare: func(q string) (preparedRead, error) {
 		if e := s.requireTransaction(); e != nil {
 			return nil, e
 		}
@@ -158,6 +166,30 @@ func (s *Store) reader() *Reader {
 		}
 		return s.session.Query(q, bind(args)...)
 	}}
+	r.prepareHistory = s.session != nil && s.maintenance == nil
+	if r.prepareHistory && s.options.AssertReady == nil {
+		r.stableSupport = func(analyze func(*Reader) error) (bool, error) {
+			return s.session.WithStableSupportRead(func(scope *recovery.WorkingSetReadSession) error {
+				// Keep the ordinary support input adapters. Only the
+				// physical read/ready capability has been borrowed.
+				reader, err := s.BorrowReader(scope.CheckScope, func(q string, args ...any) (Rows, error) {
+					return scope.Query(q, args...)
+				}, func(q string) (PreparedRead, error) {
+					stmt, err := scope.PrepareQuery(q)
+					if err != nil {
+						return nil, err
+					}
+					return preparedProjectionStatement{stmt}, nil
+				})
+				if err != nil {
+					return err
+				}
+				reader.prepareHistory = true
+				return analyze(reader)
+			})
+		}
+	}
+	return r
 }
 func (s *Store) Read(ctx context.Context, fn func(*Reader) error) error {
 	if s.bindingError != nil {
@@ -178,8 +210,54 @@ func (s *Store) BindPublishedRead(publisher *recovery.ReadPublisher) (func(conte
 		return nil, errors.New("assertion_published_read_binding")
 	}
 	return func(ctx context.Context, fn func(*Reader) ([]byte, error), emit func([]byte) error) error {
-		return publisher.Publish(ctx, s.publicationRead(ctx, fn), emit)
+		return s.authority.PublishSnapshot(ctx, s.main, publisher, s.publicationRead(ctx, fn), emit)
 	}, nil
+}
+
+// BindPreparedRead is only for read-only projections without side effects.
+// Publication may recalculate after a concurrent writer; a callback must not
+// retain values through any external channel until emit has accepted them.
+func (s *Store) BindPreparedRead(publisher *recovery.ReadPublisher) (func(context.Context, func(*Reader) ([]byte, error), func([]byte) error) error, error) {
+	if !s.OwnedBy(s.main, s.authority) || !publisher.OwnedBy(s.main, s.authority) {
+		return nil, errors.New("assertion_published_read_binding")
+	}
+	return func(ctx context.Context, fn func(*Reader) ([]byte, error), emit func([]byte) error) error {
+		return publisher.PublishPrepared(ctx, func(scope *recovery.WorkingSetReadSession) ([]byte, error) {
+			r, err := s.BorrowPinnedReader(scope)
+			if err != nil {
+				return nil, err
+			}
+			r.guardClock = scope.GuardPreparedClock
+			return fn(r)
+		}, emit)
+	}, nil
+}
+
+// BorrowPinnedReader binds the existing owner's native read-only snapshot.
+// The composition still verifies store/owner identity before borrowing.
+func (s *Store) BorrowPinnedReader(scope *recovery.WorkingSetReadSession) (*Reader, error) {
+	if scope == nil {
+		return nil, errors.New("assertion_read_scope_required")
+	}
+	r, err := s.BorrowReader(scope.CheckScope, func(q string, args ...any) (Rows, error) {
+		return scope.Query(q, args...)
+	}, func(q string) (PreparedRead, error) {
+		statement, err := scope.PrepareQuery(q)
+		return preparedProjectionStatement{statement}, err
+	})
+	if err == nil {
+		r.pinnedRead = true
+		r.splitRanks = s.options.AssertReady == nil
+	}
+	return r, err
+}
+
+type preparedProjectionStatement struct {
+	*recovery.WorkingSetReadStatement
+}
+
+func (s preparedProjectionStatement) Query(args ...any) (Rows, error) {
+	return s.WorkingSetReadStatement.Query(args...)
 }
 
 func (s *Store) publicationRead(ctx context.Context, fn func(*Reader) ([]byte, error)) func(*sql.Conn) ([]byte, error) {

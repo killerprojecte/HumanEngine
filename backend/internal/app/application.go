@@ -56,6 +56,7 @@ type Application struct {
 	Experience          *experienceservice.Service
 	ExperienceHints     *experienceservice.RuntimeHints
 	ExperienceBinding   *experienceservice.RuntimeBinding
+	experienceHTTPList  *experienceservice.HTTPListLifecycle
 	Engine              *memeengine.Service
 	HTTP                *httpapi.Server
 	Plugins             *pluginmanager.Manager
@@ -68,6 +69,7 @@ type Application struct {
 	Maintenance         *workingset.Maintenance
 	proactive           *proactiveowner.Owner
 	models              *providertransport.NativeModels
+	usageRetention      *usageview.Retention
 	readPublisher       *recovery.ReadPublisher
 	replyTraces         *replytrace.Store
 	requests            quiescence.Group
@@ -130,6 +132,8 @@ func assemble(ctx context.Context, owners Owners, options Options, collator *top
 		if e != nil {
 			return nil, e
 		}
+		next.Client.Credentials = providertransport.StoredCredentials{Store: owners.Credentials, LookupEnv: options.LookupEnv, Reader: app.readPublisher}
+		next.Client.Budgets = modelBudgetRead{owners.Budgets, owners.Authority, app.readPublisher}
 		next.Host = app.models.Host
 		next.Diagnostics = app.models.Diagnostics
 		next.Calls = app.models.Calls
@@ -141,13 +145,7 @@ func assemble(ctx context.Context, owners Owners, options Options, collator *top
 		if e != nil {
 			return nil, e
 		}
-		router, e := buildModelRouter(latest.models, latest.settings)
-		if e != nil {
-			return nil, e
-		}
-		router.Client.Credentials = providertransport.StoredCredentials{Store: owners.Credentials, LookupEnv: options.LookupEnv, Reader: app.readPublisher}
-		router.Client.Budgets = modelBudgetRead{owners.Budgets, owners.Authority, app.readPublisher}
-		return router, nil
+		return buildModelRouter(latest.models, latest.settings)
 	}
 	embeddingRouter := func(_ context.Context, pinned *jsjson.Object, settings map[string]any) (*providertransport.NativeModels, error) {
 		raw, err := jsjson.Marshal(pinned)
@@ -167,7 +165,15 @@ func assemble(ctx context.Context, owners Owners, options Options, collator *top
 
 	calls := modelcalls.New(owners.Main)
 	app.models.Calls = calls
-	app.models.Usage = usageview.NewWriter(owners.Main)
+	usage := usageview.NewWriter(owners.Main)
+	app.models.Usage = usage
+	app.replyTraces, err = replytrace.OpenManaged(ctx, owners.Main, func() { app.usageRetention.Request() })
+	if err != nil {
+		return app, err
+	}
+	app.usageRetention = usage.StartRetention(calls.PruneBatch, func(err error) {
+		emit(options.Logs, observability.Event{Level: "warn", Module: "models", Code: "usage.maintenance_failed", Diagnostic: observability.Failed("Usage maintenance failed", "usage.maintenance", "usage.maintenance_failed", err)})
+	}, app.replyTraces.PruneBatch)
 	// The concrete recall owners are installed below before ingress starts.
 	// Apply Experience, then memory, in the existing root writer. NewRuntime
 	// appends Meme, then habits; memory flushes its projection only after commit.
@@ -192,10 +198,6 @@ func assemble(ctx context.Context, owners Owners, options Options, collator *top
 	}
 
 	// Managed and native inline sources share the scene-bound runtime owner.
-	app.replyTraces, err = replytrace.Open(ctx, owners.Main)
-	if err != nil {
-		return app, err
-	}
 	app.Engine.Runtime.Observe(app.observeRuntime)
 	app.composeRules(owners)
 	app.composeHabitFeedback(owners)
@@ -213,6 +215,10 @@ func assemble(ctx context.Context, owners Owners, options Options, collator *top
 	if e != nil {
 		return app, e
 	}
+	app.experienceHTTPList = app.Experience.StartHTTPListLifecycle(func(err error) {
+		emit(options.Logs, observability.Event{Level: "warn", Module: "memory", Code: "experience_lifecycle_write_failed",
+			Diagnostic: observability.Failed("Experience lifecycle update failed", "memory.experience.lifecycle", "experience_lifecycle_write_failed", err)})
+	})
 	app.ExperienceHints, e = experienceservice.NewRuntimeHints(app.Experience, owners.Sources, app.Engine.Runtime.PreviewMessage)
 	if e != nil {
 		return app, e
@@ -229,7 +235,7 @@ func assemble(ctx context.Context, owners Owners, options Options, collator *top
 	app.Engine.Runtime.AddExtension(experienceExtension)
 	app.MediaTasks = mediatasks.New()
 	app.Engine.Runtime.AddExtension(app.mediaTaskExtension())
-	app.Learning, err = learningowner.New(learningowner.Dependencies{ManagedSceneChanges: true, Main: owners.Main, Authority: owners.Authority, Assertions: owners.Assertions, Sources: owners.Sources, Memory: app.Semantic.Memory, Habits: owners.Habits, Models: app.models, Read: app.Engine.Read, Foreground: app.Engine.Runtime, Logs: options.Logs, Options: learningruntime.Options{Collator: collator}})
+	app.Learning, err = learningowner.New(learningowner.Dependencies{ManagedSceneChanges: true, Main: owners.Main, ReadPublisher: app.readPublisher, Authority: owners.Authority, Assertions: owners.Assertions, Sources: owners.Sources, Memory: app.Semantic.Memory, Habits: owners.Habits, Models: app.models, Read: app.Engine.Read, Foreground: app.Engine.Runtime, Logs: options.Logs, Options: learningruntime.Options{Collator: collator}})
 	if err != nil {
 		return app, err
 	}
@@ -441,6 +447,12 @@ func (a *Application) drainProducers(ctx context.Context) error {
 			close func(context.Context) error
 		}{"proactive", a.proactive.CloseAndWait})
 	}
+	if a.experienceHTTPList != nil {
+		stages = append(stages, struct {
+			name  string
+			close func(context.Context) error
+		}{"experience_http_list", a.experienceHTTPList.CloseAndWait})
+	}
 	if a.ExperienceBinding != nil {
 		stages = append(stages, struct {
 			name  string
@@ -482,6 +494,12 @@ func (a *Application) drainProducers(ctx context.Context) error {
 			name  string
 			close func(context.Context) error
 		}{"models", a.models.CloseAndWait})
+	}
+	if a.usageRetention != nil {
+		stages = append(stages, struct {
+			name  string
+			close func(context.Context) error
+		}{"usage_retention", a.usageRetention.CloseAndWait})
 	}
 	if a.readPublisher != nil {
 		stages = append(stages, struct {

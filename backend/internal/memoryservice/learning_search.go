@@ -8,7 +8,6 @@ import (
 	"github.com/killerprojecte/HumanEngine/backend/internal/assertions"
 	"github.com/killerprojecte/HumanEngine/backend/internal/jsstring"
 	"github.com/killerprojecte/HumanEngine/backend/internal/memorylexical"
-	"github.com/killerprojecte/HumanEngine/backend/internal/recovery"
 	"math"
 	"sort"
 	"strings"
@@ -28,6 +27,18 @@ func (s *Service) Search(ctx context.Context, c Context, query, person string, v
 			return
 		}
 	}
+	err = s.readAssertions(ctx, s.d.Assertions, func(r *assertions.Reader) error {
+		var e error
+		out, e = s.SearchOnSnapshot(r, c, query, person, vector)
+		return e
+	})
+	return
+}
+
+// SearchOnSnapshot borrows a verified assertion reader. A caller that has
+// already selected a generation must rank in this same snapshot; support,
+// temporal applicability and source tombstones are still checked here.
+func (s *Service) SearchOnSnapshot(r *assertions.Reader, c Context, query, person string, vector *SearchVector) (out []*Object, err error) {
 	trimmed, e := jsstring.FingerprintText(query)
 	if e != nil {
 		return nil, e
@@ -37,13 +48,7 @@ func (s *Service) Search(ctx context.Context, c Context, query, person string, v
 		return nil, e
 	}
 	out = []*Object{}
-	read := func(fn func(*assertions.Reader) error) error {
-		if vector != nil {
-			return s.d.Assertions.Read(ctx, fn)
-		}
-		return s.readAssertions(ctx, s.d.Assertions, fn)
-	}
-	err = read(func(r *assertions.Reader) error {
+	err = func() error {
 		var bytes []byte
 		space := ""
 		limit := 20
@@ -82,7 +87,10 @@ func (s *Service) Search(ctx context.Context, c Context, query, person string, v
 				if e != nil {
 					return e
 				}
-				if ok && c.Simulation {
+				// A published search cannot mutate unsupported assertions.
+				// Exclude those that a lifecycle refresh would invalidate
+				// before ranking, without asking the writer to perform it.
+				if ok && (c.Simulation || text(row.Record, "lineageStatus") == "verified") {
 					ok, e = a.Supported(row.Record)
 					if e != nil {
 						return e
@@ -169,7 +177,7 @@ func (s *Service) Search(ctx context.Context, c Context, query, person string, v
 			}
 			return nil
 		})
-	})
+	}()
 	return
 }
 func EncodeVector(space *Object, vector []float64) ([]byte, error) {
@@ -229,14 +237,4 @@ func vectorSimilarity(a, b []byte) (float64, error) {
 	// SQLite's 1.0-distance conversion then happens at double precision.
 	distance := float32(1 - float64(dot)/(math.Sqrt(float64(aa))*math.Sqrt(float64(bb))))
 	return math.Max(0, 1-float64(distance)), nil
-}
-
-// SearchInSession preserves embedding generation CAS and final search under the
-// same real writer snapshot without holding that snapshot during model work.
-func (s *Service) SearchInSession(ctx context.Context, ws *recovery.WriteSession, c Context, query, person string, vector *SearchVector) ([]*Object, error) {
-	copy := *s
-	copy.d = s.d
-	copy.d.Assertions = s.d.Assertions.WithSession(ws)
-	copy.revisions = s.revisions.WithSession(ws)
-	return copy.Search(ctx, c, query, person, vector)
 }

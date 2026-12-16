@@ -48,6 +48,13 @@ func (s *Server) serveRetainedLogs(w http.ResponseWriter, r *http.Request, avail
 			response.header.Set("Content-Type", "text/plain; charset=UTF-8")
 			return []byte("404 Not Found"), nil
 		}
+		if view, ok := honoQueryValues(r.URL.RawQuery)["view"]; ok {
+			if len(view) != 1 || view[0] != "overview" {
+				response.status = 400
+				return []byte(`{"error":"Invalid request"}`), nil
+			}
+			return s.logs.RecentJSON(5), nil
+		}
 		return s.logs.RetainedJSON(), nil
 	}, func(body []byte) error {
 		response.header.Set("Cache-Control", "no-store")

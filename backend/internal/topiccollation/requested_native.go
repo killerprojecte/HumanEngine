@@ -18,6 +18,7 @@ int32_t he_requested_sort_key(HERequestedLocale*, const UChar*, int32_t, uint8_t
 import "C"
 
 import (
+	"bytes"
 	"errors"
 	"math"
 	"strings"
@@ -31,8 +32,10 @@ import (
 // RequestedLocale owns one explicit admin request's locale configuration. It
 // is distinct from New's source-resolved runtime default and is not shared.
 type RequestedLocale struct {
-	native  *C.HERequestedLocale
-	special bool
+	native     *C.HERequestedLocale
+	special    bool
+	sortASCII  [64]uint16
+	sortBuffer [128]byte
 }
 
 func NewRequested(tag string) (*RequestedLocale, error) {
@@ -52,7 +55,7 @@ func NewRequested(tag string) (*RequestedLocale, error) {
 		}
 		return nil, errors.New("topiccollation: requested native locale could not be opened")
 	}
-	return &RequestedLocale{native, bool(C.he_requested_special_case(native))}, nil
+	return &RequestedLocale{native: native, special: bool(C.he_requested_special_case(native))}, nil
 }
 
 func (r *RequestedLocale) Close() { C.he_requested_close(r.native) }
@@ -84,6 +87,21 @@ func (r *RequestedLocale) Lower(value string) (string, error) {
 }
 
 func (r *RequestedLocale) SortKey(value string) ([]byte, error) {
+	// Requests commonly sort fixed-width ISO timestamps. The collator owns
+	// its scratch arrays and is never shared across requests.
+	if len(value) <= len(r.sortASCII) {
+		ascii := true
+		for i := 0; i < len(value); i++ {
+			if value[i] >= 0x80 {
+				ascii = false
+				break
+			}
+			r.sortASCII[i] = uint16(value[i])
+		}
+		if ascii {
+			return r.sortKeyUTF16(r.sortASCII[:len(value)]), nil
+		}
+	}
 	u, err := jsjson.UTF16(value)
 	if err != nil {
 		return nil, err
@@ -91,9 +109,18 @@ func (r *RequestedLocale) SortKey(value string) ([]byte, error) {
 	if len(u) > math.MaxInt32 {
 		return nil, ErrLocale
 	}
+	return r.sortKeyUTF16(u), nil
+}
+
+func (r *RequestedLocale) sortKeyUTF16(u []uint16) []byte {
 	input := (*C.UChar)(unsafe.Pointer(unsafe.SliceData(u)))
-	n := C.he_requested_sort_key(r.native, input, C.int32_t(len(u)), nil, 0)
+	n := C.he_requested_sort_key(r.native, input, C.int32_t(len(u)),
+		(*C.uint8_t)(unsafe.Pointer(unsafe.SliceData(r.sortBuffer[:]))), C.int32_t(len(r.sortBuffer)))
+	if n <= C.int32_t(len(r.sortBuffer)) {
+		// The caller keeps all sort keys; never return shared scratch.
+		return bytes.Clone(r.sortBuffer[:n])
+	}
 	out := make([]byte, n)
 	C.he_requested_sort_key(r.native, input, C.int32_t(len(u)), (*C.uint8_t)(unsafe.Pointer(unsafe.SliceData(out))), n)
-	return out, nil
+	return out
 }

@@ -46,7 +46,8 @@ type memoryOwners struct {
 func (a *Application) composeMemory(ctx context.Context, o Owners, settings map[string]any, collator *topiccollation.Collator) (*memoryOwners, error) {
 	snapshot := new(settingsSnapshot)
 	snapshot.publish(settings)
-	options := assertionauthority.Options{DateParser: o.Dates, Compare: o.Compare}
+	locale := collator.Info().RequestedLocale
+	options := assertionauthority.Options{DateParser: o.Dates, Compare: o.Compare, CanonicalWorkspaceOrder: locale == "en-US" || locale == "en"}
 	plans, err := commitments.New(o.Main, o.Authority, commitments.Options{DateParser: o.Dates, Compare: o.Compare})
 	if err != nil {
 		return nil, err

@@ -27,6 +27,10 @@ import (
 
 const signatureHeader = "X-HumanEngine-Signature"
 
+// After transport and scope admission, recall is a durability operation
+// owned by the service, not by the peer's connection.
+const acceptedRecallBudget = 30 * time.Second
+
 // An adapter profile is chosen by the host, not emitted as a URL or credential by
 // the WASI guest. No guest method receives a credential, socket or SQL owner.
 type httpProfile struct {
@@ -341,7 +345,21 @@ func (s *httpSession) receiveEvent(ctx context.Context, raw []byte) int {
 			s.queueProfiles(p, scene, ev)
 		}
 	case "recall":
-		err = s.source.recall(ctx, scene, messageID(scene, ev.Message))
+		// Do not start a late recall for a request or adapter that has
+		// already been canceled. The signed event and peer are now checked.
+		if err = ctx.Err(); err != nil {
+			break
+		}
+		if err = s.life.Err(); err != nil {
+			break
+		}
+		// A real recall can durably append authority intent before main
+		// acknowledges it. Disconnecting after admission must not interrupt
+		// that handoff. Keep the synchronous transport/runtime drain and a
+		// separate bounded service deadline; never retry an uncertain write.
+		recall, cancel := context.WithTimeout(context.WithoutCancel(ctx), acceptedRecallBudget)
+		defer cancel()
+		err = s.source.recall(recall, scene, messageID(scene, ev.Message))
 	}
 	if err != nil {
 		return http.StatusServiceUnavailable

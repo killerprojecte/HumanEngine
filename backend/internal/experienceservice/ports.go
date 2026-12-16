@@ -50,7 +50,7 @@ func NativePorts(preview func(*recovery.WriteSession, string, string) (*jsjson.O
 		})
 		return
 	}
-	p := Ports{Compare: compare, Validate: func(p Policy) (Receipt, error) { return ValidateExperiencePolicy(p), nil }, SourceRevoked: revoked}
+	p := Ports{nativeReads: true, Compare: compare, Validate: func(p Policy) (Receipt, error) { return ValidateExperiencePolicy(p), nil }, SourceRevoked: revoked}
 	p.Settings = func(ws *recovery.WriteSession) (f Settings, err error) {
 		err = guarded(func() {
 			o := take(value(ws, "SELECT value FROM config WHERE key='settings'"))

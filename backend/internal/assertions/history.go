@@ -29,9 +29,23 @@ func safe(v any, min float64) bool {
 	return ok && !math.IsNaN(n) && !math.IsInf(n, 0) && n >= min && n <= 9007199254740991 && math.Trunc(n) == n
 }
 func digest(s string) string { b := sha256.Sum256([]byte(s)); return fmt.Sprintf("%x", b) }
+
+// These two fixed history queries share the existing short-lived support SQL
+// capability. Only their compiled statements are reused; every lookup still
+// reads and validates fresh, typed SQLite values in its owning snapshot.
+const historyStateSQL = "SELECT version,deletion_epoch,deleted FROM memory_assertion_state WHERE assertion_id=?"
+const historyRevisionSQL = "SELECT value FROM memory_assertion_revisions WHERE assertion_id=? AND version=? AND scope_key=? AND value IS NOT NULL"
+
+func (r *Reader) historyOne(query string, args []any, dest ...any) (bool, error) {
+	if r.prepareHistory {
+		return r.preparedOne(query, args, dest...)
+	}
+	return r.one(query, args, dest...)
+}
+
 func (r *Reader) State(id string) (state State, err error) {
 	var deleted int
-	_, err = r.one("SELECT version,deletion_epoch,deleted FROM memory_assertion_state WHERE assertion_id=?", []any{id}, &state.Version, &state.DeletionEpoch, &deleted)
+	_, err = r.historyOne(historyStateSQL, []any{id}, &state.Version, &state.DeletionEpoch, &deleted)
 	state.Deleted = deleted != 0
 	return
 }
@@ -55,6 +69,16 @@ func decodeRevision(id string, version int64, key, raw string) *Object {
 	return o
 }
 func (r *Reader) Revision(id string, version float64, key string) (*Object, error) {
+	return r.revisionSized(id, version, key, nil)
+}
+
+// SupportRevision is Revision plus the read size, never an eligibility result.
+func (r *Reader) SupportRevision(id string, version float64, key string) (*Object, int, error) {
+	var n int
+	v, e := r.revisionSized(id, version, key, &n)
+	return v, n, e
+}
+func (r *Reader) revisionSized(id string, version float64, key string, size *int) (*Object, error) {
 	if !safe(version, 1) {
 		return nil, nil
 	}
@@ -63,9 +87,12 @@ func (r *Reader) Revision(id string, version float64, key string) (*Object, erro
 		return nil, e
 	}
 	var raw string
-	found, e := r.one("SELECT value FROM memory_assertion_revisions WHERE assertion_id=? AND version=? AND scope_key=? AND value IS NOT NULL", []any{id, int64(version), key}, &raw)
+	found, e := r.historyOne(historyRevisionSQL, []any{id, int64(version), key}, &raw)
 	if e != nil || !found {
 		return nil, e
+	}
+	if size != nil {
+		*size = len(raw)
 	}
 	return decodeRevision(id, int64(version), key, raw), nil
 }

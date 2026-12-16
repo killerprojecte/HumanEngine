@@ -12,7 +12,9 @@ func (s *WriteSession) EnsureExperienceStorageSchema() error {
  CREATE TABLE IF NOT EXISTS memory_experience_uses(root TEXT PRIMARY KEY,scene TEXT NOT NULL,policy TEXT NOT NULL,target TEXT,value TEXT NOT NULL);
  CREATE TABLE IF NOT EXISTS memory_experience_tombstones(key TEXT PRIMARY KEY);
  CREATE INDEX IF NOT EXISTS memory_experience_outcome_source ON memory_experience_outcomes(scene,source);
- CREATE INDEX IF NOT EXISTS memory_experience_policy_scene ON memory_experience_policies(scene);`)
+ CREATE INDEX IF NOT EXISTS memory_experience_policy_scene ON memory_experience_policies(scene);
+ CREATE INDEX IF NOT EXISTS memory_experience_policy_scene_id ON memory_experience_policies(scene,id);
+ CREATE INDEX IF NOT EXISTS memory_experience_uses_scene_policy ON memory_experience_uses(scene,policy);`)
 }
 func (s *WriteSession) EnsureExperienceTrialSchema() error {
 	if err := s.AssertReady(); err != nil {

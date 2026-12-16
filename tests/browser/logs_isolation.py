@@ -9,7 +9,7 @@ from functools import partial
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from threading import Thread
-from urllib.parse import urlsplit
+from urllib.parse import parse_qs, urlsplit
 
 from playwright.sync_api import expect, sync_playwright
 
@@ -64,11 +64,14 @@ def check(page, origin, screenshot=None):
                 "code": f"fixture.{phase}", "message": f"Browser log: {phase}",
             }])
         if path == "/api/diagnostics":
+            query = parse_qs(urlsplit(route.request.url).query)
+            assert query.get("view") == ["summary"], query
             if phase == "diagnostics-aborted":
                 return route.abort("failed")
             return route.fulfill(json=[{
                 "id": phase, "at": date, "modelId": f"capture-{phase}", "role": "planner",
-                "input": "Synthetic input", "output": "Synthetic output",
+                **({"input": "Synthetic input", "output": "Synthetic output"}
+                   if phase in query.get("detail", []) else {}),
             }])
         assert path == "/api/logs/status", path
         if phase == "delivery-aborted":
@@ -91,6 +94,17 @@ def check(page, origin, screenshot=None):
     expect(console.get_by_role("button", name="Expand safe identifier context: fixture.initial", exact=True)).to_be_visible()
     expect(page.get_by_text("capture-initial", exact=False)).to_be_visible()
     page.get_by_role("button", name="Pause view", exact=True).click()
+
+    # No model I/O before user action. Expansion is an explicit read even
+    # when polling is paused; closing it discards both rendered payloads.
+    detail = page.locator("details").filter(has_text="capture-initial")
+    expect(detail.locator("pre")).to_have_count(0)
+    detail.locator("summary").click()
+    expect(detail.get_by_text("Synthetic output", exact=True)).to_be_visible()
+    detail.locator("summary").click()
+    expect(detail.locator("pre")).to_have_count(0)
+    detail.locator("summary").click()
+    expect(detail.get_by_text("Synthetic input", exact=True)).to_be_visible()
 
     phase = "diagnostics-aborted"
     expect(refresh).to_be_enabled()

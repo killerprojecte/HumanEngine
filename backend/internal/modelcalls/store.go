@@ -89,14 +89,49 @@ func (s *Store) Record(ctx context.Context, e Observation) error {
 	if err != nil {
 		return err
 	}
-	if _, err = tx.ExecContext(ctx, "DELETE FROM model_calls WHERE at < ?", s.cutoff()); err != nil {
-		return err
-	}
-	if _, err = tx.ExecContext(ctx, "DELETE FROM model_calls WHERE id <= (SELECT MAX(id) FROM model_calls)-?", MaxRecords); err != nil {
+	if _, err = s.prune(ctx, tx, 16); err != nil {
 		return err
 	}
 	return tx.Commit()
 }
+
+// Keep the normal one-row age/id eviction cheap. Do not let the first
+// post-idle model response synchronously erase weeks of expired calls.
+func (s *Store) prune(ctx context.Context, tx *sql.Tx, batch int64) (bool, error) {
+	var more bool
+	for _, step := range []struct {
+		where string
+		arg   any
+	}{
+		{"at < ? ORDER BY at", s.cutoff()},
+		{"id <= (SELECT MAX(id) FROM model_calls)-? ORDER BY id", MaxRecords},
+	} {
+		res, err := tx.ExecContext(ctx, "DELETE FROM model_calls WHERE id IN (SELECT id FROM model_calls WHERE "+step.where+" LIMIT ?)", step.arg, batch)
+		if err != nil {
+			return false, err
+		}
+		n, err := res.RowsAffected()
+		if err != nil {
+			return false, err
+		}
+		more = more || n == batch
+	}
+	return more, nil
+}
+
+func (s *Store) PruneBatch(ctx context.Context) (bool, error) {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return false, err
+	}
+	defer tx.Rollback()
+	more, err := s.prune(ctx, tx, 256)
+	if err != nil {
+		return false, err
+	}
+	return more, tx.Commit()
+}
+
 func (s *Store) cutoff() string {
 	return s.now().UTC().Add(-RetentionDays * 24 * time.Hour).Format("2006-01-02T15:04:05.000Z")
 }
@@ -165,8 +200,8 @@ func (s *Store) QueryOn(ctx context.Context, conn *sql.Conn, q Query) (Page, err
 	if err := q.Validate(); err != nil {
 		return p, err
 	}
-	clauses := []string{"at >= ?"}
-	args := []any{s.cutoff()}
+	clauses := []string{"at >= ?", "id > (SELECT MAX(id) FROM model_calls)-?"}
+	args := []any{s.cutoff(), MaxRecords}
 	for _, filter := range []struct {
 		column string
 		value  *string

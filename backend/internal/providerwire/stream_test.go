@@ -125,6 +125,7 @@ func TestSplitSurrogateDelta(t *testing.T) {
 	m := Object{}
 	appendStream(m, "text", a, func() {})
 	appendStream(m, "text", b, func() {})
+	finishStreamFields(m)
 	if m["text"] != "😀" {
 		t.Fatalf("split surrogate not combined: %x", m["text"])
 	}

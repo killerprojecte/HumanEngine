@@ -22,7 +22,7 @@
     "src/memory/projections/processor.ts": "073e54dfd5ab6f545b504c0207387bb4c434cfb1a7eb914e031e77dd835c7269",
     "src/memory/projections/people.ts": "5e769cf1443f59b6933adc8424101e8a42e37930dbc9349f43cd633eba5b6e66",
     "src/memory/storage/projection-outbox.ts": "e6b775b9a54f0ead0d9683d4e62f15f1c5166cfb1d62045d167937e63291bab2",
-    "package-lock.json": "c91aa97fcae8b66a305958ef5b7df9ff86fcbc2a6df1ec491fb4715de01875c4",
+    "package-lock.json": "f71c2a831327715df3081eeae1b3d65aea471822d49b3be7cdc90a9f1c774ba0",
     "backend/tests/generate-manual-fixtures.mjs": "0eb1491d0f686cf7823e28668eb58d7be0c4a02b97a01b65aa7578ce1f81812c"
   },
   "cases": [

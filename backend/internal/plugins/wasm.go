@@ -3,6 +3,7 @@ package plugins
 
 import (
 	"context"
+	"crypto/sha256"
 	"errors"
 	"fmt"
 	"math"
@@ -28,10 +29,15 @@ type wasmInstance struct {
 	unloaded   chan struct{}
 	unloadErr  error
 }
+type packagedCode struct {
+	digest [sha256.Size]byte
+	code   wazero.CompiledModule
+}
 type WASMHost struct {
 	mu        sync.Mutex
 	runtime   wazero.Runtime
 	instances map[string]*wasmInstance
+	packaged  map[string]packagedCode
 	closed    bool
 	closeDone chan struct{}
 	closeErr  error
@@ -43,7 +49,7 @@ func NewWASMHost(ctx context.Context) (*WASMHost, error) {
 		runtime.Close(ctx)
 		return nil, err
 	}
-	return &WASMHost{runtime: runtime, instances: map[string]*wasmInstance{}, closeDone: make(chan struct{})}, nil
+	return &WASMHost{runtime: runtime, instances: map[string]*wasmInstance{}, packaged: map[string]packagedCode{}, closeDone: make(chan struct{})}, nil
 }
 
 // CompiledGuest belongs to one caller scope on this host. Close only after
@@ -62,16 +68,27 @@ func (h *WASMHost) Compile(ctx context.Context, artifact []byte) (*CompiledGuest
 }
 
 func (c *CompiledGuest) Enable(ctx context.Context, id string) error {
-	return c.host.enable(ctx, id, nil, c.code)
+	return c.host.enable(ctx, id, nil, c.code, nil)
 }
 
 func (c *CompiledGuest) Close() { _ = c.code.Close(context.Background()) }
 
 func (h *WASMHost) Enable(ctx context.Context, id string, artifact []byte) error {
-	return h.enable(ctx, id, artifact, nil)
+	return h.enable(ctx, id, artifact, nil, nil)
 }
 
-func (h *WASMHost) enable(ctx context.Context, id string, artifact []byte, borrowed wazero.CompiledModule) error {
+// EnablePackaged reuses only compiled code from this host's finite distribution
+// catalog. Never cache an instance, its memory, a binding or credentials. Local
+// extensions and transient policy guests retain normal immediate code teardown.
+func (h *WASMHost) EnablePackaged(ctx context.Context, id string, artifact []byte) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	digest := sha256.Sum256(artifact)
+	return h.enable(ctx, id, artifact, nil, &digest)
+}
+
+func (h *WASMHost) enable(ctx context.Context, id string, artifact []byte, borrowed wazero.CompiledModule, digest *[sha256.Size]byte) error {
 	for {
 		if err := ctx.Err(); err != nil {
 			return err
@@ -107,6 +124,11 @@ func (h *WASMHost) enable(ctx context.Context, id string, artifact []byte, borro
 		instance := &wasmInstance{calls: make(chan struct{}, 1), done: make(chan struct{}), stopped: stopped, cancel: cancel, cancelLoad: cancelLoad, unloaded: make(chan struct{})}
 		instance.calls <- struct{}{}
 		h.instances[id] = instance
+		if digest != nil {
+			if cached, ok := h.packaged[id]; ok && cached.digest == *digest {
+				borrowed = cached.code
+			}
+		}
 		h.mu.Unlock()
 		// Compilation and guest initialization never hold the registry lock: disable
 		// can cancel either phase, including a guest stuck inside _initialize.
@@ -141,6 +163,18 @@ func (h *WASMHost) enable(ctx context.Context, id string, artifact []byte, borro
 			}
 		}
 
+		if digest != nil && instance.err == nil && instance.compiled != nil {
+			// The ID stays reserved until physical unload. Its previous guest
+			// has drained, and host shutdown waits on done before freeing code.
+			h.mu.Lock()
+			previous := h.packaged[id]
+			h.packaged[id] = packagedCode{*digest, instance.compiled}
+			instance.compiled = nil
+			h.mu.Unlock()
+			if previous.code != nil {
+				_ = previous.code.Close(ctx)
+			}
+		}
 		close(instance.done)
 		cancelLoad()
 		h.mu.Lock()
@@ -329,6 +363,10 @@ func (h *WASMHost) Close(ctx context.Context) error {
 	for id, instance := range instances {
 		err = errors.Join(err, h.disableInstance(ctx, id, instance))
 	}
+	for _, cached := range h.packaged {
+		err = errors.Join(err, cached.code.Close(ctx))
+	}
+	h.packaged = nil
 	h.closeErr = errors.Join(err, h.runtime.Close(ctx))
 	close(h.closeDone)
 	return h.closeErr

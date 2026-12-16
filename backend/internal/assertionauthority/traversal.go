@@ -63,7 +63,7 @@ func (a *Authority) supported(memory *Object, p path, cache positiveCache, b *bu
 	if get(memory, "lineageStatus") != "verified" {
 		return true, nil
 	}
-	proofs, e := a.read.Proofs(id)
+	proofs, e := a.visibilityProofs(id)
 	if e != nil {
 		return false, e
 	}

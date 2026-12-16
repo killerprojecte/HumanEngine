@@ -38,8 +38,6 @@ const section = ref('records'),
 const visited = reactive(new Set(['records']))
 watch(section, (value) => {
   visited.add(value)
-  if (value === 'records') loadVisiblePersonNames()
-  else labelQueue = []
 })
 const sections = computed(() => [
   { label: t('mxConclusions'), value: 'records', icon: 'i-lucide-notebook-text' },
@@ -53,19 +51,11 @@ const sections = computed(() => [
 const helpOpen = ref(false),
   filtersOpen = ref(false)
 const people = ref<{ personId: string; displayName?: string; recordCount: number }[]>([])
-const personLabels = reactive<Record<string, Record<string, string>>>({})
-const labelRequests = new Set<string>()
-const scenePeopleRequests = new Map<
-  string,
-  Promise<{ sceneId: string; people: typeof people.value }>
->()
-let labelQueue: string[] = [],
-  labelEpoch = 0,
-  activeLabelReads = 0,
-  labelsDisposed = false
+const pageLabels = ref<NonNullable<components['schemas']['MemoryAdminPage']['personLabels']>>([])
+let disposed = false
+let peopleController: AbortController | undefined
 const peopleBusy = ref(false),
   peopleError = ref(false)
-let peopleEpoch = 0
 // Facets cover the complete same-scene administration domain, not just this page
 // or the current-use people projection (which omits future/inactive records).
 const scopedPeople = computed(() => {
@@ -101,89 +91,40 @@ function personName(memory: Memory) {
   if (memory.scope.kind !== 'scene' || !memory.scope.personId) return ''
   const { sceneId, personId } = memory.scope
   return (
-    personLabels[sceneId]?.[personId] ||
+    (sceneId === currentSceneId.value
+      ? directoryNames.value.get(personId)
+      : pageLabels.value.find((label) => label.sceneId === sceneId && label.personId === personId)
+          ?.displayName) ||
     (personId.length > 18 ? `${personId.slice(0, 8)}…${personId.slice(-4)}` : personId)
   )
 }
-function rememberPeople(sceneId: string, rows: typeof people.value) {
-  personLabels[sceneId] = Object.fromEntries(
-    rows
-      .filter((person) => person.displayName)
-      .map((person) => [person.personId, person.displayName!]),
-  )
-}
-function readScenePeople(sceneId: string) {
-  const existing = scenePeopleRequests.get(sceneId)
-  if (existing) return existing
-  const request = (async () => {
-    const data = await memoryViewRequest<{ sceneId: string; people: typeof people.value }>(
-      authenticatedFetch,
-      `/api/memory-people?${new URLSearchParams({ sceneId })}`,
-      new AbortController(),
-    )
-    if (data.sceneId !== sceneId) throw new Error('scope')
-    return data
-  })()
-  scenePeopleRequests.set(sceneId, request)
-  void request
-    .finally(() => {
-      if (scenePeopleRequests.get(sceneId) === request) scenePeopleRequests.delete(sceneId)
-    })
-    .catch(() => {})
-  return request
-}
-function loadVisiblePersonNames() {
-  if (section.value !== 'records') return
-  labelQueue = [
-    ...new Set(
-      pageItems.value.flatMap((memory) =>
-        memory.scope.kind === 'scene' && memory.scope.personId ? [memory.scope.sceneId] : [],
-      ),
-    ),
-  ].filter((id) => !personLabels[id] && !labelRequests.has(id))
-  pumpPersonLabels()
-}
-function pumpPersonLabels() {
-  if (labelsDisposed) return
-  // One shared queue bounds overlapping page/filter changes, not just one request batch.
-  while (activeLabelReads < 4 && labelQueue.length) {
-    const sceneId = labelQueue.shift()!
-    if (personLabels[sceneId] || labelRequests.has(sceneId)) continue
-    labelRequests.add(sceneId)
-    const epoch = labelEpoch
-    activeLabelReads++
-    void (async () => {
-      try {
-        const data = await readScenePeople(sceneId)
-        if (!labelsDisposed && epoch === labelEpoch && data.sceneId === sceneId)
-          rememberPeople(sceneId, data.people)
-      } catch {
-        /* A missing label never hides an administration record or changes its scope. */
-      } finally {
-        activeLabelReads--
-        pumpPersonLabels()
-      }
-    })()
-  }
-}
+const directoryNames = computed(
+  () => new Map(people.value.map((person) => [person.personId, person.displayName])),
+)
+// Only the explicit scene filter needs a complete current-use directory.
+// Across scenes the page already carries its own authorized labels.
 async function loadPeople() {
-  const epoch = ++peopleEpoch
+  peopleController?.abort()
+  peopleController = undefined
   people.value = []
   peopleError.value = false
   peopleBusy.value = false
-  if (!currentSceneId.value) return
-  peopleBusy.value = true
   const requestedScene = currentSceneId.value
+  if (!requestedScene) return
+  peopleBusy.value = true
+  const controller = (peopleController = new AbortController())
   try {
-    const data = await readScenePeople(requestedScene)
-    if (epoch === peopleEpoch) {
-      people.value = data.people
-      rememberPeople(requestedScene, data.people)
-    }
+    const data = await memoryViewRequest<{ sceneId: string; people: typeof people.value }>(
+      authenticatedFetch,
+      `/api/memory-people?${new URLSearchParams({ sceneId: requestedScene })}`,
+      controller,
+    )
+    if (data.sceneId !== requestedScene) throw new Error('scope')
+    if (peopleController === controller && !controller.signal.aborted) people.value = data.people
   } catch {
-    if (epoch === peopleEpoch) peopleError.value = true
+    if (peopleController === controller && !disposed) peopleError.value = true
   } finally {
-    if (epoch === peopleEpoch) peopleBusy.value = false
+    if (peopleController === controller) peopleBusy.value = false
   }
 }
 watch([sceneFilter, kindFilter, statusFilter, personFilter, query], (next, previous) => {
@@ -273,9 +214,6 @@ watch(
   },
 )
 const pageItems = computed(() => memories.value)
-watch(pageItems, () => {
-  void loadVisiblePersonNames()
-})
 watch(page, () => {
   if (page.value !== appliedPage) queuePageRead()
 })
@@ -373,6 +311,7 @@ function pageQuery() {
     page: page.value,
     limit: pageSize,
     scene: sceneFilter.value,
+    ...(sceneFilter.value === 'all' ? { labels: 'page' as const } : {}),
     person: personFilter.value,
     kind: kindFilter.value as Memory['kind'] | 'all',
     status: statusFilter.value as Memory['status'] | 'all',
@@ -382,7 +321,7 @@ function pageQuery() {
   }
 }
 function flushDeferredPageRead() {
-  if (!deferredPageRead || mutationBusy.value || modalOpen.value || labelsDisposed) return
+  if (!deferredPageRead || mutationBusy.value || modalOpen.value || disposed) return
   deferredPageRead = false
   if (JSON.stringify(pageQuery()) === appliedPageKey) return
   if (loaded.value) queuePageRead()
@@ -398,7 +337,7 @@ function finishMutation() {
   flushDeferredPageRead()
 }
 function queuePageRead() {
-  if (labelsDisposed) return
+  if (disposed) return
   if (mutationBusy.value || modalOpen.value) {
     deferredPageRead = true
     return
@@ -419,7 +358,7 @@ function queuePageRead() {
   )
 }
 async function readPage(allowModal = false): Promise<boolean> {
-  if (labelsDisposed || (modalOpen.value && !allowModal)) return false
+  if (disposed || (modalOpen.value && !allowModal)) return false
   cancelPageRead()
   const epoch = pageReadEpoch
   const controller = new AbortController()
@@ -437,12 +376,13 @@ async function readPage(allowModal = false): Promise<boolean> {
     if (
       epoch !== pageReadEpoch ||
       controller.signal.aborted ||
-      labelsDisposed ||
+      disposed ||
       requestKey !== JSON.stringify(pageQuery())
     )
       return false
     if (!records.data) throw new Error(records.error?.error ?? t('networkError'))
     memories.value = records.data.items
+    pageLabels.value = records.data.personLabels ?? []
     total.value = records.data.total
     matched.value = records.data.matched
     administrationPersonIds.value = records.data.personIds
@@ -459,7 +399,7 @@ async function readPage(allowModal = false): Promise<boolean> {
     if (
       epoch !== pageReadEpoch ||
       controller.signal.aborted ||
-      labelsDisposed ||
+      disposed ||
       requestKey !== JSON.stringify(pageQuery())
     )
       return false
@@ -481,27 +421,18 @@ async function load(reconcile = false) {
   saved.value = false
   try {
     const sceneRead = client.GET('/api/scenes').then((places) => {
-      if (!places.data || labelsDisposed) return places
-      labelEpoch++
-      labelQueue = []
-      labelRequests.clear()
-      scenePeopleRequests.clear()
-      peopleEpoch++
-      people.value = []
-      peopleBusy.value = false
-      for (const key of Object.keys(personLabels)) delete personLabels[key]
+      if (!places.data || disposed) return places
       scenes.value = places.data
       if (currentSceneId.value) void loadPeople()
-      void loadVisiblePersonNames()
       return places
     })
     const [recordsLoaded, places] = await Promise.all([readPage(reconcile), sceneRead])
     if (!recordsLoaded || !places.data)
       throw new Error(places.error?.error ?? (error.value || t('networkError')))
-    if (labelsDisposed) return
+    if (disposed) return
     if (JSON.stringify(pageQuery()) === appliedPageKey) recoveryRequired.value = false
   } catch (cause) {
-    if (labelsDisposed) return
+    if (disposed) return
     error.value = cause instanceof Error ? cause.message : t('networkError')
     if (confirmation.value) confirmationError.value = error.value
   } finally {
@@ -620,10 +551,8 @@ onMounted(() => {
 })
 onBeforeUnmount(() => {
   cancelPageRead()
-  labelsDisposed = true
-  labelEpoch++
-  peopleEpoch++
-  labelQueue = []
+  disposed = true
+  peopleController?.abort()
   pendingNavigation?.(false)
   window.removeEventListener('beforeunload', warnBeforeUnload)
 })

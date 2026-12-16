@@ -5,6 +5,8 @@ import (
 	"database/sql"
 	"errors"
 	"strings"
+
+	"github.com/killerprojecte/HumanEngine/backend/internal/usagehours"
 )
 
 var reportedColumns = []string{"reported_input_tokens", "reported_output_tokens", "reported_usage_calls", "cache_rate_input_tokens", "cache_rate_read_tokens", "cache_rate_known_calls"}
@@ -157,6 +159,9 @@ func InitializeStoreSchema(ctx context.Context, db *sql.DB) error {
 		}
 		return nil
 	}); err != nil {
+		return err
+	}
+	if err := transaction(ctx, db, func(tx *sql.Tx) error { return usagehours.Install(ctx, tx, usageColumns) }); err != nil {
 		return err
 	}
 	if _, err := db.ExecContext(ctx, modelCallsSchema); err != nil {

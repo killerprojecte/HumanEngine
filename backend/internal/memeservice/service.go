@@ -140,7 +140,19 @@ func (p *scope) candidates(c Context, key, value string) ([]*Object, error) {
 }
 
 func assetCandidatesQuery(c Context, key, value string) (string, []any) {
-	where := "(json_extract(value,'$.shared')=1 AND json_extract(value,'$.privacyReviewed')=1 AND COALESCE(json_extract(value,'$.knownOnly'),0)=0)"
+	const shared = "json_extract(value,'$.shared')=1 AND json_extract(value,'$.privacyReviewed')=1 AND COALESCE(json_extract(value,'$.knownOnly'),0)=0"
+	if key == "" {
+		// Address local source rows by scene and reviewed shared rows by
+		// the partial index. UNION de-duplicates assets accessible both ways.
+		groups := "SELECT id FROM meme_assets WHERE " + shared
+		var args []any
+		if !c.Simulation {
+			groups += " UNION SELECT asset_id FROM meme_sources WHERE scene_id=?"
+			args = append(args, c.SceneID)
+		}
+		return "SELECT value FROM meme_assets WHERE id IN (" + groups + ") ORDER BY rowid", args
+	}
+	where := "(" + shared + ")"
 	args := []any{}
 	if !c.Simulation {
 		where = "(" + where + " OR id IN (SELECT asset_id FROM meme_sources WHERE scene_id=?))"

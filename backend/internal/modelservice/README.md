@@ -23,7 +23,7 @@ into bot startup, settings writes, external-cost authorization or recovery.
   configured ranges 0–5 and 100–300,000 ms; one-based metadata; exponential
   250/500/... ms delays; source's existing 10,000 ms Retry-After/backoff maximum;
   cancellation before/after invocation and retry waiting; operation budget
-  calculation and handled-attempt propagation. No new retry or timeout limits.
+  calculation and handled-attempt propagation.
 - `completeRequest` failure handling: nonretryable failures still allow the next
   model. Retryability is the conjunction of attempted-model outcomes. Status is
   retained only if every failure is retryable; the last four private failures
@@ -35,6 +35,9 @@ into bot startup, settings writes, external-cost authorization or recovery.
   waits; native provider time begins after admission. Meaningful native streamed
   content stops managed provider and ancestor role timers without stopping
   parent cancellation. Custom and nonstreaming calls cannot disable deadlines.
+  Native HTTP streams then use the provider timeout as a sliding idle
+  deadline (at least 5 seconds), plus 30 minutes from first content. Only
+  meaningful new text, reasoning, or tool arguments advance the idle timer.
   A failure after native content is terminal `provider_stream_interrupted`, so
   response-validation failure cannot replay a request that produced content.
 - `invokeProtocol` / `scheduledRequest`: every attempt reacquires the real global

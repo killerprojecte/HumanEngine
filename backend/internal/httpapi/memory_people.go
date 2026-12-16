@@ -5,12 +5,14 @@ import (
 	"errors"
 	"net/http"
 	"net/url"
+	"strconv"
 	"strings"
 	"time"
 
 	"github.com/killerprojecte/HumanEngine/backend/internal/jsjson"
 	"github.com/killerprojecte/HumanEngine/backend/internal/memoryservice"
 	"github.com/killerprojecte/HumanEngine/backend/internal/observability"
+	"github.com/killerprojecte/HumanEngine/backend/internal/recovery"
 )
 
 const memoryPeoplePath = "/api/memory-people"
@@ -24,6 +26,11 @@ func peopleQuery(query url.Values, profile bool) *memoryservice.PeopleQuery {
 	want := 1
 	if profile {
 		want++
+	}
+	for _, name := range []string{"page", "limit"} {
+		if profile && query.Has(name) {
+			want++
+		}
 	}
 	if len(query) != want {
 		return nil
@@ -45,7 +52,31 @@ func peopleQuery(query url.Values, profile bool) *memoryservice.PeopleQuery {
 			return nil
 		}
 	}
-	return &memoryservice.PeopleQuery{SceneID: scene, PersonID: person}
+	out := &memoryservice.PeopleQuery{SceneID: scene, PersonID: person}
+	if !profile || (!query.Has("page") && !query.Has("limit")) {
+		return out
+	}
+	parse := func(name string, defaultValue, maxValue int64) (int64, bool) {
+		if !query.Has(name) {
+			return defaultValue, true
+		}
+		values := query[name]
+		if len(values) != 1 || values[0] == "" || values[0][0] < '1' || values[0][0] > '9' {
+			return 0, false
+		}
+		n, err := strconv.ParseInt(values[0], 10, 64)
+		return n, err == nil && n >= 1 && n <= maxValue
+	}
+	page, ok := parse("page", 1, 9007199254740991)
+	if !ok {
+		return nil
+	}
+	limit, ok := parse("limit", 20, 100)
+	if !ok {
+		return nil
+	}
+	out.Page, out.Limit = page, int(limit)
+	return out
 }
 
 func memoryReadID(value string) string {
@@ -95,7 +126,7 @@ func (s *Server) serveMemoryScopedRead(w http.ResponseWriter, r *http.Request, a
 		event := observability.Event{
 			Level: "error", Module: "http", Code: code, RequestID: requestID,
 			DurationMS: float64(time.Since(begin)) / float64(time.Millisecond),
-			Diagnostic: observability.Failed("Scoped memory read failed", operation, code, err),
+			Diagnostic: scopedReadDiagnostic(operation, code, err),
 		}
 		if errors.Is(ctx.Err(), context.Canceled) && errors.Is(err, context.Canceled) {
 			event.Level = "info"
@@ -115,4 +146,14 @@ func (s *Server) serveMemoryScopedRead(w http.ResponseWriter, r *http.Request, a
 			habitError(w, http.StatusServiceUnavailable, "Request failed; inspect server diagnostics", requestID)
 		}
 	}
+}
+
+// Keep the endpoint code and request ID, but report a separate actionable
+// cause without copying an error string or internal authority identifiers.
+func scopedReadDiagnostic(operation, code string, err error) *observability.Diagnostic {
+	d := observability.Failed("Scoped memory read failed", operation, code, err)
+	if d.Failure.Code == code && errors.Is(err, recovery.ErrPublicationHeadChanged) {
+		d.Failure.Code = "recovery_authority_head_changed"
+	}
+	return d
 }

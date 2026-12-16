@@ -38,48 +38,47 @@ func wait(t *testing.T, task *Task, want error) {
 		t.Fatalf("wait: %v want %v", e, want)
 	}
 }
-func TestOverwriteAndUnconditionalDelete(t *testing.T) {
+func TestCompletionCannotOrphanSameMessageWork(t *testing.T) {
 	o := New()
 	a, ac, ar := blocked(t, o, "s", "m")
 	b, bc, br := blocked(t, o, "s", "m")
-	o.CancelMessage("s", "m")
-	if ac.Err() != nil || bc.Err() != context.Canceled {
-		t.Fatal("overwrite cancellation differs")
+	if ac.Err() != nil || bc.Err() != nil {
+		t.Fatal("admission cancelled another media item")
 	}
 	close(ar)
 	wait(t, a, nil)
 	c, cc, cr := blocked(t, o, "s", "m")
+	o.CancelMessage("s", "m")
+	if bc.Err() != context.Canceled || cc.Err() != context.Canceled {
+		t.Fatal("older completion erased pending work")
+	}
 	close(br)
 	wait(t, b, context.Canceled)
-	o.CancelMessage("s", "m")
-	if cc.Err() != nil {
-		t.Fatal("old finally must erase replacement index")
-	}
 	close(cr)
-	wait(t, c, nil)
+	wait(t, c, context.Canceled)
 	if e := o.CloseAndWait(context.Background()); e != nil {
 		t.Fatal(e)
 	}
 }
-func TestScenePrefixAndMessageIsolation(t *testing.T) {
+func TestSceneAndMessageIsolation(t *testing.T) {
 	o := New()
 	a, ac, ar := blocked(t, o, "s", "m")
 	b, bc, br := blocked(t, o, "s2", "m")
 	c, cc, cr := blocked(t, o, "s|nested", "m")
-	o.CancelMessage("s", "other")
-	if ac.Err() != nil {
-		t.Fatal("wrong message cancelled")
+	o.CancelMessage("s", "nested|m")
+	if ac.Err() != nil || cc.Err() != nil {
+		t.Fatal("delimiter collision cancelled another scene")
 	}
 	o.CancelScene("s")
-	if ac.Err() != context.Canceled || cc.Err() != context.Canceled || bc.Err() != nil {
-		t.Fatal("source prefix mismatch")
+	if ac.Err() != context.Canceled || cc.Err() != nil || bc.Err() != nil {
+		t.Fatal("cancelled outside the exact scene")
 	}
 	close(ar)
 	close(br)
 	close(cr)
 	wait(t, a, context.Canceled)
 	wait(t, b, nil)
-	wait(t, c, context.Canceled)
+	wait(t, c, nil)
 }
 func TestCloseRetainsPhysicalJobsAndRetries(t *testing.T) {
 	o := New()
@@ -90,8 +89,8 @@ func TestCloseRetainsPhysicalJobsAndRetries(t *testing.T) {
 	if e := o.CloseAndWait(ctx); e != context.Canceled {
 		t.Fatalf("close returned %v", e)
 	}
-	if ac.Err() != nil || bc.Err() != context.Canceled {
-		t.Fatal("close must only abort current index")
+	if ac.Err() != context.Canceled || bc.Err() != context.Canceled {
+		t.Fatal("close must cancel every physical job")
 	}
 	if _, e := o.Accept("s", "n", func(context.Context) error { return nil }); e != ErrClosed {
 		t.Fatal(e)
@@ -99,10 +98,10 @@ func TestCloseRetainsPhysicalJobsAndRetries(t *testing.T) {
 	close(br)
 	wait(t, b, context.Canceled)
 	if e := o.CloseAndWait(ctx); e != context.Canceled {
-		t.Fatal("lost overwritten physical job")
+		t.Fatal("lost earlier physical job")
 	}
 	close(ar)
-	wait(t, a, nil)
+	wait(t, a, context.Canceled)
 	if e := o.CloseAndWait(ctx); e != nil {
 		t.Fatal("drained retry", e)
 	}
@@ -211,14 +210,14 @@ func TestPanicIsDiagnosedAfterDeferredCleanup(t *testing.T) {
 		t.Fatal(e)
 	}
 }
-func TestCloseSealsWithoutWaitingOrCancellingOrphans(t *testing.T) {
+func TestCloseSealsAndCancelsWithoutWaiting(t *testing.T) {
 	o := New()
 	a, ac, ar := blocked(t, o, "s", "m")
 	b, bc, br := blocked(t, o, "s", "m")
 	o.Close()
 	o.Close()
-	if ac.Err() != nil || bc.Err() != context.Canceled {
-		t.Fatal("close cancellation differs from source")
+	if ac.Err() != context.Canceled || bc.Err() != context.Canceled {
+		t.Fatal("close missed a same-message job")
 	}
 	if _, e := o.Accept("s", "n", func(context.Context) error { return nil }); e != ErrClosed {
 		t.Fatal(e)
@@ -230,7 +229,7 @@ func TestCloseSealsWithoutWaitingOrCancellingOrphans(t *testing.T) {
 	}
 	close(ar)
 	close(br)
-	wait(t, a, nil)
+	wait(t, a, context.Canceled)
 	wait(t, b, context.Canceled)
 	if e := o.CloseAndWait(context.Background()); e != nil {
 		t.Fatal(e)

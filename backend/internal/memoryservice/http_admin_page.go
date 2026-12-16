@@ -10,10 +10,12 @@ import (
 	"github.com/killerprojecte/HumanEngine/backend/internal/assertions"
 	"github.com/killerprojecte/HumanEngine/backend/internal/jsjson"
 	"github.com/killerprojecte/HumanEngine/backend/internal/jsstring"
+	"github.com/killerprojecte/HumanEngine/backend/internal/memoryread"
 	"github.com/killerprojecte/HumanEngine/backend/internal/topiccollation"
 )
 
 type AdminPageQuery struct {
+	PageLabels                             bool
 	Page                                   int64
 	Limit                                  int
 	Scene, Person, Kind, Status, Q, Locale string
@@ -38,15 +40,19 @@ func (a *AdminRead) PublishPage(ctx context.Context, q *AdminPageQuery, emit fun
 		if localeErr != nil {
 			return nil, localeErr
 		}
+		if q.Scene == "all" && q.Kind == "all" && q.Status == "all" &&
+			jsstring.Trim(q.Q) == "" && jsstring.Trim(q.Person) == "" {
+			return a.adminTypedPage(r, *q, locale)
+		}
 		records, err := adminRecords(r)
 		if err != nil {
 			return nil, err
 		}
-		return adminPage(records, *q, locale)
+		return a.adminPage(r, records, *q, locale)
 	}, func(body []byte) error { return emit(invalid, body) })
 }
 
-func adminPage(records []any, q AdminPageQuery, locale *topiccollation.RequestedLocale) ([]byte, error) {
+func (a *AdminRead) adminPage(r *assertions.Reader, records []any, q AdminPageQuery, locale *topiccollation.RequestedLocale) ([]byte, error) {
 	scene, scoped := strings.CutPrefix(q.Scene, "scene:")
 	if !scoped {
 		scene = ""
@@ -127,13 +133,119 @@ func adminPage(records []any, q AdminPageQuery, locale *topiccollation.Requested
 	for _, selected := range matching[start:min(start+q.Limit, count)] {
 		items = append(items, selected.record)
 	}
+	return a.finishAdminPage(r, q, records, items, facets, len(records), count, page)
+}
+
+func (a *AdminRead) finishAdminPage(r *assertions.Reader, q AdminPageQuery, records, items, facets []any, total, count, page int) ([]byte, error) {
 	result, _ := jsjson.NewObject(
 		jsjson.Member{Key: "items", Value: items},
-		jsjson.Member{Key: "total", Value: float64(len(records))},
+		jsjson.Member{Key: "total", Value: float64(total)},
 		jsjson.Member{Key: "matched", Value: float64(count)},
 		jsjson.Member{Key: "page", Value: float64(page)},
 		jsjson.Member{Key: "limit", Value: float64(q.Limit)},
 		jsjson.Member{Key: "personIds", Value: facets},
 	)
+	if q.PageLabels {
+		labels, err := a.pageLabels(r, records, items)
+		if err != nil {
+			return nil, err
+		}
+		_ = result.Set("personLabels", labels)
+	}
 	return jsjson.Marshal(result)
+}
+
+// pageLabels qualifies only visible (scene, person) pairs under the same
+// publication as the page. A current record elsewhere on another page can
+// authorize the name on an inactive row, but never across scenes.
+func (a *AdminRead) pageLabels(r *assertions.Reader, records, items []any) ([]any, error) {
+	type scenePeople struct {
+		wanted map[string]bool
+		ids    []string
+		probe  []string
+		probed map[string]int
+	}
+	groups := map[string]*scenePeople{}
+	scenes := []string{}
+	for _, item := range items {
+		scope := object(value(item.(*Object), "scope"))
+		scene, person := text(scope, "sceneId"), text(scope, "personId")
+		if text(scope, "kind") != "scene" || scene == "" || person == "" {
+			continue
+		}
+		if groups[scene] == nil {
+			groups[scene] = &scenePeople{wanted: map[string]bool{}, probed: map[string]int{}}
+			scenes = append(scenes, scene)
+		}
+		groups[scene].wanted[person] = true
+	}
+	labels := []any{}
+	if len(scenes) == 0 {
+		return labels, nil
+	}
+	for _, row := range records {
+		record := row.(*Object)
+		scope := object(value(record, "scope"))
+		group := groups[text(scope, "sceneId")]
+		person := text(scope, "personId")
+		if group != nil && text(scope, "kind") == "scene" && group.wanted[person] {
+			id := text(record, "id")
+			group.ids = append(group.ids, id)
+			// adminRecords and List share newest-row-first storage order.
+			// A few witnesses are sufficient only if every person is proven.
+			if group.probed[person] < 4 {
+				group.probed[person]++
+				group.probe = append(group.probe, id)
+			}
+		}
+	}
+	read, err := memoryread.New(r, a.memory.d.Authority)
+	if err != nil {
+		return nil, err
+	}
+	for _, scene := range scenes {
+		real, err := realPeopleScene(r, scene)
+		if err != nil {
+			return nil, err
+		}
+		if !real {
+			continue
+		}
+		group := groups[scene]
+		input := memoryread.Input{SceneID: scene, SceneOnly: true, IDs: group.probe}
+		visible, err := read.List(input)
+		if err != nil {
+			return nil, err
+		}
+		if len(group.probe) != len(group.ids) {
+			proven := make(map[string]bool, len(group.wanted))
+			for _, row := range visible {
+				person := text(peopleScope(row, scene), "personId")
+				if group.wanted[person] {
+					proven[person] = true
+				}
+			}
+			if len(proven) != len(group.wanted) {
+				input.IDs = group.ids
+				visible, err = read.List(input)
+				if err != nil {
+					return nil, err
+				}
+			}
+		}
+		names := peopleNames{r, scene, map[string]string{}}
+		for _, row := range visible {
+			person := text(peopleScope(row, scene), "personId")
+			if !group.wanted[person] {
+				continue
+			}
+			delete(group.wanted, person)
+			label := personObject("sceneId", scene, "personId", person)
+			// A corrupt presentation hint cannot hide an administration row.
+			if err := names.set(label, "displayName", person); err == nil && text(label, "displayName") != "" {
+				labels = append(labels, label)
+			}
+		}
+	}
+	return labels, nil
 }

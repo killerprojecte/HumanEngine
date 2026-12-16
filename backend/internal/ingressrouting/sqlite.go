@@ -16,6 +16,7 @@ type SQLiteRepository struct {
 	main      *sql.DB
 	authority *recovery.Authority
 	scenes    *scenestore.Store
+	reader    *recovery.ReadPublisher
 }
 
 func NewSQLiteRepository(main *sql.DB, authority *recovery.Authority) (*SQLiteRepository, error) {
@@ -24,12 +25,34 @@ func NewSQLiteRepository(main *sql.DB, authority *recovery.Authority) (*SQLiteRe
 	}
 	return &SQLiteRepository{main: main, authority: authority, scenes: &scenestore.Store{Main: main, Authority: authority}}, nil
 }
+
+// WithReadPublisher binds metadata reads to the installed owner's read-only
+// pool. PublishSnapshot verifies that exact owner and every current publication.
+// Discovery/identity writes still use the original writer.
+func (r *SQLiteRepository) WithReadPublisher(reader *recovery.ReadPublisher) *SQLiteRepository {
+	bound := *r
+	bound.reader = reader
+	return &bound
+}
+
+// WithReadPublisher only changes native ingress metadata reads. A router with
+// another backing store retains its original behavior.
+func (r *Router) WithReadPublisher(reader *recovery.ReadPublisher) *Router {
+	if r == nil {
+		return nil
+	}
+	if owner, ok := r.repository.(*SQLiteRepository); ok {
+		return &Router{repository: owner.WithReadPublisher(reader)}
+	}
+	return r
+}
+
 func (r *SQLiteRepository) value(ctx context.Context, query, key string) (value any, exists bool, err error) {
 	key, err = jsjson.UTF8Text(key)
 	if err != nil {
 		return nil, false, err
 	}
-	err = r.authority.Publish(ctx, r.main, func(conn *sql.Conn) ([]byte, error) {
+	err = r.authority.PublishSnapshot(ctx, r.main, r.reader, func(conn *sql.Conn) ([]byte, error) {
 		var raw string
 		e := conn.QueryRowContext(ctx, query, key).Scan(&raw)
 		if errors.Is(e, sql.ErrNoRows) {

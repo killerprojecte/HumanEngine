@@ -139,12 +139,13 @@ type ReadOptions struct {
 }
 
 type ReadService struct {
-	historical func(Context, Reference) (*Assertion, error)
-	sourceHead func(string, string) (*Object, error)
-	reader     *Reader
-	current    func(Context, Reference) (*Assertion, error)
-	enabled    func(Context) (bool, error)
-	check      func() error
+	historical  func(Context, Reference) (*Assertion, error)
+	sourceHead  func(string, string) (*Object, error)
+	primeInputs func([]string)
+	reader      *Reader
+	current     func(Context, Reference) (*Assertion, error)
+	enabled     func(Context) (bool, error)
+	check       func() error
 }
 
 // newReadService binds the production authority to an already-owned assertion
@@ -164,9 +165,16 @@ func newReadService(reader *Reader, assertionsReader *assertions.Reader, enabled
 	if err != nil {
 		return nil, err
 	}
-	return &ReadService{reader: reader, enabled: enabled, historical: func(ctx Context, ref Reference) (*Assertion, error) {
+	var prime func([]string)
+	if assertionsReader.UsesPinnedRead() {
+		prime = authority.PrimeDirectoryProofs
+	}
+	return &ReadService{reader: reader, enabled: enabled, primeInputs: prime, historical: func(ctx Context, ref Reference) (*Assertion, error) {
 		return authority.HistoricalAssertion(assertionauthority.Context{SceneID: ctx.SceneID, Simulation: ctx.Simulation}, ref)
 	}, sourceHead: func(scene, message string) (*Object, error) {
+		if assertionsReader.UsesPinnedRead() {
+			return authority.RegisteredSourceHead(scene, message)
+		}
 		events, err := assertionsReader.AuthoritySourceEvents()
 		if err != nil {
 			return nil, err

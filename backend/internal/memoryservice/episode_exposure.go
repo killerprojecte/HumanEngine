@@ -42,7 +42,7 @@ func (p episodeExposurePort) Query(ctx context.Context, c Context, input any) ([
 	}); err != nil || !enabled {
 		return []*Object{}, err
 	}
-	page, err := p.memory.memory.prepareEpisodes(ctx, EpisodesQuery{SceneID: c.SceneID, PersonID: input.(string)}, answerPlans)
+	page, err := p.memory.memory.prepareEpisodes(ctx, EpisodesQuery{SceneID: c.SceneID, PersonID: input.(string)}, answerPlans, true)
 	if err != nil {
 		return nil, err
 	}

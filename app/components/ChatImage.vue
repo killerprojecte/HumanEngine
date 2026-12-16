@@ -9,6 +9,10 @@ const decoded = ref(false)
 const failure = ref<'unavailable' | 'expired' | 'failed' | ''>('')
 const expanded = ref(false)
 const scale = ref(1)
+const root = ref<HTMLElement>()
+const reservedHeight = ref(0)
+let inView = false
+let observer: IntersectionObserver | undefined
 const viewport = ref<HTMLElement>()
 const trigger = ref<HTMLButtonElement>()
 let controller: AbortController | undefined
@@ -75,6 +79,8 @@ function imageError(event: Event) {
 function open() {
   if (!source.value || !decoded.value || failure.value) return
   scale.value = 1
+  window.addEventListener('popstate', popped)
+  window.addEventListener('keydown', keydown)
   historyMarker ||= `chat-image-${Date.now()}-${Math.random()}`
   if (history.state?.chatImagePreview !== historyMarker)
     history.pushState({ ...history.state, chatImagePreview: historyMarker }, '', location.href)
@@ -83,6 +89,7 @@ function open() {
 function close() {
   if (!expanded.value) return
   expanded.value = false
+  window.removeEventListener('keydown', keydown)
   if (historyMarker && history.state?.chatImagePreview === historyMarker) history.back()
   nextTick(() => trigger.value?.focus())
 }
@@ -93,10 +100,17 @@ function popped() {
     !!source.value &&
     decoded.value &&
     !failure.value
+  if (shouldOpen === expanded.value) return
   expanded.value = shouldOpen
-  if (!shouldOpen) nextTick(() => trigger.value?.focus())
+  if (shouldOpen) window.addEventListener('keydown', keydown)
+  else {
+    window.removeEventListener('keydown', keydown)
+    nextTick(() => trigger.value?.focus())
+  }
 }
 function dismissForNavigation() {
+  window.removeEventListener('keydown', keydown)
+  window.removeEventListener('popstate', popped)
   expanded.value = false
   if (historyMarker && history.state?.chatImagePreview === historyMarker) {
     const { chatImagePreview: _, ...state } = history.state
@@ -122,33 +136,54 @@ function keydown(event: KeyboardEvent) {
     scale.value = 1
   }
 }
-watch(
-  () => props.mediaUrl,
-  () => {
-    dismissForNavigation()
-    void load()
-  },
-)
-watch(authenticated, (value) => {
-  if (!value) {
-    dismissForNavigation()
-    release()
-  } else void load()
-})
+
+function refresh() {
+  dismissForNavigation()
+  reservedHeight.value = 0
+  failure.value = ''
+  if (inView && authenticated.value) void load()
+  else release()
+}
+watch(() => props.mediaUrl, refresh)
+watch(authenticated, refresh)
 onMounted(() => {
-  window.addEventListener('popstate', popped)
-  window.addEventListener('keydown', keydown)
-  void load()
+  if (!window.IntersectionObserver) {
+    inView = true
+    refresh()
+    return
+  }
+  observer = new IntersectionObserver(
+    (entries) => {
+      const entry = entries.at(-1)
+      if (!observer || !entry || inView === entry.isIntersecting) return
+      inView = entry.isIntersecting
+      if (inView) {
+        if (authenticated.value && !loading.value && !source.value && !failure.value) void load()
+      } else if (!expanded.value && !root.value?.contains(document.activeElement)) {
+        // Keep the measured row height when discarding a decoded image. The
+        // transcript can then retain its reading position during the next load.
+        if (decoded.value) reservedHeight.value = root.value?.offsetHeight ?? 0
+        release()
+      }
+    },
+    { root: root.value?.closest('[data-chat-viewport]'), rootMargin: '120px 0px' },
+  )
+  observer.observe(root.value!)
 })
 onBeforeUnmount(() => {
+  observer?.disconnect()
+  observer = undefined
   release()
-  window.removeEventListener('popstate', popped)
-  window.removeEventListener('keydown', keydown)
   dismissForNavigation()
 })
 </script>
 <template>
-  <span class="block my-2 max-w-full" :aria-busy="loading || (!!source && !decoded && !failure)">
+  <span
+    ref="root"
+    :style="{ minHeight: !decoded && reservedHeight ? reservedHeight + 'px' : undefined }"
+    class="block my-2 max-w-full"
+    :aria-busy="loading || (!!source && !decoded && !failure)"
+  >
     <span
       v-if="failure"
       role="status"

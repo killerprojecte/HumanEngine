@@ -11,6 +11,7 @@ type Emitter interface{ Emit(Event) error }
 type RetainedLogger interface {
 	Emitter
 	RetainedJSON() []byte
+	RecentJSON(limit int) []byte
 	Retention() RetentionStatus
 }
 

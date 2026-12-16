@@ -3,6 +3,7 @@ package app
 import (
 	"context"
 	"encoding/json"
+	"maps"
 	"net/http/httptest"
 	"os"
 	"reflect"
@@ -64,8 +65,16 @@ func TestLocalHistoryActualSource(t *testing.T) {
 			if err := json.Unmarshal(response.Body.Bytes(), &got); err != nil {
 				t.Fatal(err)
 			}
-			if !reflect.DeepEqual(got, tc.Body) {
-				t.Fatalf("body mismatch: got %s; want %+v", response.Body, tc.Body)
+			want := tc.Body
+			if tc.Status == 200 && tc.Path == "/api/scenes/fixture/history?source=local" {
+				// The TS fixture predates paging. The newest 30 of messages
+				// 0..39 start at message-10, which is the next exclusive cursor.
+				page := maps.Clone(tc.Body.(map[string]any))
+				page["nextCursor"] = "message-10"
+				want = page
+			}
+			if !reflect.DeepEqual(got, want) {
+				t.Fatalf("body mismatch: got %s; want %+v", response.Body, want)
 			}
 		})
 	}

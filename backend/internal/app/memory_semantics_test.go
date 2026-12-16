@@ -1,6 +1,7 @@
 package app
 
 import (
+	"context"
 	"crypto/sha256"
 	"database/sql"
 	"encoding/json"
@@ -225,6 +226,22 @@ func TestMemorySemanticsActualSource(t *testing.T) {
 				method = http.MethodGet
 			}
 			req := httptest.NewRequest(method, c.Path, strings.NewReader(c.Raw))
+			if c.Name == "all" {
+				// The source oracle has qualified, rejected and stale rows in
+				// several person partitions, not an empty list fast path.
+				conn, err := db.Conn(t.Context())
+				if err != nil {
+					t.Fatal(err)
+				}
+				defer conn.Close()
+				if _, err := conn.ExecContext(t.Context(), "BEGIN IMMEDIATE"); err != nil {
+					t.Fatal(err)
+				}
+				defer conn.ExecContext(context.Background(), "ROLLBACK")
+				ctx, cancel := context.WithTimeout(t.Context(), 900*time.Millisecond)
+				defer cancel()
+				req = req.WithContext(ctx)
+			}
 			var before recovery.Gate
 			if c.Journal != nil {
 				before, err = recovery.ReadGate(ctx, db)

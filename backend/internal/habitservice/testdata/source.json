@@ -9,7 +9,7 @@
     "src/memory/read/domain-source-events.ts": "503191095057564078f5fc2ba337de6682e5798ee6cbf9904547f96d1422e273",
     "src/memory/recovery/ledger.ts": "4c1a5f6cb400f5bbe636962e3bc332802f58998b291d6a5a05eb21685a6c1192",
     "src/memory/storage/event-revisions.ts": "a2bbccdc7c510dec5e4364b7e834e91e899bd20cf5b514ebe6149985b76e2963",
-    "package-lock.json": "c91aa97fcae8b66a305958ef5b7df9ff86fcbc2a6df1ec491fb4715de01875c4",
+    "package-lock.json": "f71c2a831327715df3081eeae1b3d65aea471822d49b3be7cdc90a9f1c774ba0",
     "backend/tests/generate-habit-service-fixtures.mjs": "33f1bbd975d703aff78dd72e85a35b68c8aff5fb5bd32758c211879af8e3fbe9"
   },
   "cases": [

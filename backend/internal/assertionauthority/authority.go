@@ -29,10 +29,12 @@ type Options struct {
 	DateParser *jsdate.Parser
 	// Compare must be the source deployment's native localeCompare (for equal
 	// observation instants). Requiring it avoids a silent Go lexical fallback.
-	Compare   func(string, string) (int, error)
-	NowMillis func() int64
+	Compare                 func(string, string) (int, error)
+	NowMillis               func() int64
+	CanonicalWorkspaceOrder bool
 }
 type Authority struct {
+	clock   *assertions.PeopleClock
 	read    readPort
 	events  sourcePort
 	options Options
@@ -55,7 +57,14 @@ func New(reader *assertions.Reader, options Options) (*Authority, error) {
 	if e != nil {
 		return nil, e
 	}
-	return &Authority{read: reader, events: events, options: options}, nil
+	a := &Authority{read: reader, events: events, options: options, clock: reader.PreparedPeopleClock()}
+	if a.clock != nil {
+		a.options.NowMillis = a.clock.NowMillis
+	}
+	if reader.UsesPinnedRead() {
+		a.read, a.events = newSnapshotPorts(reader, events)
+	}
+	return a, nil
 }
 func (a *Authority) recalled(source any) (bool, error) {
 	return a.read.Recalled(str(get(source, "sceneId")), str(get(source, "messageId")))
@@ -133,9 +142,13 @@ func (a *Authority) applicable(memory *Object, now int64, p path, cache positive
 		if !has(memory, field) {
 			continue
 		}
-		ms, valid, e := a.options.DateParser.ParseMillis(str(get(memory, field)))
+		raw := get(memory, field)
+		ms, valid, e := a.options.DateParser.ParseMillis(str(raw))
 		if e != nil {
 			return false, e
+		}
+		if a.clock != nil && raw != nil {
+			a.clock.Observe(ms, valid)
 		}
 		if valid && ((field == "validFrom" && ms > now) || (field == "validUntil" && ms <= now)) {
 			return false, nil
@@ -145,6 +158,11 @@ func (a *Authority) applicable(memory *Object, now int64, p path, cache positive
 		sources, e := fieldArray(memory, "sources")
 		if e != nil {
 			return false, e
+		}
+		if _, pinned := a.read.(*snapshotReads); pinned {
+			// DomainSourceCurrent includes the recall check. A separately
+			// pinned publisher verifies changes before publishing this answer.
+			return a.sourcesCurrent(sources)
 		}
 		for _, source := range sources {
 			recalled, e := a.recalled(source)
@@ -158,7 +176,7 @@ func (a *Authority) applicable(memory *Object, now int64, p path, cache positive
 		}
 		return true, nil
 	}
-	proofs, e := a.read.Proofs(id)
+	proofs, e := a.visibilityProofs(id)
 	if e != nil {
 		return false, e
 	}
@@ -191,27 +209,32 @@ func (a *Authority) applicable(memory *Object, now int64, p path, cache positive
 		if !ok {
 			continue
 		}
-		// Source applicability calls recalled and sourceCurrent independently.
-		for _, source := range sources {
-			recalled, e := a.recalled(source)
-			if e != nil {
-				return false, e
+		// Outside pinned SQL reads preserve the legacy order of observations.
+		// Inside the immutable view, the previous pass covered every source
+		// and already rejected recalled, edited, or unqualified evidence.
+		if _, pinned := a.read.(*snapshotReads); !pinned {
+			// Source applicability calls recalled and sourceCurrent independently.
+			for _, source := range sources {
+				recalled, e := a.recalled(source)
+				if e != nil {
+					return false, e
+				}
+				if recalled {
+					ok = false
+					break
+				}
+				current, e := a.DomainSourceCurrent(object(source))
+				if e != nil {
+					return false, e
+				}
+				if !current {
+					ok = false
+					break
+				}
 			}
-			if recalled {
-				ok = false
-				break
+			if !ok {
+				continue
 			}
-			current, e := a.DomainSourceCurrent(object(source))
-			if e != nil {
-				return false, e
-			}
-			if !current {
-				ok = false
-				break
-			}
-		}
-		if !ok {
-			continue
 		}
 		parents, e := fieldArray(proof, "parents")
 		if e != nil {
@@ -362,6 +385,11 @@ func (a *Authority) SanitizeWithProofs(memory *Object) (*Object, []any, error) {
 	if e != nil {
 		return nil, nil, e
 	}
+	return a.projectCurrentRecord(memory, proofs)
+}
+
+func (a *Authority) projectCurrentRecord(memory *Object, proofs []any) (*Object, []any, error) {
+	var e error
 	var sources []any
 	if get(memory, "lineageStatus") == "verified" {
 		sources, e = proofSources(proofs)
@@ -386,6 +414,10 @@ func (a *Authority) SanitizeWithProofs(memory *Object) (*Object, []any, error) {
 	}
 	record := memory.Clone()
 	_ = record.Set("sources", sources)
+	if len(proofs) == 0 {
+		record.Delete("observedAt")
+		return record, proofs, nil
+	}
 	record, e = a.WithObservation(record, proofs)
 	return record, proofs, e
 }
@@ -505,6 +537,16 @@ func (a *Authority) RelationAuthority(ctx Context, ref Reference) (*Result, erro
 	ok, e = a.CurrentApplicable(record)
 	if e != nil || !ok {
 		return nil, e
+	}
+	// A current scene assertion in a pinned SQL view gets precisely the
+	// proofs Sanitize uses. Repeating the history, parent and source walk
+	// cannot discover new evidence in this view. Keep non-pinned ordering.
+	if _, pinned := a.read.(*snapshotReads); pinned {
+		visible, proofs, err := a.SanitizeWithProofs(record)
+		if err != nil {
+			return nil, err
+		}
+		return result(visible, proofs)
 	}
 	proofs, e := a.currentProofs(record)
 	if e != nil {

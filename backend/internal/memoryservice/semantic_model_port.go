@@ -142,13 +142,17 @@ func (p *semanticModelPort) load(reads botruntime.ReadAuthority, c Context) (pag
 }
 
 // semanticPartitionInReadScope computes the same scoped partition as model
-// exposure, after a caller has performed any prerequisite import outside reads.
+// exposure from existing qualified revisions without importing old records.
 func semanticPartitionInReadScope(r *assertions.Reader, opts assertionauthority.Options, current func(semantic.Context, *Object) (*Object, error), c semantic.Context, person any) (string, error) {
 	read, e := memoryread.New(r, opts)
 	if e != nil {
 		return "", e
 	}
-	records, e := read.List(memoryread.Input{SceneID: c.SceneID, Simulation: c.Simulation})
+	if c.Simulation {
+		return "", nil
+	}
+	personID, _ := person.(string)
+	records, e := read.List(memoryread.Input{SceneID: c.SceneID, PersonID: personID, SceneOnly: true})
 	if e != nil {
 		return "", e
 	}

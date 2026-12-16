@@ -35,6 +35,7 @@ type Ports struct {
 	BeforeTrialWrite         func(*recovery.WriteSession, recovery.ExperienceTrial) error
 	Now                      func() int64
 	ID                       func() string
+	nativeReads              bool
 }
 type Service struct {
 	main         *sql.DB
@@ -42,6 +43,7 @@ type Service struct {
 	session      *recovery.WriteSession
 	ports        Ports
 	bindingError error
+	lifecycle    *HTTPListLifecycle
 }
 type call struct {
 	store
@@ -486,12 +488,7 @@ func (c *call) list(ctx Context, options ListOptions) ListResult {
 		c.expire(p)
 	}
 	for _, p := range rows {
-		if p.Status == "active" && (!c.supported(p, false) || expired(p.ExpiresAt, c.now())) {
-			next := p
-			next.Status = "suspended"
-			next.Reason = "support_or_expiry_invalid"
-			p = c.save(p, next)
-		}
+		p = c.suspendInvalidActive(p)
 		if options.Status == "" || p.Status == options.Status {
 			out.Items = append(out.Items, p)
 		}
@@ -502,6 +499,16 @@ func (c *call) list(ctx Context, options ListOptions) ListResult {
 	}
 	return out
 }
+func (c *call) suspendInvalidActive(p Policy) Policy {
+	if p.Status == "active" && (expired(p.ExpiresAt, c.now()) || !c.supported(p, false)) {
+		next := p
+		next.Status = "suspended"
+		next.Reason = "support_or_expiry_invalid"
+		return c.save(p, next)
+	}
+	return p
+}
+
 func (s *Service) List(ctx context.Context, scope Context, options ListOptions) (result ListResult, err error) {
 	err = s.run(ctx, func(c *call) { result = c.list(scope, options) })
 	return

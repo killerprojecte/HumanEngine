@@ -156,25 +156,6 @@ func (h *V1Host) endAdapterCall(lease *nodeLease, id string) {
 		call.cancel()
 	}
 }
-func (p *nodeProcess) notify(message map[string]any) error {
-	bytes, err := json.Marshal(message)
-	if err != nil {
-		return err
-	}
-	p.write.Lock()
-	err = p.writeErr
-	if err == nil {
-		p.writeQueue = append(p.writeQueue, append(bytes, '\n'))
-	}
-	p.write.Unlock()
-	if err == nil {
-		select {
-		case p.writeWake <- struct{}{}:
-		default:
-		}
-	}
-	return err
-}
 func (h *V1Host) adapterRPC(process *nodeProcess, request nodeReply) {
 	response := map[string]any{"op": "adapter_response", "plugin": request.Plugin, "requestId": request.RequestID}
 	result, err := h.adapterService(process, request)
@@ -397,7 +378,18 @@ func (h *V1Host) invokeAdapter(ctx context.Context, id string, generation uint64
 		h.lifecycle.Unlock()
 		return nil, false, err
 	}
-	pending, err := lease.process.begin(map[string]any{"op": "invoke_adapter", "plugin": lease.key, "handle": handle, "args": json.RawMessage(encoded), "beforeTransmit": before != nil})
+	h.lifecycle.Unlock()
+	slot, err := lease.reserveInvocation(ctx)
+	if err != nil {
+		return nil, false, err
+	}
+	defer slot.release()
+	h.lifecycle.Lock()
+	if h.closed || lease.closing || !protocolProcessLive(lease) || lease.handles[handle] != "adapterMethod" {
+		h.lifecycle.Unlock()
+		return nil, false, ErrNotLoaded
+	}
+	pending, err := slot.begin(map[string]any{"op": "invoke_adapter", "plugin": lease.key, "handle": handle, "args": json.RawMessage(encoded), "beforeTransmit": before != nil})
 	if err != nil {
 		h.lifecycle.Unlock()
 		return nil, false, err
@@ -407,13 +399,16 @@ func (h *V1Host) invokeAdapter(ctx context.Context, id string, generation uint64
 	defer h.endAdapterCall(lease, pending.id)
 	result, err := pending.wait(ctx)
 	if ctx.Err() != nil {
-		_, cancelErr := lease.process.call(context.Background(), map[string]any{"op": "cancel_invoke", "plugin": lease.key, "invocationId": pending.id})
+		cancelErr := pending.cancelInvocation()
 		err = errors.Join(ctx.Err(), cancelErr)
 		result = nil
 	}
 	h.lifecycle.Lock()
 	live := !h.closed && !lease.closing && protocolProcessLive(lease)
 	h.lifecycle.Unlock()
+	if err != nil && pending.unsent() {
+		return nil, false, err
+	}
 	if !live && (operation != "send" || err != nil) {
 		return nil, true, ErrNotLoaded
 	}

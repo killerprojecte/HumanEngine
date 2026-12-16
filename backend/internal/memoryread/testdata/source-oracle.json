@@ -14,7 +14,7 @@
     "src/memory/domain/proofs.ts": "7750cf6113c5d61713ab408c43744ee5c74d0a5fadb9eb85902264773f160708",
     "src/memory/domain/record-values.ts": "d2022164f6fa4d36f4a8993b87f784c6f959a69c48270ec1da4786a3ee375dfc",
     "src/memory/write/subject-attribution.ts": "d3cec07452a8529f12011a6c827bb3969da3f25109e6461b68f53f6903ad30bc",
-    "package-lock.json": "c91aa97fcae8b66a305958ef5b7df9ff86fcbc2a6df1ec491fb4715de01875c4"
+    "package-lock.json": "f71c2a831327715df3081eeae1b3d65aea471822d49b3be7cdc90a9f1c774ba0"
   },
   "scenarios": [
     {

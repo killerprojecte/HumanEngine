@@ -43,8 +43,29 @@ func (m *Maintenance) InitializeOfflineMemory(ctx context.Context) error {
 		if !enabled {
 			return errors.New("projection_fts5_required: build backend with -tags sqlite_fts5")
 		}
-		_, e := tx.ExecContext(ctx, projectionProcessorDDL)
-		return e
+		if _, e := tx.ExecContext(ctx, projectionProcessorDDL); e != nil {
+			return e
+		}
+		for _, statement := range []string{ClearProjectionLocatorSQL, PopulateProjectionLocatorSQL} {
+			if _, e := tx.ExecContext(ctx, statement); e != nil {
+				return e
+			}
+		}
+		// Refuse a partial staging rebuild (including an ignored insert).
+		// No work may consume this locator until the same transaction verifies
+		// that each virtual row is covered, with no extra pairs.
+		var complete bool
+		if e := tx.QueryRowContext(ctx, `SELECT COUNT(*)=COUNT(l.fts_rowid)
+            AND COUNT(*)=(SELECT COUNT(*) FROM main.memory_fts_row_locator)
+            FROM main.memory_fts AS f LEFT JOIN main.memory_fts_row_locator AS l
+            ON l.assertion_id=f.assertion_id AND l.fts_rowid=f.rowid
+            WHERE f.assertion_id IS NOT NULL`).Scan(&complete); e != nil {
+			return e
+		}
+		if !complete {
+			return errors.New("projection_locator_incomplete")
+		}
+		return nil
 	}); e != nil {
 		return e
 	}

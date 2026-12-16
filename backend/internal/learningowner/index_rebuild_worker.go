@@ -18,9 +18,11 @@ import (
 type indexRouterBuilder func(context.Context, *Object) (*providertransport.NativeModels, error)
 
 type indexWork struct {
-	mu      sync.Mutex
-	task    *indexTask
-	closing bool
+	mu             sync.Mutex
+	admitting      chan struct{}
+	abortAdmission context.CancelFunc
+	task           *indexTask
+	closing        bool
 }
 type indexTask struct {
 	lease     indexRebuildLease
@@ -41,16 +43,29 @@ func (o *Owner) indexWriter(ctx context.Context, fn func(*recovery.WriteSession)
 func (o *Owner) dispatchIndexWork(ctx context.Context, expected *string, revision string, resume, confirmed bool, builder indexRouterBuilder) (*Object, error) {
 	w := &o.rebuild
 	w.mu.Lock()
-	defer w.mu.Unlock()
 	if o.closed.Load() || w.closing {
+		w.mu.Unlock()
 		return nil, errors.New("embedding_rebuild_closed")
 	}
-	if w.task != nil {
+	if w.task != nil || w.admitting != nil {
+		w.mu.Unlock()
 		return nil, errors.New("embedding_rebuild_busy")
 	}
 	if builder == nil {
+		w.mu.Unlock()
 		return nil, errors.New("embedding_rebuild_router_required")
 	}
+	// Reserve the local slot, not the mutex, while waiting for the DB.
+	ctx, abort := context.WithCancel(ctx)
+	w.admitting, w.abortAdmission = make(chan struct{}), abort
+	w.mu.Unlock()
+	defer func() {
+		abort()
+		w.mu.Lock()
+		close(w.admitting)
+		w.admitting, w.abortAdmission = nil, nil
+		w.mu.Unlock()
+	}()
 	if o.indexOwner == "" {
 		id, err := indexID()
 		if err != nil {
@@ -121,11 +136,11 @@ func (o *Owner) dispatchIndexWork(ctx context.Context, expected *string, revisio
 		if str(state.job, "state") == "running" {
 			return errors.New("embedding_rebuild_busy")
 		}
-		rows, err := o.d.Memory.IndexableInSession(ctx, ws)
+		total, _, err := o.rebuildCoverage(ctx, ws, nil)
 		if err != nil {
 			return err
 		}
-		job, err = o.submitIndexRebuildInSession(ws, expected, revision, lease, len(rows))
+		job, err = o.submitIndexRebuildInSession(ws, expected, revision, lease, total)
 		if err != nil {
 			return err
 		}
@@ -137,13 +152,18 @@ func (o *Owner) dispatchIndexWork(ctx context.Context, expected *string, revisio
 	o.indexBootstrap.Store(false)
 	owned, cancel := context.WithCancel(context.Background())
 	task := &indexTask{lease: lease, cancel: cancel, done: make(chan struct{}), started: make(chan struct{})}
+	w.mu.Lock()
+	if w.closing {
+		cancel()
+	}
 	w.task = task
+	w.mu.Unlock()
 	go func() {
 		defer func() {
 			cancel()
 			w.mu.Lock()
 			close(task.done)
-			if task.err == nil {
+			if task.err == nil && !w.closing {
 				w.task = nil
 			}
 			w.mu.Unlock()
@@ -179,12 +199,22 @@ func (o *Owner) awaitInitialIndexWork(ctx context.Context, job *Object) error {
 func (o *Owner) stopIndexWork(ctx context.Context, expected *string, cancel bool) (job *Object, err error) {
 	w := &o.rebuild
 	w.mu.Lock()
-	defer w.mu.Unlock()
+	pending := w.admitting
+	w.mu.Unlock()
+	if pending != nil {
+		select {
+		case <-pending:
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		}
+	}
 	err = o.indexWriter(ctx, func(ws *recovery.WriteSession) error {
 		var err error
 		job, err = stopIndexRebuildInSession(ws, expected, cancel)
 		return err
 	})
+	w.mu.Lock()
+	defer w.mu.Unlock()
 	if err == nil && w.task != nil && w.task.lease.identifies(job) {
 		w.task.cancel()
 	}
@@ -195,6 +225,16 @@ func (o *Owner) closeIndexWork(ctx context.Context) error {
 	w := &o.rebuild
 	w.mu.Lock()
 	w.closing = true
+	if pending := w.admitting; pending != nil {
+		w.abortAdmission()
+		w.mu.Unlock()
+		select {
+		case <-pending:
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+		w.mu.Lock()
+	}
 	task := w.task
 	if task == nil {
 		w.mu.Unlock()

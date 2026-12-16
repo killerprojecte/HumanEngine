@@ -89,16 +89,7 @@ type modelBudgetRead struct {
 }
 
 func (b modelBudgetRead) Current(ctx context.Context) (providertransport.BudgetGate, error) {
-	var result providertransport.BudgetGate
-	err := b.authority.PublishSnapshot(ctx, b.service.DB, b.reader, func(conn *sql.Conn) ([]byte, error) {
-		var err error
-		result, err = b.service.CurrentOnSnapshot(ctx, conn)
-		return nil, err
-	}, func([]byte) error { return nil })
-	if err != nil {
-		return nil, err
-	}
-	return result, nil
+	return b.service.CurrentPublished(ctx, b.authority, b.reader)
 }
 
 func runtimeSettings(v map[string]any) botruntime.Settings {

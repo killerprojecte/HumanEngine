@@ -22,6 +22,10 @@ func memoryPageQuery(values url.Values) *memoryservice.AdminPageQuery {
 	kind := first("kind", "all")
 	status := first("status", "all")
 	locale := first("locale", "en")
+	labels := first("labels", "")
+	if values.Has("labels") && labels != "page" {
+		return nil
+	}
 	person, search := first("person", ""), first("q", "")
 	if !valid || !okPage || !okLimit || (scene != "all" && scene != "public" && (!strings.HasPrefix(scene, "scene:") || len(scene) == 6)) ||
 		!experienceMember(kind, "all", "fact", "claim", "term", "experience", "summary") ||
@@ -31,6 +35,6 @@ func memoryPageQuery(values url.Values) *memoryservice.AdminPageQuery {
 	}
 	return &memoryservice.AdminPageQuery{
 		Page: page, Limit: int(limit), Scene: scene, Kind: kind, Status: status,
-		Person: person, Q: search, Locale: locale,
+		Person: person, Q: search, Locale: locale, PageLabels: labels == "page",
 	}
 }

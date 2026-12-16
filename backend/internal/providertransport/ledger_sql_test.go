@@ -389,3 +389,98 @@ func TestSQLLedgerDiskReopenAndEvidenceAtomicity(t *testing.T) {
 	ledgerMust(t, e)
 	ledgerMust(t, l.Reconcile(ledgerTestContext, f.Base.ID, f.Full, "evidence"))
 }
+
+// Mixed-day and mixed-lane coverage is read from the same snapshot even if
+// historical revisions change outside this process. The known part of a
+// partial receipt belongs only to its day; unresolved holds carry forward.
+func TestSQLLedgerIndexedWindowCoverage(t *testing.T) {
+	db, l := ledgerDatabase(t)
+	ctx := t.Context()
+	_, err := db.ExecContext(ctx, `WITH entries(id,day,lane,state,known,held,flag) AS (VALUES
+    ('a','2026-11-08','foreground','partial',45,15,1),
+    ('b','2026-11-08','realtime','complete',100,0,0),
+    ('c','2026-11-08','foreground','reserved',0,20,0),
+    ('d','2026-11-07','realtime','partial',85,25,0),
+    ('e','2026-11-07','maintenance','started',0,40,0),
+    ('f','2026-11-07','maintenance','complete',57,0,0),
+    ('g','2026-11-07','realtime','unknown',0,17,1))
+    INSERT INTO budget_attempts(id,payload_hash,payload,policy,boot_id,state,window_start,lane,
+        reserved_nano,known_nano,held_nano,created_at,overrun,unbounded_exposure)
+    SELECT id,'test','{}','{}','boot',state,day,lane,known+held,known,held,'now',flag,flag FROM entries`)
+	ledgerMust(t, err)
+	p := BudgetPolicy{DailyNanoUSD: 1000, Mode: "best_effort"}
+	got, err := l.Coverage(ctx, p)
+	ledgerMust(t, err)
+	if got.KnownNanoUSD != 145 || got.HeldNanoUSD != 35 || got.CarriedNanoUSD != 82 || got.UnresolvedNanoUSD != 57 ||
+		got.RemainingNanoUSD != 738 || got.OverrunAttempts != 2 || got.UnboundedAttempts != 2 ||
+		!reflect.DeepEqual(got.LaneExposureNanoUSD, map[string]int64{"foreground": 80, "realtime": 142, "maintenance": 40}) {
+		t.Fatalf("bad daily coverage: %+v", got)
+	}
+	l.Now = func() time.Time { return time.Date(2026, 11, 9, 0, 0, 0, 0, time.UTC) }
+	got, err = l.Coverage(ctx, p)
+	ledgerMust(t, err)
+	if got.KnownNanoUSD != 0 || got.HeldNanoUSD != 0 || got.CarriedNanoUSD != 117 || got.UnresolvedNanoUSD != 57 || got.RemainingNanoUSD != 883 {
+		t.Fatalf("bad rollover: %+v", got)
+	}
+	for _, value := range []int64{-1, maxBudgetInteger} {
+		_, err = db.ExecContext(ctx, `UPDATE budget_attempts SET window_start='2026-11-09',
+            known_nano=CASE WHEN id='a' THEN ? ELSE 10 END`, value)
+		ledgerMust(t, err)
+		if _, err = l.Coverage(ctx, p); err == nil || err.Error() != "budget_amount_overflow" {
+			t.Fatalf("unsafe total %d: %v", value, err)
+		}
+	}
+}
+
+// A reservation populates today's reference totals exactly once. Exercise
+// monetary changes, invalidation and rollback in the actual SQLite database.
+func TestSQLLedgerKnownProjectionTransactionBoundaries(t *testing.T) {
+	db, l := ledgerDatabase(t)
+	ctx := t.Context()
+	f := ledgerFixtureLoad(t)
+	ledgerMust(t, l.Reserve(ctx, f.Base, f.Policy))
+	ok, err := l.Start(ctx, f.Base.ID)
+	ledgerMust(t, err)
+	if !ok {
+		t.Fatal("start")
+	}
+	assertKnown := func(want int64) {
+		t.Helper()
+		got, e := l.Coverage(ctx, f.Policy)
+		ledgerMust(t, e)
+		if got.KnownNanoUSD != want {
+			t.Fatalf("known=%d want=%d", got.KnownNanoUSD, want)
+		}
+	}
+	tx, err := db.BeginTx(ctx, nil)
+	ledgerMust(t, err)
+	_, err = tx.ExecContext(ctx, "UPDATE budget_attempts SET known_nano=37")
+	ledgerMust(t, err)
+	var inside int64
+	ledgerMust(t, tx.QueryRowContext(ctx, "SELECT amount FROM budget_current_known WHERE lane='foreground'").Scan(&inside))
+	if inside != 37 {
+		t.Fatal("receipt and projection not in same transaction")
+	}
+	ledgerMust(t, tx.Rollback())
+	assertKnown(0)
+	ledgerMust(t, l.Settle(ctx, f.Base.ID, f.Full))
+	ledgerMust(t, l.Settle(ctx, f.Base.ID, f.Full))
+	settled, e := l.Get(ctx, f.Base.ID)
+	ledgerMust(t, e)
+	assertKnown(settled.KnownNanoUSD)
+	_, err = db.ExecContext(ctx, `INSERT INTO budget_attempts(id,payload_hash,payload,policy,boot_id,state,window_start,lane,reserved_nano,known_nano,held_nano,created_at)
+        VALUES('import','test','{}','{}','other','complete','2026-11-08','realtime',100,100,0,'now')`)
+	ledgerMust(t, err)
+	assertKnown(settled.KnownNanoUSD + 100)
+	r := f.Base
+	r.ID = "other"
+	r.RequestID = "other"
+	r.Lane = "maintenance"
+	ledgerMust(t, l.Reserve(ctx, r, f.Policy))
+	_, err = db.ExecContext(ctx, "UPDATE budget_attempts SET known_nano=66 WHERE id='import'")
+	ledgerMust(t, err)
+	assertKnown(settled.KnownNanoUSD + 66)
+	_, err = db.ExecContext(ctx, "DELETE FROM budget_attempts WHERE id='import'")
+	ledgerMust(t, err)
+	assertKnown(settled.KnownNanoUSD)
+}

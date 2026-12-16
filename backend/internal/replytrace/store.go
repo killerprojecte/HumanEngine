@@ -70,17 +70,29 @@ type Trace struct {
 }
 
 type Store struct {
-	db  *sql.DB
-	now func() time.Time
+	db   *sql.DB
+	now  func() time.Time
+	wake func()
 }
 
 func Open(ctx context.Context, db *sql.DB) (*Store, error) {
-	store := &Store{db: db, now: time.Now}
+	return OpenManaged(ctx, db, nil)
+}
+
+// OpenManaged is paired with the application's existing retention worker,
+// which requests an initial sweep on startup. A non-nil wake must enqueue
+// without blocking. Standalone callers retain synchronous expiry.
+func OpenManaged(ctx context.Context, db *sql.DB, wake func()) (*Store, error) {
+	store := &Store{db: db, now: time.Now, wake: wake}
 	if _, err := db.ExecContext(ctx, schema); err != nil {
 		return nil, err
 	}
-	_, err := db.ExecContext(ctx, "DELETE FROM reply_traces WHERE sent_at_ms <= ?", store.cutoff())
-	return store, err
+	if wake == nil {
+		if _, err := db.ExecContext(ctx, "DELETE FROM reply_traces WHERE sent_at_ms <= ?", store.cutoff()); err != nil {
+			return nil, err
+		}
+	}
+	return store, nil
 }
 
 func (s *Store) cutoff() int64 { return s.now().Add(-retention).UnixMilli() }
@@ -109,10 +121,48 @@ func (s *Store) Record(ctx context.Context, trace Trace) error {
 			return err
 		}
 	}
-	if _, err = tx.ExecContext(ctx, "DELETE FROM reply_traces WHERE sent_at_ms <= ?", cutoff); err != nil {
+	var more bool
+	if s.wake == nil {
+		_, err = tx.ExecContext(ctx, "DELETE FROM reply_traces WHERE sent_at_ms <= ?", cutoff)
+	} else {
+		more, err = prune(ctx, tx, cutoff, 16)
+	}
+	if err != nil {
 		return err
 	}
-	return tx.Commit()
+	if err = tx.Commit(); err == nil && more {
+		s.wake()
+	}
+	return err
+}
+
+// The primary key is a pair on a WITHOUT ROWID table. The existing expiry
+// index orders candidates by time and includes both columns. Releasing W
+// between batches keeps an idle day's cleanup off the next reply.
+func prune(ctx context.Context, tx *sql.Tx, cutoff, batch int64) (bool, error) {
+	result, err := tx.ExecContext(ctx, `DELETE FROM reply_traces WHERE (scene_id,message_id) IN (
+  SELECT scene_id,message_id FROM reply_traces WHERE sent_at_ms <= ? ORDER BY sent_at_ms LIMIT ?
+ )`, cutoff, batch)
+	if err != nil {
+		return false, err
+	}
+	n, err := result.RowsAffected()
+	return n == batch, err
+}
+
+// PruneBatch only deletes already-invisible rows. ReadOn applies the exact
+// 24-hour cutoff independently, including during shutdown and restart.
+func (s *Store) PruneBatch(ctx context.Context) (bool, error) {
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return false, err
+	}
+	defer tx.Rollback()
+	more, err := prune(ctx, tx, s.cutoff(), 128)
+	if err != nil {
+		return false, err
+	}
+	return more, tx.Commit()
 }
 
 // ReadOn uses the application's already-pinned publication connection.

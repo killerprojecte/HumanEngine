@@ -263,9 +263,13 @@ func (s *PrivacyService) transform(head *Object, transform evidenceTransform, ki
 		if e != nil {
 			return e
 		}
-		timeSame, e := jsonEqual(timeline, latest)
-		if e != nil {
-			return e
+		// An absent timeline is valid for a retained legacy commitment.
+		timeSame := timeline == nil && latest == nil
+		if timeline != nil && latest != nil {
+			timeSame, e = jsonEqual(timeline, latest)
+			if e != nil {
+				return e
+			}
 		}
 		if timeSame {
 			return nil

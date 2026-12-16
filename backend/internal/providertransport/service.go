@@ -30,7 +30,7 @@ func (s *BudgetService) Current(ctx context.Context) (BudgetGate, error) {
 	if err != nil {
 		return nil, err
 	}
-	return s.gate(settings)
+	return s.gate(settings, s.settings)
 }
 
 // CurrentOnSnapshot evaluates the same budget and restoration admission on an
@@ -40,10 +40,30 @@ func (s *BudgetService) CurrentOnSnapshot(ctx context.Context, read *sql.Conn) (
 	if err != nil {
 		return nil, err
 	}
-	return s.gate(settings)
+	return s.gate(settings, s.settings)
 }
 
-func (s *BudgetService) gate(settings *jsjson.Object) (BudgetGate, error) {
+// CurrentPublished also checks the restoration hold and fresh settings for
+// every policy read. Never capture a caller's read connection past its guard;
+// actual reservations and settlements still acquire the ledger writer.
+func (s *BudgetService) CurrentPublished(ctx context.Context, a *recovery.Authority, reader *recovery.ReadPublisher) (BudgetGate, error) {
+	current := func(ctx context.Context) (*jsjson.Object, error) {
+		var settings *jsjson.Object
+		err := a.PublishSnapshot(ctx, s.DB, reader, func(conn *sql.Conn) ([]byte, error) {
+			var err error
+			settings, err = budgetSettingsWithHold(ctx, conn)
+			return nil, err
+		}, func([]byte) error { return nil })
+		return settings, err
+	}
+	settings, err := current(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return s.gate(settings, current)
+}
+
+func (s *BudgetService) gate(settings *jsjson.Object, refresh func(context.Context) (*jsjson.Object, error)) (BudgetGate, error) {
 	enabled, _ := settings.Get("budgetExperimentEnabled")
 	if enabled != true {
 		return nil, nil
@@ -56,7 +76,7 @@ func (s *BudgetService) gate(settings *jsjson.Object) (BudgetGate, error) {
 		return nil, errors.New("budget_owner_required")
 	}
 	return &NativeGate{Ledger: s.Ledger, Mode: mode, MaxOutputTokens: cap, Estimator: s.Estimator, Contract: s.Contract, Policy: func(ctx context.Context) (BudgetPolicy, error) {
-		current, e := s.settings(ctx)
+		current, e := refresh(ctx)
 		if e != nil {
 			return BudgetPolicy{}, e
 		}

@@ -8,6 +8,7 @@ import (
 	"errors"
 	"github.com/killerprojecte/HumanEngine/backend/internal/jsjson"
 	"github.com/killerprojecte/HumanEngine/backend/internal/recovery"
+	"github.com/killerprojecte/HumanEngine/backend/internal/sourceevents"
 )
 
 // fault is an internal synchronous unwind, converted to error inside the owned
@@ -136,9 +137,15 @@ func (s store) putUse(root, scene string, u Use) {
 	}
 	s.exec("INSERT OR IGNORE INTO memory_experience_uses VALUES(?,?,?,?,?)", root, scene, u.PolicyRef.ID, target, encoded(u))
 }
+
+const adminUseCountsSQL = `SELECT kind,count(*) FROM (SELECT DISTINCT json_extract(value,'$.turnId') AS turn_id,json_extract(value,'$.policyRef.id') AS policy_id,json_extract(value,'$.policyRef.version') AS policy_version,json_extract(value,'$.kind') AS kind FROM memory_experience_uses WHERE scene=? AND policy=?) GROUP BY kind`
+
 func (s store) useCounts(scene, id string) map[string]int64 {
+	return collectUseCounts(take(s.session.Query(adminUseCountsSQL, scene, id)))
+}
+
+func collectUseCounts(r sourceevents.Rows) map[string]int64 {
 	counts := map[string]int64{"exposed": 0, "applied": 0, "declined": 0}
-	r := take(s.session.Query(`SELECT kind,count(*) FROM (SELECT DISTINCT json_extract(value,'$.turnId') AS turn_id,json_extract(value,'$.policyRef.id') AS policy_id,json_extract(value,'$.policyRef.version') AS policy_version,json_extract(value,'$.kind') AS kind FROM memory_experience_uses WHERE scene=? AND policy=?) GROUP BY kind`, scene, id))
 	defer r.Close()
 	for r.Next() {
 		var k string

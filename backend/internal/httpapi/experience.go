@@ -167,7 +167,7 @@ func (s *Server) serveExperience(w http.ResponseWriter, r *http.Request, availab
 	}
 	publish := func(status int, body []byte) error {
 		response.status = status
-		return s.authority.Publish(r.Context(), s.main, func(*sql.Conn) ([]byte, error) { return body, nil }, func(b []byte) error { return response.enqueue(r.Context(), b) })
+		return s.publishProjection(r.Context(), func(*sql.Conn) ([]byte, error) { return body, nil }, func(b []byte) error { return response.enqueue(r.Context(), b) })
 	}
 	operation, id, route := experienceRoute(r)
 	var err error
@@ -175,11 +175,14 @@ func (s *Server) serveExperience(w http.ResponseWriter, r *http.Request, availab
 		response.header.Set("Content-Type", "text/plain; charset=UTF-8")
 		err = publish(404, []byte("404 Not Found"))
 	} else {
-		// Match authenticated readiness before any potentially slow body read.
-		err = s.authority.Publish(r.Context(), s.main, func(*sql.Conn) ([]byte, error) { return nil, nil }, func([]byte) error { return nil })
-		if err != nil {
-			failure(err)
-			return
+		// Check write-owner readiness before reading a mutation body. GET has
+		// no body and verifies readiness in its own published snapshot.
+		if operation != "list" {
+			err = s.authority.Publish(r.Context(), s.main, func(*sql.Conn) ([]byte, error) { return nil, nil }, func([]byte) error { return nil })
+			if err != nil {
+				failure(err)
+				return
+			}
 		}
 		var request experienceservice.HTTPRequest
 		valid := false
@@ -212,10 +215,17 @@ func (s *Server) serveExperience(w http.ResponseWriter, r *http.Request, availab
 		if !valid {
 			err = publish(400, []byte(`{"error":"Invalid request"}`))
 		} else {
-			err = s.experience.PublishHTTP(r.Context(), request, func(status int, body []byte) error {
+			emit := func(status int, body []byte) error {
 				response.status = status
 				return response.enqueue(r.Context(), body)
-			})
+			}
+			var handled bool
+			if operation == "list" && s.projectionPublisher != nil {
+				handled, err = s.experience.PublishCurrentHTTPList(r.Context(), s.projectionPublisher, request, emit)
+			}
+			if err == nil && !handled {
+				err = s.experience.PublishHTTP(r.Context(), request, emit)
+			}
 		}
 	}
 drain:

@@ -101,6 +101,7 @@ type Request struct {
 	diagnostic        func(context.Context, *Completion, []string)
 	diagnosticSecrets []string
 	hostedWebSearch   bool
+	streamIdle        time.Duration
 	ImageRequestLimit *int
 
 	Provider     Provider
@@ -175,6 +176,12 @@ func (c *Client) Request(ctx context.Context, r Request) (result map[string]any,
 	sdk := officialOpenAI(base)
 	body := r.Body
 	streaming := body != nil && body["stream"] == true
+	wireCtx := ctx
+	watch := streamWatch{idle: r.streamIdle}
+	if streaming {
+		wireCtx, watch.cancel = context.WithCancelCause(ctx)
+		defer watch.cancel(nil)
+	}
 	first := false
 	var attempt BudgetAttempt
 	// Accounting outlives caller cancellation; failed durable transitions never become success.
@@ -291,7 +298,7 @@ func (c *Client) Request(ctx context.Context, r Request) (result map[string]any,
 		}
 		var compatibleRequest *http.Request
 		if !sdk {
-			compatibleRequest, e = http.NewRequestWithContext(ctx, method, strings.TrimSuffix(base, "/")+"/"+r.Path, bytes.NewReader(serialized))
+			compatibleRequest, e = http.NewRequestWithContext(wireCtx, method, strings.TrimSuffix(base, "/")+"/"+r.Path, bytes.NewReader(serialized))
 			if e != nil {
 				return nil, safe("provider_request_failed")
 			}
@@ -333,7 +340,7 @@ func (c *Client) Request(ctx context.Context, r Request) (result map[string]any,
 		requestStarted := time.Now()
 		var response *http.Response
 		if sdk {
-			response, e = openAIRoundTrip(ctx, &httpClient, method, base, r.Path, accept, credential, serialized)
+			response, e = openAIRoundTrip(wireCtx, &httpClient, method, base, r.Path, accept, credential, serialized)
 		} else {
 			response, e = httpClient.Do(compatibleRequest)
 		}
@@ -357,9 +364,14 @@ func (c *Client) Request(ctx context.Context, r Request) (result map[string]any,
 			}
 			return nil, modelservice.HTTPFailure(response.StatusCode, retryAfter(response.Header.Get("Retry-After")))
 		}
+		var streamErr error
 		contentType := response.Header.Get("Content-Type")
 		if streaming && strings.Contains(contentType, "text/event-stream") {
 			progress := func(kind string) {
+				watch.progress()
+				if first {
+					return
+				}
 				modelservice.ObserveFirstContent(ctx, kind, float64(time.Since(requestStarted))/float64(time.Millisecond))
 				first = true
 				if r.FirstContent != nil {
@@ -371,8 +383,9 @@ func (c *Client) Request(ctx context.Context, r Request) (result map[string]any,
 			} else {
 				result, e = providerwire.ReadStream(response.Body, r.Provider.Protocol, progress)
 			}
+			streamErr = watch.finish(wireCtx, e)
 			if e != nil {
-				return nil, e
+				return nil, streamErr
 			}
 		} else {
 			if streaming {
@@ -412,6 +425,11 @@ func (c *Client) Request(ctx context.Context, r Request) (result map[string]any,
 		}
 		if ctx.Err() != nil {
 			return nil, safe("request_cancelled")
+		}
+		// A timeout can win while a terminal frame is buffered. Account for
+		// its validated usage above, but never publish late output or tools.
+		if streamErr != nil {
+			return nil, streamErr
 		}
 		return result, nil
 	}

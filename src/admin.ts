@@ -8,7 +8,7 @@ import { installExperienceRoutes } from './memory/interfaces/experience-routes.t
 import { installRelationRoutes } from './memory/interfaces/relation-routes.ts'
 import { registerBudgetRoutes } from './budget/admin-routes.ts'
 import { installMemoryHistoryRoutes } from './memory/interfaces/history-routes.ts'
-import { installPersonMemoryRoutes } from './memory/interfaces/person-routes.ts'
+import { installPersonMemoryRoutes, pagePersonLabels } from './memory/interfaces/person-routes.ts'
 import { ChatMediaService, ChatMediaError, presentChatMessage } from './chat-media.ts'
 import {
   snowLumaFields,
@@ -830,6 +830,7 @@ export function installEngineRoutes(app: OpenAPIHono, engine: Engine) {
       path: '/api/memories/page',
       request: {
         query: z.object({
+          labels: z.literal('page').optional(),
           page: z.coerce.number().int().min(1).max(Number.MAX_SAFE_INTEGER).default(1),
           limit: z.coerce.number().int().min(1).max(100).default(20),
           scene: z
@@ -871,6 +872,11 @@ export function installEngineRoutes(app: OpenAPIHono, engine: Engine) {
               page: z.number().int().positive(),
               limit: z.number().int().min(1).max(100),
               personIds: z.array(z.string()),
+              personLabels: z
+                .array(
+                  z.object({ sceneId: z.string(), personId: z.string(), displayName: z.string() }),
+                )
+                .optional(),
             })
             .openapi('MemoryAdminPage'),
         ),
@@ -884,7 +890,14 @@ export function installEngineRoutes(app: OpenAPIHono, engine: Engine) {
         .adminList()
         .filter((record) => !record.internalUse)
         .map(presentMemory)
-      return c.json(selectAdminMemoryPage(records, c.req.valid('query')), 200)
+      const query = c.req.valid('query')
+      const page = selectAdminMemoryPage(records, query)
+      return c.json(
+        query.labels
+          ? { ...page, personLabels: pagePersonLabels(store, records, page.items) }
+          : page,
+        200,
+      )
     },
   )
   app.openapi(

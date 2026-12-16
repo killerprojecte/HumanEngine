@@ -92,7 +92,7 @@ func workingSetRebuildQuery(r *http.Request) (*memoryservice.WorkingSetQuery, er
 			return nil, nil
 		}
 	}
-	return &memoryservice.WorkingSetQuery{EpisodesQuery: q, IncludeCold: true}, nil
+	return &memoryservice.WorkingSetQuery{EpisodesQuery: q, IncludeCold: true, Rebuild: true}, nil
 }
 
 func (s *Server) serveMemoryWorkingSet(w http.ResponseWriter, r *http.Request, available bool, requestID string, rebuild bool) {

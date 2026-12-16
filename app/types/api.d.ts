@@ -490,7 +490,10 @@ export interface paths {
         };
         get: {
             parameters: {
-                query?: never;
+                query?: {
+                    /** @description Overview selects the five newest retained events. */
+                    view?: "overview";
+                };
                 header?: never;
                 path?: never;
                 cookie?: never;
@@ -785,7 +788,12 @@ export interface paths {
         };
         get: {
             parameters: {
-                query?: never;
+                query?: {
+                    /** @description Omit input and output except on selected detail rows. */
+                    view?: "summary";
+                    /** @description Repeat to include I/O for expanded IDs in summary view. */
+                    detail?: string | string[];
+                };
                 header?: never;
                 path?: never;
                 cookie?: never;
@@ -798,7 +806,7 @@ export interface paths {
                         [name: string]: unknown;
                     };
                     content: {
-                        "application/json": components["schemas"]["Diagnostic"][];
+                        "application/json": (components["schemas"]["Diagnostic"] | components["schemas"]["DiagnosticSummary"])[];
                     };
                 };
                 /** @description Invalid request */
@@ -1525,6 +1533,10 @@ export interface paths {
                 query: {
                     sceneId: string;
                     personId: string;
+                    /** @description Return a page of records and their timeline; defaults to page 1 if limit is present. */
+                    page?: string;
+                    /** @description Page size, 1–100. Defaults to 20 with page, or all records when both parameters are omitted. */
+                    limit?: string;
                 };
                 header?: never;
                 path?: never;
@@ -4396,6 +4408,7 @@ export interface paths {
         get: {
             parameters: {
                 query?: {
+                    labels?: "page";
                     page?: number;
                     limit?: number;
                     scene?: string;
@@ -6459,6 +6472,12 @@ export interface components {
             input: string;
             output: string;
         };
+        DiagnosticSummary: {
+            id: string;
+            at: string;
+            modelId: string;
+            role: string;
+        };
         SceneState: {
             activeTasks: number;
             secondsSinceBotSpoke: number | null;
@@ -6541,6 +6560,9 @@ export interface components {
             personId: string;
             displayName?: string;
             records: components["schemas"]["PersonMemoryRecord"][];
+            total?: number;
+            page?: number;
+            limit?: number;
             /** @enum {string} */
             subjectEvidenceCoverage: "complete" | "limited";
             timeline: {
@@ -7560,6 +7582,11 @@ export interface components {
             page: number;
             limit: number;
             personIds: string[];
+            personLabels?: {
+                sceneId: string;
+                personId: string;
+                displayName: string;
+            }[];
         };
         Rule: {
             id: string;

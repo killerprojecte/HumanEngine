@@ -17,6 +17,7 @@ import (
 type WorkingSetQuery struct {
 	EpisodesQuery
 	IncludeCold bool
+	Rebuild     bool
 }
 
 type WorkingSetAdminRead func(context.Context, *WorkingSetQuery, func(int, []byte) error) (bool, error)
@@ -26,7 +27,7 @@ var errWorkingSetChanged = errors.New("memory_working_set_changed")
 const workingSetFeature = "memoryWorkingSetEnabled"
 
 func (s *Service) BindWorkingSetAdminRead(publisher *recovery.ReadPublisher, schemas *contract.Schemas) (WorkingSetAdminRead, error) {
-	publish, err := s.d.WorkingSet.BindPublishedRead(publisher)
+	publish, err := s.d.WorkingSet.BindPreparedRead(publisher)
 	if err != nil {
 		return nil, err
 	}
@@ -41,21 +42,31 @@ func (s *Service) BindWorkingSetAdminRead(publisher *recovery.ReadPublisher, sch
 				return false, err
 			}
 			if initial.real && initial.enabled {
+				if err := s.RefreshSupport(ctx); err != nil {
+					return true, err
+				}
 				open := "open"
 				var err error
-				candidates, err = s.prepareWorkspaceCandidates(ctx, q.EpisodesQuery, false, initial.commitments, &open)
+				candidates, err = s.prepareWorkspaceCandidates(ctx, q.EpisodesQuery, false, initial.commitments, &open, false)
 				if err != nil {
 					return true, err
 				}
-				if err := s.refreshWorkspaceMetadata(ctx, q.SceneID, candidates.selections); err != nil {
-					return true, err
+				if q.Rebuild {
+					if err := s.refreshWorkspaceMetadata(ctx, q.SceneID, candidates.selections); err != nil {
+						return true, err
+					}
 				}
 			}
 		}
 		started := false
 		status := http.StatusOK
-		err := publish(ctx, func(ws *workingset.Service) (body []byte, err error) {
+		viewCtx := ctx
+		if q != nil && !q.Rebuild {
+			viewCtx = recovery.WithWorkspaceRepin(ctx)
+		}
+		err := publish(viewCtx, func(ws *workingset.Service) (body []byte, err error) {
 			started = true
+			status = http.StatusOK
 			if q == nil {
 				status = http.StatusBadRequest
 				return []byte(`{"error":"Invalid request"}`), nil
@@ -114,6 +125,9 @@ func (s *Service) BindWorkingSetAdminRead(publisher *recovery.ReadPublisher, sch
 }
 
 func (s *Service) workspaceAssertionReader(scope *workingset.Scope) (*assertions.Reader, error) {
+	if pinned := scope.PinnedReadSession(); pinned != nil {
+		return s.d.Assertions.BorrowPinnedReader(pinned)
+	}
 	return s.d.Assertions.BorrowReader(scope.CheckScope, func(q string, args ...any) (assertions.Rows, error) {
 		return scope.Query(q, args...)
 	}, func(q string) (assertions.PreparedRead, error) {
@@ -167,6 +181,13 @@ func (s *Service) projectWorkingSetRows(ctx context.Context, scope *workingset.S
 		if err != nil {
 			return err
 		}
+		ids := make([]string, 0, len(rows))
+		for _, row := range rows {
+			if row.access.Ref.Kind == "assertion" {
+				ids = append(ids, text(object(value(row.row, "ref")), "id"))
+			}
+		}
+		read.PrimeWorkspaceAssertions(ids)
 		for _, row := range rows {
 			ref := object(value(row.row, "ref"))
 			r := commitments.Reference{ID: text(ref, "id"), Version: episodeNumber(ref, "version"), DeletionEpoch: episodeNumber(ref, "deletionEpoch")}

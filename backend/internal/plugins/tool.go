@@ -47,12 +47,20 @@ func (h *V1Host) callToolGeneration(ctx context.Context, id string, generation u
 		return nil, err
 	}
 	h.lifecycle.Lock()
+	selected := h.enabled[id]
+	h.lifecycle.Unlock()
+	slot, err := selected.reserveInvocation(ctx)
+	if err != nil {
+		return nil, err
+	}
+	defer slot.release()
+	h.lifecycle.Lock()
 	if err := ctx.Err(); err != nil {
 		h.lifecycle.Unlock()
 		return nil, err
 	}
 	lease := h.enabled[id]
-	if h.closed || lease == nil || lease.closing || !lease.ready || !protocolProcessLive(lease) || generation != 0 && lease.generation != generation {
+	if h.closed || lease != selected || lease.closing || !lease.ready || !protocolProcessLive(lease) || generation != 0 && lease.generation != generation {
 		h.lifecycle.Unlock()
 		return nil, ErrNotLoaded
 	}
@@ -68,7 +76,7 @@ func (h *V1Host) callToolGeneration(ctx context.Context, id string, generation u
 	if lease.adapterContext.Err() != nil {
 		cancel()
 	}
-	pending, err := lease.process.begin(map[string]any{"op": "invoke", "plugin": lease.key, "handle": handle, "args": json.RawMessage(encoded), "toolServices": true})
+	pending, err := slot.begin(map[string]any{"op": "invoke", "plugin": lease.key, "handle": handle, "args": json.RawMessage(encoded), "toolServices": true})
 	if err != nil {
 		h.lifecycle.Unlock()
 		stop()
@@ -90,7 +98,7 @@ func (h *V1Host) callToolGeneration(ctx context.Context, id string, generation u
 	}()
 	result, err := pending.wait(callCtx)
 	if callCtx.Err() != nil {
-		_, cancelErr := lease.process.call(context.Background(), map[string]any{"op": "cancel_invoke", "plugin": lease.key, "invocationId": pending.id})
+		cancelErr := pending.cancelInvocation()
 		return nil, errors.Join(callCtx.Err(), cancelErr)
 	}
 	h.lifecycle.Lock()

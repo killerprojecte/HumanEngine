@@ -59,7 +59,7 @@ func (p workingSetExposurePort) Query(ctx context.Context, c Context, input any)
 	in := input.(WorkingSetToolQuery)
 	open := "open"
 	s := p.memory.memory
-	candidates, err := s.prepareWorkspaceCandidates(ctx, EpisodesQuery{SceneID: c.SceneID, PersonID: in.PersonID}, false, answerPlans, &open)
+	candidates, err := s.prepareWorkspaceCandidates(ctx, EpisodesQuery{SceneID: c.SceneID, PersonID: in.PersonID}, false, answerPlans, &open, true)
 	if err != nil {
 		return nil, err
 	}

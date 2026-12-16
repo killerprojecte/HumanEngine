@@ -15,15 +15,24 @@ func (p *Policy) ValidInSession(ctx context.Context, t *Ticket, session *recover
 	}
 	var valid bool
 	err := p.store.WithSession(session).Read(ctx, func(r *assertions.Reader) error {
-		row, e := r.Scene(t.scene)
-		if e != nil {
-			return e
-		}
-		enabled, revision, personal, e := sceneState(row)
-		valid = e == nil && enabled && revision == t.revision && personal == t.personalization
-		return e
+		valid = p.ValidInReader(t, r)
+		return nil
 	})
 	return err == nil && valid
+}
+
+// ValidInReader checks an owner-issued ticket on an already admitted snapshot.
+// The caller must bind that reader to this installation before borrowing it.
+func (p *Policy) ValidInReader(t *Ticket, r *assertions.Reader) bool {
+	if p == nil || t == nil || t.self != t || t.owner != p || r == nil {
+		return false
+	}
+	row, err := r.Scene(t.scene)
+	if err != nil {
+		return false
+	}
+	enabled, revision, personal, err := sceneState(row)
+	return err == nil && enabled && revision == t.revision && personal == t.personalization
 }
 
 // SceneID exposes only the authenticated ticket's captured scene identity.

@@ -10,7 +10,7 @@
     "src/memory/domain/proofs.ts": "7750cf6113c5d61713ab408c43744ee5c74d0a5fadb9eb85902264773f160708",
     "src/memory.ts": "c3add464f834af563a606172b0897dfffc65f9be073d9ccaca0d5c1ac66dff71",
     "src/memory/read/memory-workspace.ts": "3761a9b8a9b47ce77fabc8b1f02ad208853b12eeb85dab59a70f8f0e39fc0e97",
-    "package-lock.json": "c91aa97fcae8b66a305958ef5b7df9ff86fcbc2a6df1ec491fb4715de01875c4"
+    "package-lock.json": "f71c2a831327715df3081eeae1b3d65aea471822d49b3be7cdc90a9f1c774ba0"
   },
   "now": "2026-10-28T13:00:00.000Z",
   "views": {

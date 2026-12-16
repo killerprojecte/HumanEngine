@@ -71,8 +71,8 @@ type AdapterStatus struct {
 }
 
 // AdapterStatuses takes one ordered object snapshot, then evaluates getters
-// sequentially outside all registry locks. Source checks the first read but
-// returns a second, unnormalized read when the first value is recognized.
+// once each outside all registry locks. A getter may be a worker RPC; report
+// the same value that was validated rather than sampling changing state twice.
 func (r *Runtime) AdapterStatuses(ctx context.Context) ([]AdapterStatus, error) {
 	entries := r.adapters.snapshot()
 	result := make([]AdapterStatus, 0, len(entries))
@@ -85,16 +85,13 @@ func (r *Runtime) AdapterStatuses(ctx context.Context) ([]AdapterStatus, error) 
 		}
 		status := "unknown"
 		if getter := entry.value.Status; getter != nil {
-			first, err := getter(ctx)
+			value, err := getter(ctx)
 			if err != nil {
 				return nil, err
 			}
-			switch first {
+			switch value {
 			case "connecting", "connected", "disconnected", "disposed":
-				status, err = getter(ctx)
-				if err != nil {
-					return nil, err
-				}
+				status = value
 			}
 		}
 		result = append(result, AdapterStatus{entry.id, status})

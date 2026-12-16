@@ -87,7 +87,11 @@ async function refreshAll() {
       client.GET('/api/scenes', { signal }),
       (data) => (scenes.value = data),
     ),
-    update('ovEvents', client.GET('/api/logs', { signal }), (data) => (logs.value = data)),
+    update(
+      'ovEvents',
+      client.GET('/api/logs', { signal, params: { query: { view: 'overview' } } }),
+      (data) => (logs.value = data),
+    ),
     update('ovModels', client.GET('/api/models', { signal }), (data) => (config.value = data)),
     update('usageTitle', client.GET('/api/usage', { signal }), (data, response) => {
       usage.value = data

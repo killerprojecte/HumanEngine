@@ -19,6 +19,12 @@ import (
 )
 
 func main() {
+	if len(os.Args) == 2 && os.Args[1] == "--healthcheck" {
+		if !runtimeReady("http://127.0.0.1:3000", os.Getenv("HUMANENGINE_ADMIN_TOKEN")) {
+			os.Exit(1)
+		}
+		return
+	}
 	if child, err := pinnedhop.RunResolverChild(os.Args[1:]); child {
 		if err != nil {
 			os.Exit(1)

@@ -30,8 +30,8 @@
   },
   "node": "v24.22.1",
   "sourceHashes": {
-    "src/admin.ts": "1c0075c91a98be05189c36c347f16bcd3f285d8ebc2afb50c2b6af7628a5969c",
-    "src/api.ts": "ad4b1abf9d71081a103ead76bde9b9b12bda02b982573968795eac79261fecae",
+    "src/admin.ts": "834fb166e1917531c0952f2c516e1388dfb472b0f7aad07cab5346b43af11257",
+    "src/api.ts": "98d51191f3508cf32c29098a641891d1a55772c3b93a9e6edcf676f86f933321",
     "src/memes.ts": "cf477ac3f57827e77cc13b33aa9a177d5afa450abce3e84ba4c99fae25bf0756",
     "src/memory/read/model-read-policy.ts": "82da719b296faefb9cc6386c70d7b6f344e3c5577da75acce03b8e12d7ec23f8",
     "src/meme-intake.ts": "787444aafae1f8055e7c2d081e1b8255bf7cb690f2c0e473168e2c5fffefff1c"

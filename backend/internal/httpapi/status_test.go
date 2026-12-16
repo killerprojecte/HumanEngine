@@ -222,3 +222,45 @@ func TestStatusGetterRunsOutsidePublicationAndCancels(t *testing.T) {
 		t.Fatal("request cancellation published or disposed adapter")
 	}
 }
+
+func TestContainerReadinessRequiresAuthAndAuthorityNotAdapterRPC(t *testing.T) {
+	s, db, authority, _, _ := configurationFixture(t)
+	logs := observability.New(nil, nil)
+	defer logs.Close(context.Background())
+	s.logs = logs
+	publisher, err := recovery.NewReadPublisher(t.Context(), db, authority)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer publisher.CloseAndWait(context.Background())
+	runtime := new(botruntime.Runtime)
+	calls := 0
+	runtime.AddAdapter("optional", &botruntime.Adapter{Status: func(context.Context) (string, error) {
+		calls++
+		return "", context.DeadlineExceeded
+	}})
+	if err = s.WithRuntimeStatus(runtime, scheduler.NewModelScheduler(), publisher, "fixture", time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	probe := func(available bool, token string, want int) {
+		t.Helper()
+		r := httptest.NewRequest("HEAD", "/api/status?probe=ready", nil)
+		r.Header.Set("Authorization", "Bearer "+token)
+		w := httptest.NewRecorder()
+		if available {
+			s.ServeHTTP(w, r)
+		} else {
+			s.ServeUnavailable(w, r)
+		}
+		if w.Code != want || w.Body.Len() != 0 || calls != 0 {
+			t.Fatalf("probe status %d, bytes %d, adapter calls %d", w.Code, w.Body.Len(), calls)
+		}
+	}
+	probe(true, "wrong", 401)
+	probe(false, s.token, 503)
+	probe(true, s.token, 204)
+	if err = publisher.CloseAndWait(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	probe(true, s.token, 503)
+}

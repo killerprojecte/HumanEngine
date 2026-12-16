@@ -51,6 +51,7 @@ func OpenWriter(ctx context.Context, path string) (_ *Authority, err error) {
 		return nil, err
 	}
 	a.writer = true
+	a.local.Store(&appendRun{a.scans, a.head})
 	return a, nil
 }
 
@@ -187,6 +188,9 @@ func (a *Authority) appendLockedWithFlight(ctx context.Context, event writeEvent
 	// The stamp was captured under the verified snapshot, never after COMMIT:
 	// an external commit immediately after unlock must force a new audit.
 	a.head, a.stamp, a.cached = head, after, true
+	if head != previous {
+		a.local.Store(&appendRun{a.scans, head})
+	}
 	return head, nil
 }
 func authorityWriteMode(ctx context.Context, conn *sql.Conn) error {

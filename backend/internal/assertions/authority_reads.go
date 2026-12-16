@@ -14,11 +14,18 @@ func (r *Reader) AssertReady() error { return r.ready() }
 // CheckScope checks lifetime/ownership without invoking business readiness.
 func (r *Reader) CheckScope() error { return r.check() }
 
+// UsesPinnedRead reports a snapshot owned by the prepared read publication.
+func (r *Reader) UsesPinnedRead() bool { return r.pinnedRead }
+
 // AuthoritySourceEvents shares the exact connection/transaction and lifetime of
 // this Reader. An independently opened source-event read would reenter the
 // authority lock and could observe a different epoch.
 func (r *Reader) AuthoritySourceEvents() (*sourceevents.View, error) {
-	return sourceevents.BorrowReadScope(r.ready, func(q string, args ...any) (sourceevents.Rows, error) {
+	borrow := sourceevents.BorrowReadScope
+	if r.pinnedRead {
+		borrow = sourceevents.BorrowPinnedReadScope
+	}
+	return borrow(r.ready, func(q string, args ...any) (sourceevents.Rows, error) {
 		return r.query(q, args...)
 	})
 }

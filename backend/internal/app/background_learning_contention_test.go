@@ -10,7 +10,9 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"os"
 	"slices"
+	"strconv"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -173,7 +175,13 @@ func TestInstalledApplicationBackgroundLearningForegroundProgress(t *testing.T) 
 			}
 		}
 	}
+	scaleRows, _ := strconv.Atoi(os.Getenv("HE_SCALE_ROWS"))
 	settings := call("GET", "/api/settings", nil).(*jsjson.Object)
+	if scaleRows >= 10 {
+		for _, f := range []string{"memoryEpisodesEnabled", "memoryWorkingSetEnabled", "memoryGraphEnabled", "memorySemanticEnabled", "memoryExperienceEnabled"} {
+			_ = settings.Set(f, true)
+		}
+	}
 	for k, v := range map[string]any{
 		"sourceEventRevisionsEnabled": true, "promptContextWindowEnabled": false,
 		"debounceMs": float64(0), "groupTurnCooldownMs": float64(0), "modelConcurrency": float64(2),
@@ -280,6 +288,9 @@ func TestInstalledApplicationBackgroundLearningForegroundProgress(t *testing.T) 
 		t.Fatal(err)
 	}
 	defer db.Close()
+	if scaleRows >= 10 {
+		seedMemoryScale(t, db, scaleRows, sceneID)
+	}
 	countLearned := func(i int) int {
 		t.Helper()
 		var count int
@@ -298,6 +309,43 @@ func TestInstalledApplicationBackgroundLearningForegroundProgress(t *testing.T) 
 		t.Fatal("queued learning was mistaken for durable memory")
 	}
 	t.Log("one group: second source queued for learning while its foreground ACK and authenticated management calls completed")
+	var readDone chan struct{}
+	if scaleRows >= 10 {
+		readDone = make(chan struct{})
+		go func() {
+			defer close(readDone)
+			requests := []string{"memory-episodes", "memory-working-set", "memory-people", "memory-people/profile", "memory-semantics", "memory-relations", "memory-experience"}
+			var readers sync.WaitGroup
+			for _, path := range requests {
+				readers.Add(1)
+				go func() {
+					defer readers.Done()
+					readCtx, stop := context.WithTimeout(ctx, 10*time.Second)
+					defer stop()
+					query := "?sceneId=" + url.QueryEscape(sceneID)
+					if path == "memory-people/profile" {
+						query += "&personId=person-0"
+					}
+					req, _ := http.NewRequestWithContext(readCtx, "GET", server.URL+"/api/"+path+query, nil)
+					sourceFixtureAuth(req, true)
+					start := time.Now()
+					response, err := server.Client().Do(req)
+					if err != nil {
+						t.Errorf("%s during learning: %v", path, err)
+						return
+					}
+					defer response.Body.Close()
+					body, err := io.ReadAll(response.Body)
+					if err != nil || response.StatusCode != 200 || !json.Valid(body) {
+						t.Errorf("%s during learning: HTTP %d, %v", path, response.StatusCode, err)
+						return
+					}
+					t.Logf("%s during learning with %d assertions: %s", path, scaleRows, time.Since(start))
+				}()
+			}
+			readers.Wait()
+		}()
+	}
 	unblock(0)
 	select {
 	case <-entered[1]:
@@ -325,6 +373,13 @@ func TestInstalledApplicationBackgroundLearningForegroundProgress(t *testing.T) 
 		}
 		return len(batches) == 2 && len(admissions) == 2
 	})
+	if readDone != nil {
+		select {
+		case <-readDone:
+		case <-ctx.Done():
+			t.Fatal("concurrent scaled reads did not finish", ctx.Err())
+		}
+	}
 	status := app.Learning.Coordinator.Status()
 	// The two retained facts are indexed. Neither independent extraction should
 	// query prior embeddings or schedule a judgment request.

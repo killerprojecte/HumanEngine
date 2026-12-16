@@ -69,15 +69,11 @@ func (r *ContinuationRef) Release() error {
 	}
 	state.released = true
 	live := h.currentModelLease(state.owner, state.lease)
-	var pending *pendingNodeCall
 	var err error
 	if live {
-		pending, err = state.lease.process.begin(map[string]any{"op": "release_continuation", "plugin": state.lease.key, "invocationId": state.invocationID})
+		err = state.lease.process.control(map[string]any{"op": "release_continuation", "plugin": state.lease.key, "invocationId": state.invocationID})
 	}
 	h.lifecycle.Unlock()
-	if pending != nil {
-		_, err = pending.wait(context.Background())
-	}
 	return err
 }
 
@@ -108,6 +104,11 @@ func (h *V1Host) CompleteModelProtocol(ctx context.Context, id string, generatio
 	if err != nil {
 		return nil, err
 	}
+	slot, err := lease.reserveInvocation(ctx)
+	if err != nil {
+		return nil, protocolCallError(ctx, err)
+	}
+	defer slot.release()
 	h.lifecycle.Lock()
 	if err := ctx.Err(); err != nil {
 		h.lifecycle.Unlock()
@@ -125,7 +126,7 @@ func (h *V1Host) CompleteModelProtocol(ctx context.Context, id string, generatio
 			previous = state.invocationID
 		}
 	}
-	pending, err := lease.process.begin(map[string]any{"op": "complete_model", "plugin": lease.key, "handle": handle, "args": json.RawMessage(encoded), "modelId": request.ModelID, "previous": previous, "retainTurnSignal": ctx.Done() != nil})
+	pending, err := slot.begin(map[string]any{"op": "complete_model", "plugin": lease.key, "handle": handle, "args": json.RawMessage(encoded), "modelId": request.ModelID, "previous": previous, "retainTurnSignal": ctx.Done() != nil})
 	if err != nil {
 		h.lifecycle.Unlock()
 		return nil, protocolCallError(ctx, err)
@@ -136,7 +137,7 @@ func (h *V1Host) CompleteModelProtocol(ctx context.Context, id string, generatio
 			h.lifecycle.Lock()
 			delete(lease.turnStops, pending.id)
 			h.lifecycle.Unlock()
-			_, _ = lease.process.call(context.Background(), map[string]any{"op": "cancel_invoke", "plugin": lease.key, "invocationId": pending.id})
+			_ = pending.cancelInvocation()
 		})
 	}
 	h.lifecycle.Unlock()
@@ -154,8 +155,10 @@ func (h *V1Host) CompleteModelProtocol(ctx context.Context, id string, generatio
 		h.lifecycle.Unlock()
 		// Also abort a callback that ignored caller cancellation. A late result must
 		// not create new pending state after the release control message was handled.
-		_, _ = lease.process.call(context.Background(), map[string]any{"op": "cancel_invoke", "plugin": lease.key, "invocationId": pending.id})
-		_, _ = lease.process.call(context.Background(), map[string]any{"op": "release_continuation", "plugin": lease.key, "invocationId": pending.id})
+		_ = pending.cancelInvocation()
+		if !pending.unsent() {
+			_ = lease.process.control(map[string]any{"op": "release_continuation", "plugin": lease.key, "invocationId": pending.id})
+		}
 	}()
 	raw, err := pending.wait(ctx)
 	if err != nil {
@@ -189,6 +192,11 @@ func (h *V1Host) CompleteModelProtocol(ctx context.Context, id string, generatio
 	if err := request.Validate(append(json.RawMessage(nil), visible...)); err != nil {
 		return nil, err
 	}
+	claimSlot, err := lease.reserveInvocation(ctx)
+	if err != nil {
+		return nil, protocolCallError(ctx, err)
+	}
+	defer claimSlot.release()
 	h.lifecycle.Lock()
 	if err := ctx.Err(); err != nil {
 		h.lifecycle.Unlock()
@@ -198,7 +206,7 @@ func (h *V1Host) CompleteModelProtocol(ctx context.Context, id string, generatio
 		h.lifecycle.Unlock()
 		return nil, ErrNotLoaded
 	}
-	claim, err := lease.process.begin(map[string]any{"op": "claim_continuation", "plugin": lease.key, "invocationId": pending.id, "handle": handle, "modelId": request.ModelID})
+	claim, err := claimSlot.begin(map[string]any{"op": "claim_continuation", "plugin": lease.key, "invocationId": pending.id, "handle": handle, "modelId": request.ModelID})
 	h.lifecycle.Unlock()
 	if err != nil {
 		return nil, protocolCallError(ctx, err)
@@ -208,7 +216,14 @@ func (h *V1Host) CompleteModelProtocol(ctx context.Context, id string, generatio
 		if ctx.Err() != nil {
 			// Claim has its own transport request. Retire that listener as well as the
 			// original invocation if an opaque getter ignores cancellation.
-			_, _ = lease.process.call(context.Background(), map[string]any{"op": "cancel_invoke", "plugin": lease.key, "invocationId": claim.id})
+			_ = claim.cancelInvocation()
+			return nil, ctx.Err()
+		}
+		h.lifecycle.Lock()
+		current := h.currentModelLease(owner, lease)
+		h.lifecycle.Unlock()
+		if !current {
+			return nil, ErrNotLoaded
 		}
 		return nil, protocolCallError(ctx, err)
 	}

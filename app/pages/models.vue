@@ -406,6 +406,21 @@ const filteredModels = computed(() =>
       ),
   ),
 )
+const modelPage = ref(1)
+const modelsPerPage = 40
+const listedModels = computed(() => {
+  const start = (modelPage.value - 1) * modelsPerPage
+  return filteredModels.value.slice(start, start + modelsPerPage)
+})
+watch([query, providerFilter], () => {
+  modelPage.value = 1
+})
+watch(
+  () => filteredModels.value.length,
+  (count) => {
+    modelPage.value = Math.min(modelPage.value, Math.max(1, Math.ceil(count / modelsPerPage)))
+  },
+)
 const filteredRoles = computed(() =>
   roles.filter((role) =>
     matches(roleLabel(role), role, ...getRoute(role).orderedModelIds.map(modelName)),
@@ -422,7 +437,7 @@ const filteredUsage = computed(() =>
     ),
   ),
 )
-async function load() {
+async function load(refreshIndex = false) {
   if (operationBusy.value) return
   busy.value = true
   error.value = ''
@@ -437,7 +452,7 @@ async function load() {
     probeResults.value = {}
     protocols.value = available.data ?? []
     loaded.value = true
-    void embeddingPanel.value?.refresh()
+    if (refreshIndex) void embeddingPanel.value?.refresh()
   } catch (cause) {
     error.value = cause instanceof Error ? cause.message : t('networkError')
   } finally {
@@ -507,7 +522,18 @@ watch(usagePreset, (preset) => {
   if (section.value === 'usage' && preset !== 'custom') void loadUsage()
 })
 
-onMounted(() => void load())
+const desktop = ref(true)
+let breakpoint: MediaQueryList | undefined
+function updateLayout() {
+  desktop.value = breakpoint?.matches ?? true
+}
+onMounted(() => {
+  breakpoint = window.matchMedia?.('(min-width: 48rem)')
+  updateLayout()
+  breakpoint?.addEventListener('change', updateLayout)
+  void load()
+})
+onBeforeUnmount(() => breakpoint?.removeEventListener('change', updateLayout))
 function addFirstProvider() {
   section.value = 'providers'
   beginEdit('provider')
@@ -846,7 +872,7 @@ watch(section, () => {
           :loading="busy && !editorOpen"
           :disabled="operationBusy"
           :aria-label="t('mcRefresh')"
-          @click="load"
+          @click="load(true)"
       /></template>
     </WorkspacePageHeader>
     <UAlert v-if="error" color="error" :title="error" />
@@ -930,7 +956,7 @@ watch(section, () => {
           }}</UButton>
         </div>
         <template v-else>
-          <table class="model-table hidden md:table w-full table-fixed text-left text-sm">
+          <table v-if="desktop" class="model-table w-full table-fixed text-left text-sm">
             <colgroup>
               <col style="width: 42%" />
               <col style="width: 26%" />
@@ -946,7 +972,7 @@ watch(section, () => {
               </tr>
             </thead>
             <tbody>
-              <tr v-for="model in filteredModels" :key="model.id">
+              <tr v-for="model in listedModels" :key="model.id">
                 <td>
                   <div class="font-medium text-highlighted break-words">
                     {{ model.displayName }}
@@ -980,8 +1006,8 @@ watch(section, () => {
               </tr>
             </tbody>
           </table>
-          <div class="md:hidden divide-y divide-default">
-            <article v-for="model in filteredModels" :key="model.id" class="p-4 space-y-2">
+          <div v-else class="divide-y divide-default">
+            <article v-for="model in listedModels" :key="model.id" class="p-4 space-y-2">
               <div class="flex justify-between items-start gap-3">
                 <h2 class="font-medium break-words min-w-0">{{ model.displayName }}</h2>
                 <UButton
@@ -1004,6 +1030,16 @@ watch(section, () => {
               {{ t('uxNoMatches') }}
             </p>
           </div>
+          <UPagination
+            v-if="filteredModels.length > modelsPerPage"
+            v-model:page="modelPage"
+            :items-per-page="modelsPerPage"
+            :total="filteredModels.length"
+            :sibling-count="1"
+            :show-edges="false"
+            size="sm"
+            class="flex justify-center p-3"
+          />
         </template>
       </template>
       <template v-else-if="section === 'providers'">

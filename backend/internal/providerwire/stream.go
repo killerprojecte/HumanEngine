@@ -5,6 +5,7 @@ import (
 	"io"
 	"math"
 	"reflect"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -55,20 +56,41 @@ func si(v any) int {
 	}
 	return int(n)
 }
+
+// SSE deltas carry JS strings; a surrogate pair can span two frames. Keep
+// code units in a growing buffer instead of re-encoding the entire prefix for
+// each fragment. Only Chat needs to publish the reduced fields: Responses
+// returns its validated terminal snapshot.
+type streamUnits []uint16
+
+func codeUnits(v any) streamUnits {
+	switch x := v.(type) {
+	case nil:
+		return nil
+	case streamUnits:
+		return x
+	default:
+		units, err := jsjson.UTF16(ss(v))
+		if err != nil {
+			invalid()
+		}
+		return units
+	}
+}
+
 func appendStream(m map[string]any, k string, v any, progress func()) {
 	s := ss(v)
-	old := ""
-	if m[k] != nil {
-		old = ss(m[k])
-	}
-	a, ae := jsjson.UTF16(old)
-	b, be := jsjson.UTF16(s)
-	if ae != nil || be != nil {
-		invalid()
-	}
-	m[k] = jsjson.FromUTF16(append(a, b...))
+	m[k] = append(codeUnits(m[k]), codeUnits(s)...)
 	if trimJS(s) != "" {
 		progress()
+	}
+}
+
+func finishStreamFields(m map[string]any) {
+	for k, v := range m {
+		if units, ok := v.(streamUnits); ok {
+			m[k] = jsjson.FromUTF16(units)
+		}
 	}
 }
 
@@ -80,8 +102,8 @@ func streamMismatch(final, partial any, path string) string {
 		return ""
 	}
 	switch p := partial.(type) {
-	case string:
-		if f, ok := final.(string); ok && prefixJS(f, p) {
+	case string, streamUnits:
+		if f, ok := final.(string); ok && prefixJS(f, codeUnits(p)) {
 			return ""
 		}
 	case []any:
@@ -245,11 +267,13 @@ func (c *chatStream) finish() map[string]any {
 		if choice["finish_reason"] != "stop" && choice["finish_reason"] != "tool_calls" {
 			streamFail("incomplete_model_response")
 		}
+		finishStreamFields(so(choice["message"]))
 		calls, exists := c.tools[i]
 		if exists {
 			a := []any{}
 			for pos, j := range sortedStreamKeys(calls) {
 				call := calls[j]
+				finishStreamFields(so(call["function"]))
 				if j != pos || !truth(call["id"]) || call["type"] != "function" || !truth(so(call["function"])["name"]) {
 					invalid()
 				}
@@ -276,45 +300,52 @@ type responsesStream struct {
 	progress func(string)
 }
 
+func (r *responsesStream) record(index int, path string, value any, kind string) {
+	switch value.(type) {
+	case string, streamUnits:
+	default:
+		return
+	}
+	units := codeUnits(value)
+	key := strconv.Itoa(index) + ":" + path
+	old := r.lengths[key]
+	if len(units) <= old {
+		return
+	}
+	r.lengths[key] = len(units)
+	if trimJS(jsjson.FromUTF16(units[old:])) != "" {
+		r.progress(kind)
+	}
+}
+
+func (r *responsesStream) observeField(index int, itemType any, k string, i int, field string, value any) {
+	kind := "text"
+	if itemType == "reasoning" {
+		kind = "reasoning"
+	} else if itemType != "message" {
+		return
+	}
+	r.record(index, k+":"+strconv.Itoa(i)+":"+field, value, kind)
+}
+
+func (r *responsesStream) observePart(index int, itemType any, k string, i int, part map[string]any) {
+	for _, field := range []string{"text", "refusal"} {
+		if part[field] != nil {
+			r.observeField(index, itemType, k, i, field, part[field])
+		}
+	}
+}
+
 func (r *responsesStream) observe(index int, item map[string]any) {
-	record := func(path string, value any, kind string) {
-		s, ok := value.(string)
-		if !ok || s == "" {
-			return
-		}
-		key := strconv.Itoa(index) + ":" + path
-		old := r.lengths[key]
-		units, _ := jsjson.UTF16(s)
-		if len(units) <= old {
-			return
-		}
-		r.lengths[key] = len(units)
-		if trimJS(jsjson.FromUTF16(units[old:])) != "" {
-			r.progress(kind)
-		}
-	}
 	if item["type"] == "function_call" {
-		record("arguments", item["arguments"], "tool")
-	}
-	if item["type"] != "message" && item["type"] != "reasoning" {
+		r.record(index, "arguments", item["arguments"], "tool")
 		return
 	}
 	for _, k := range []string{"content", "summary"} {
-		parts, ok := item[k].([]any)
-		if !ok {
-			continue
-		}
+		parts, _ := item[k].([]any)
 		for i, raw := range parts {
-			part, ok := raw.(map[string]any)
-			if !ok {
-				continue
-			}
-			kind := "text"
-			if item["type"] == "reasoning" {
-				kind = "reasoning"
-			}
-			record(k+":"+strconv.Itoa(i)+":text", part["text"], kind)
-			record(k+":"+strconv.Itoa(i)+":refusal", part["refusal"], kind)
+			part, _ := raw.(map[string]any)
+			r.observePart(index, item["type"], k, i, part)
 		}
 	}
 }
@@ -422,11 +453,13 @@ func (r *responsesStream) event(d map[string]any) map[string]any {
 			parts = append(parts, so(d["part"]))
 		}
 		item[k] = parts
+		r.observePart(i, item["type"], k, idx, so(parts[idx]))
 	} else {
 		target := item
+		var idx int
 		if field[2] != "" {
 			parts := sl(item[field[0]])
-			idx := si(d[field[2]])
+			idx = si(d[field[2]])
 			if idx >= len(parts) {
 				streamFail("invalid_provider_stream", "provider_stream_missing_part")
 			}
@@ -445,8 +478,12 @@ func (r *responsesStream) event(d map[string]any) map[string]any {
 		} else {
 			appendStream(target, field[1], d["delta"], func() {})
 		}
+		if field[2] != "" {
+			r.observeField(i, item["type"], field[0], idx, field[1], target[field[1]])
+		} else if item["type"] == "function_call" {
+			r.record(i, "arguments", target["arguments"], "tool")
+		}
 	}
-	r.observe(i, item)
 	return nil
 }
 
@@ -653,21 +690,9 @@ func trimJS(s string) string {
 		return r == '\u0009' || r == '\u000b' || r == '\u000c' || r == '\u0020' || r == '\u00a0' || r == '\ufeff' || r == '\u000a' || r == '\u000d' || r == '\u2028' || r == '\u2029' || r == '\u1680' || r >= '\u2000' && r <= '\u200a' || r == '\u202f' || r == '\u205f' || r == '\u3000'
 	})
 }
-func prefixJS(s, p string) bool {
+func prefixJS(s string, p streamUnits) bool {
 	a, e := jsjson.UTF16(s)
-	if e != nil {
-		return false
-	}
-	b, e := jsjson.UTF16(p)
-	if e != nil || len(a) < len(b) {
-		return false
-	}
-	for i, n := range b {
-		if a[i] != n {
-			return false
-		}
-	}
-	return true
+	return e == nil && len(a) >= len(p) && slices.Equal(a[:len(p)], p)
 }
 func parseStreamJSON(s string) (any, error) {
 	v, e := jsjson.Parse(s)

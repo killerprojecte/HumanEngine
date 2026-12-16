@@ -2,9 +2,10 @@ package learningowner
 
 import (
 	"context"
+	"database/sql"
 	"errors"
+	"github.com/killerprojecte/HumanEngine/backend/internal/assertions"
 	"github.com/killerprojecte/HumanEngine/backend/internal/memoryservice"
-	"github.com/killerprojecte/HumanEngine/backend/internal/recovery"
 )
 
 func (o *Owner) Search(ctx context.Context, scene, query string) ([]*Object, error) {
@@ -62,30 +63,38 @@ func (o *Owner) search(ctx context.Context, scene, query string, indexedOnly boo
 	if e = guard(); e != nil {
 		return nil, e
 	}
-	err = o.d.Authority.WithWriteSession(ctx, o.d.Main, func(ws *recovery.WriteSession) error {
-		if !o.d.Read.ValidInSession(ctx, ticket, ws) {
-			return errors.New("memory_read_revoked")
-		}
-		current, e := readIndexState(func(q string, a ...any) (indexRows, error) { return ws.Query(q, a...) }, false)
-		if e != nil {
-			return e
-		}
-		var vector *memoryservice.SearchVector
-		if indexUsable(current, active) {
-			if len(result.Vectors) == 0 || get(active, "dimensions") != float64(len(result.Vectors[0])) {
-				if e = saveIndexValue(ws, "embedding.incompatible", str(active, "generationId")); e != nil {
-					return e
+	// Generation, model ticket and evidence all belong to one verified
+	// read transaction. Never hold it across the network or upgrade it.
+	incompatible := false
+	err = o.d.Authority.PublishSnapshot(ctx, o.d.Main, o.d.ReadPublisher, func(conn *sql.Conn) ([]byte, error) {
+		return nil, o.withAssertionReader(ctx, conn, func(r *assertions.Reader) error {
+			if !o.d.Read.ValidInReader(ticket, r) {
+				return errors.New("memory_read_revoked")
+			}
+			current, e := readIndexState(func(q string, a ...any) (indexRows, error) { return conn.QueryContext(ctx, q, a...) }, false)
+			if e != nil {
+				return e
+			}
+			var vector *memoryservice.SearchVector
+			if indexUsable(current, active) {
+				if len(result.Vectors) == 0 || get(active, "dimensions") != float64(len(result.Vectors[0])) {
+					incompatible = true
+					return nil
 				}
-			} else {
 				vector = &memoryservice.SearchVector{SpaceID: str(active, "spaceId"), Vector: result.Vectors[0]}
 			}
-		}
-		if indexedOnly && vector == nil {
-			return nil
-		}
-		out, e = o.d.Memory.SearchInSession(ctx, ws, memoryservice.Context{SceneID: scene}, query, "", vector)
-		return e
-	})
+			if indexedOnly && vector == nil {
+				return nil
+			}
+			out, e = o.d.Memory.SearchOnSnapshot(r, memoryservice.Context{SceneID: scene}, query, "", vector)
+			return e
+		})
+	}, func([]byte) error { return nil })
+	if err == nil && incompatible {
+		// markIndexIncompatible rechecks the active generation under writer.
+		_ = o.markIndexIncompatible(ctx, str(active, "generationId"))
+		return lexical()
+	}
 	if err != nil {
 		if ctx.Err() != nil {
 			return empty, nil

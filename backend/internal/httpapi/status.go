@@ -101,6 +101,20 @@ func (s *Server) serveRuntimeStatus(w http.ResponseWriter, r *http.Request, avai
 		return
 	}
 	owner := s.runtimeStatus
+	// The authenticated container probe checks the live installation and
+	// recovery authority, not every optional adapter or dashboard projection.
+	// Keep normal HEAD/GET status semantics unchanged.
+	if r.Method == http.MethodHead && habitRoutingPath(r) == "/api/status" && r.URL.RawQuery == "probe=ready" {
+		err := owner.publisher.Publish(r.Context(), func(*sql.Conn) ([]byte, error) { return nil, nil }, func([]byte) error { return nil })
+		if err != nil {
+			fail(err)
+			return
+		}
+		w.Header().Set("Cache-Control", "no-store")
+		w.Header().Set("X-Content-Type-Options", "nosniff")
+		w.WriteHeader(http.StatusNoContent)
+		return
+	}
 	result := statusSnapshot{}
 	err := owner.publisher.Publish(r.Context(), func(q *sql.Conn) ([]byte, error) {
 		if habitRoutingPath(r) != "/api/status" || (r.Method != "GET" && r.Method != "HEAD") {
@@ -124,8 +138,9 @@ func (s *Server) serveRuntimeStatus(w http.ResponseWriter, r *http.Request, avai
 		result.RecentErrors = s.logs.Retention().RecentErrors
 		result.VectorVersion = owner.vectorVersion
 		result.Version = "0.1.0"
-		result.QueuedModelRequests = owner.scheduler.Status().Queued
-		result.RunningModelRequests = owner.scheduler.Status().Running
+		requests := owner.scheduler.Status()
+		result.QueuedModelRequests = requests.Queued
+		result.RunningModelRequests = requests.Running
 		// Never call external getters under database publication or runtime locks.
 		result.Adapters, err = owner.runtime.AdapterStatuses(r.Context())
 		if err != nil {

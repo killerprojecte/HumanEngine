@@ -4,8 +4,10 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"math"
 	"os"
 	"reflect"
+	"time"
 
 	"github.com/killerprojecte/HumanEngine/backend/internal/assertions"
 	"github.com/killerprojecte/HumanEngine/backend/internal/jsjson"
@@ -19,12 +21,72 @@ func (s *Service) OwnedBy(main *sql.DB, a *recovery.Authority) bool {
 // PublishAsset rechecks the exact final asset before accepting immutable bytes.
 // emit only enqueues; no socket/file/image/model work is allowed in this callback.
 func (s *Service) PublishAsset(ctx context.Context, id string, expected *Object, body []byte, emit func([]byte) error) error {
-	return s.publishAsset(ctx, id, expected, body, emit)
+	return s.publishAsset(ctx, id, expected, body, nil, emit)
 }
-func (s *Service) publishAsset(ctx context.Context, id string, expected *Object, body []byte, emit func([]byte) error) error {
+
+// UpdateAndPublish and SetIncludedAndPublish never retry a committed write,
+// including on cancellation or an ambiguous handoff to the HTTP owner.
+func (s *Service) UpdateAndPublish(ctx context.Context, id string, patch *Object, emit func([]byte) error) error {
+	var head recovery.Head
+	asset, err := s.update(ctx, id, patch, &head)
+	if err != nil {
+		return err
+	}
+	return s.publishMutation(ctx, id, asset, head, emit)
+}
+func (s *Service) SetIncludedAndPublish(ctx context.Context, id string, included bool, emit func([]byte) error) error {
+	var head recovery.Head
+	asset, err := s.adminSetIncluded(ctx, id, included, &head)
+	if err != nil {
+		return err
+	}
+	return s.publishMutation(ctx, id, asset, head, emit)
+}
+func (s *Service) publishMutation(ctx context.Context, id string, asset *Object, head recovery.Head, emit func([]byte) error) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if asset == nil || str(get(asset, "id")) != id {
+		return errors.New("meme_publication_changed")
+	}
+	body, err := jsjson.Marshal(asset)
+	if err != nil {
+		return err
+	}
+	return s.publishAsset(ctx, id, asset, body, &head, emit)
+}
+
+// RecordUsage only advances this integer and sets a UTC millisecond stamp.
+// Never permit removals, malformed counters, clock rollback, or changes to
+// other fields, including unknown fields and nested keys of the same name.
+func onlyUsageAdvanced(before, after *Object) bool {
+	const layout = "2006-01-02T15:04:05.000Z"
+	old, ok := get(before, "usageCount").(float64)
+	n, valid := get(after, "usageCount").(float64)
+	if !ok || !valid || old < 0 || old != math.Trunc(old) || n <= old || n >= 1<<53 || n != math.Trunc(n) {
+		return false
+	}
+	now := str(get(after, "lastUsedAt"))
+	stamp, err := time.Parse(layout, now)
+	if err != nil || stamp.Format(layout) != now {
+		return false
+	}
+	if previous, exists := before.Get("lastUsedAt"); exists {
+		earlier, err := time.Parse(layout, str(previous))
+		if err != nil || earlier.Format(layout) != str(previous) || stamp.Before(earlier) {
+			return false
+		}
+	}
+	comparable := before.Clone()
+	set(comparable, "usageCount", n)
+	set(comparable, "lastUsedAt", now)
+	return reflect.DeepEqual(comparable, after)
+}
+
+func (s *Service) publishAsset(ctx context.Context, id string, expected *Object, body []byte, issued *recovery.Head, emit func([]byte) error) error {
 	return s.authority.Publish(ctx, s.main, func(c *sql.Conn) ([]byte, error) {
 		var raw string
-		e := c.QueryRowContext(ctx, "SELECT value FROM meme_assets WHERE id=?", id).Scan(&raw)
+		e := c.QueryRowContext(ctx, "SELECT value FROM main.meme_assets WHERE id=?", id).Scan(&raw)
 		if errors.Is(e, sql.ErrNoRows) {
 			if expected == nil {
 				return body, nil
@@ -38,10 +100,24 @@ func (s *Service) publishAsset(ctx context.Context, id string, expected *Object,
 		if e != nil {
 			return nil, e
 		}
-		if !reflect.DeepEqual(value, expected) {
+		if reflect.DeepEqual(value, expected) {
+			return body, nil
+		}
+		if issued == nil || !onlyUsageAdvanced(expected, obj(value)) {
 			return nil, errors.New("meme_publication_changed")
 		}
-		return body, nil
+		// Relax only the stats-only mismatch. RecordUsage does not advance
+		// the signed head; an intervening metadata ABA does. Exact matches
+		// above keep their original behavior across unrelated signed writes.
+		gate, err := recovery.ReadGate(ctx, c)
+		if err != nil {
+			return nil, err
+		}
+		if gate.Head != *issued {
+			return nil, errors.New("meme_publication_changed")
+		}
+		// Return the full current row from this snapshot, never an old body.
+		return jsjson.Marshal(value)
 	}, emit)
 }
 

@@ -204,7 +204,25 @@ func NewSQLLedger(ctx context.Context, db *sql.DB, bootID string, now func() tim
 				return e
 			}
 		}
-		_, e = c.ExecContext(ctx, `CREATE INDEX IF NOT EXISTS budget_held_nonzero_idx ON budget_attempts(id) WHERE held_nano IS NOT 0;CREATE INDEX IF NOT EXISTS budget_overrun_idx ON budget_attempts(id) WHERE overrun IS NOT 0;CREATE INDEX IF NOT EXISTS budget_unbounded_idx ON budget_attempts(id) WHERE unbounded_exposure IS NOT 0;CREATE INDEX IF NOT EXISTS budget_request_attempt_idx ON budget_attempts(json_extract(payload,'$.requestId'),json_extract(payload,'$.attempt'));`)
+		_, e = c.ExecContext(ctx, `CREATE TABLE IF NOT EXISTS budget_current_known(
+  window_start TEXT NOT NULL,lane TEXT NOT NULL,amount INTEGER NOT NULL,PRIMARY KEY(window_start,lane));
+DELETE FROM budget_current_known;
+CREATE TRIGGER IF NOT EXISTS budget_current_insert AFTER INSERT ON budget_attempts WHEN NEW.known_nano IS NOT 0 BEGIN
+ DELETE FROM budget_current_known WHERE window_start=NEW.window_start;
+END;
+CREATE TRIGGER IF NOT EXISTS budget_current_delete AFTER DELETE ON budget_attempts WHEN OLD.known_nano IS NOT 0 BEGIN
+ DELETE FROM budget_current_known WHERE window_start=OLD.window_start;
+END;
+CREATE TRIGGER IF NOT EXISTS budget_current_update AFTER UPDATE OF known_nano,lane,window_start ON budget_attempts BEGIN
+ DELETE FROM budget_current_known WHERE window_start IN (NEW.window_start,OLD.window_start)
+   AND (OLD.window_start<>NEW.window_start OR OLD.lane<>NEW.lane
+       OR typeof(NEW.known_nano)<>'integer' OR NEW.known_nano<0
+       OR typeof(OLD.known_nano)<>'integer' OR OLD.known_nano<0);
+ UPDATE budget_current_known SET amount=amount-OLD.known_nano+NEW.known_nano
+   WHERE window_start=NEW.window_start AND lane=NEW.lane;
+END;
+CREATE INDEX IF NOT EXISTS budget_open_state_idx ON budget_attempts(state) WHERE state IN ('reserved','started','partial','unknown');
+CREATE INDEX IF NOT EXISTS budget_held_nonzero_idx ON budget_attempts(id) WHERE held_nano IS NOT 0;CREATE INDEX IF NOT EXISTS budget_overrun_idx ON budget_attempts(id) WHERE overrun IS NOT 0;CREATE INDEX IF NOT EXISTS budget_unbounded_idx ON budget_attempts(id) WHERE unbounded_exposure IS NOT 0;CREATE INDEX IF NOT EXISTS budget_request_attempt_idx ON budget_attempts(json_extract(payload,'$.requestId'),json_extract(payload,'$.attempt'));`)
 		return e
 	})
 	return l, err
@@ -275,46 +293,105 @@ type BudgetCoverage struct {
 	externalKnownAllTime, externalKnownReceipts                                                                                                             int64
 }
 
-// These four indexed projections preserve globally carried liabilities without
-// materializing historical settled payloads or depending on their JSON shape.
-type budgetCoverageRow struct {
-	ID, WindowStart, Lane, State string
-	KnownNanoUSD, HeldNanoUSD    int64
-	Overrun, UnboundedExposure   bool
-}
+// The projection is local to the active budget window. Installation drops
+// any old projection, not the ledger. A writer lazily primes a previously
+// unseen day under BEGIN IMMEDIATE; read-only publishers never create it.
+// Settlement and reconciliation apply the delta in the same transaction as
+// the receipt. A legacy insert, deletion, lane transfer or rollover cannot
+// leave a partial projection: an untracked day uses the reference query.
+const knownByLane = `SELECT lane,
+  CASE WHEN min(typeof(known_nano)='integer' AND known_nano>=0) THEN sum(known_nano) ELSE -1 END AS amount
+  FROM budget_attempts INDEXED BY budget_window_idx WHERE window_start=?1 GROUP BY lane`
 
-func budgetCoverageRows(ctx context.Context, c *sql.Conn, day string) ([]budgetCoverageRow, error) {
-	const projection = "id,window_start,lane,state,known_nano,held_nano,overrun,unbounded_exposure"
-	rows, e := c.QueryContext(ctx, "SELECT "+projection+" FROM budget_attempts INDEXED BY budget_window_idx WHERE window_start=? UNION ALL SELECT "+projection+" FROM budget_attempts INDEXED BY budget_held_nonzero_idx WHERE held_nano IS NOT 0 UNION ALL SELECT "+projection+" FROM budget_attempts INDEXED BY budget_overrun_idx WHERE overrun IS NOT 0 UNION ALL SELECT "+projection+" FROM budget_attempts INDEXED BY budget_unbounded_idx WHERE unbounded_exposure IS NOT 0", day)
-	if e != nil {
-		return nil, e
+func (v *BudgetCoverage) addAttempts(ctx context.Context, c *sql.Conn, prime bool) error {
+	var prepared bool
+	if err := c.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM budget_current_known WHERE window_start=?)`, v.WindowStart).Scan(&prepared); err != nil {
+		return err
+	}
+	if !prepared && prime {
+		if _, err := c.ExecContext(ctx, "DELETE FROM budget_current_known"); err != nil {
+			return err
+		}
+		// A settlement can be the first charge in any of the three lanes.
+		if _, err := c.ExecContext(ctx, `INSERT INTO budget_current_known(window_start,lane,amount)
+            SELECT ?1,lane,amount FROM (`+knownByLane+`)`, v.WindowStart); err != nil {
+			return err
+		}
+		if _, err := c.ExecContext(ctx, `INSERT OR IGNORE INTO budget_current_known VALUES
+            (?1,'foreground',0),(?1,'realtime',0),(?1,'maintenance',0)`, v.WindowStart); err != nil {
+			return err
+		}
+		prepared = true
+	}
+	known := knownByLane
+	if prepared {
+		known = `SELECT lane, CASE WHEN typeof(amount)='integer' THEN amount ELSE -1 END AS amount FROM budget_current_known WHERE window_start=?1`
+	}
+	// Today's known amounts and global sparse holds have disjoint measures,
+	// even for an unresolved or overrun attempt with both components.
+	exposure := `SELECT lane,1,0,amount,0 FROM (` + known + `)
+UNION ALL
+SELECT lane,window_start=?1,state IN ('partial','unknown'),0,
+       CASE WHEN min(typeof(held_nano)='integer' AND held_nano>=0) THEN sum(held_nano) ELSE -1 END
+FROM budget_attempts INDEXED BY budget_held_nonzero_idx
+WHERE held_nano IS NOT 0 GROUP BY 1,2,3`
+	rows, err := c.QueryContext(ctx, exposure, v.WindowStart)
+	if err != nil {
+		return err
 	}
 	defer rows.Close()
-	seen := map[string]bool{}
-	out := []budgetCoverageRow{}
 	for rows.Next() {
-		var r budgetCoverageRow
-		if e = rows.Scan(&r.ID, &r.WindowStart, &r.Lane, &r.State, &r.KnownNanoUSD, &r.HeldNanoUSD, &r.Overrun, &r.UnboundedExposure); e != nil {
-			return nil, e
+		var lane string
+		var current, unresolved bool
+		var known, held int64
+		if err = rows.Scan(&lane, &current, &unresolved, &known, &held); err != nil {
+			return err
 		}
-		if !seen[r.ID] {
-			seen[r.ID] = true
-			out = append(out, r)
+		v.KnownNanoUSD, err = budgetSum(v.KnownNanoUSD, known)
+		if err != nil {
+			return err
+		}
+		target := &v.CarriedNanoUSD
+		if current {
+			target = &v.HeldNanoUSD
+		}
+		*target, err = budgetSum(*target, held)
+		if err != nil {
+			return err
+		}
+		if unresolved {
+			v.UnresolvedNanoUSD, err = budgetSum(v.UnresolvedNanoUSD, held)
+			if err != nil {
+				return err
+			}
+		}
+		v.LaneExposureNanoUSD[lane], err = budgetSum(v.LaneExposureNanoUSD[lane], held, known)
+		if err != nil {
+			return err
 		}
 	}
-	return out, rows.Err()
+	if err = rows.Err(); err != nil {
+		if err.Error() == "integer overflow" {
+			return errors.New("budget_amount_overflow")
+		}
+		return err
+	}
+	return c.QueryRowContext(ctx, `SELECT
+        (SELECT count(*) FROM budget_attempts INDEXED BY budget_overrun_idx WHERE overrun IS NOT 0),
+        (SELECT count(*) FROM budget_attempts INDEXED BY budget_unbounded_idx WHERE unbounded_exposure IS NOT 0)`).Scan(&v.OverrunAttempts, &v.UnboundedAttempts)
 }
-func (l *SQLLedger) coverage(ctx context.Context, c *sql.Conn, p BudgetPolicy) (v BudgetCoverage, err error) {
+
+func (l *SQLLedger) coverage(ctx context.Context, c *sql.Conn, p BudgetPolicy) (BudgetCoverage, error) {
+	return l.windowCoverage(ctx, c, p, l.at()[:10], false)
+}
+
+func (l *SQLLedger) windowCoverage(ctx context.Context, c *sql.Conn, p BudgetPolicy, day string, prime bool) (v BudgetCoverage, err error) {
 	if err = validBudgetPolicy(p); err != nil {
 		return
 	}
 	v.Currency = "USD"
-	v.WindowStart = l.at()[:10]
+	v.WindowStart = day
 	v.LaneExposureNanoUSD = map[string]int64{"foreground": 0, "realtime": 0, "maintenance": 0}
-	rows, err := budgetCoverageRows(ctx, c, v.WindowStart)
-	if err != nil {
-		return
-	}
 	receipts, err := (externalcost.Storage{DB: c}).Current(ctx)
 	if err != nil {
 		return
@@ -338,40 +415,8 @@ func (l *SQLLedger) coverage(ctx context.Context, c *sql.Conn, p BudgetPolicy) (
 		}
 	}
 	v.KnownNanoUSD = v.ExternalKnownNanoUSD
-	for _, r := range rows {
-		current := r.WindowStart == v.WindowStart
-		if current {
-			v.KnownNanoUSD, err = budgetSum(v.KnownNanoUSD, r.KnownNanoUSD)
-			if err != nil {
-				return
-			}
-			v.HeldNanoUSD, err = budgetSum(v.HeldNanoUSD, r.HeldNanoUSD)
-		} else {
-			v.CarriedNanoUSD, err = budgetSum(v.CarriedNanoUSD, r.HeldNanoUSD)
-		}
-		if err != nil {
-			return
-		}
-		if r.State == "unknown" || r.State == "partial" {
-			v.UnresolvedNanoUSD, err = budgetSum(v.UnresolvedNanoUSD, r.HeldNanoUSD)
-			if err != nil {
-				return
-			}
-		}
-		known := int64(0)
-		if current {
-			known = r.KnownNanoUSD
-		}
-		v.LaneExposureNanoUSD[r.Lane], err = budgetSum(v.LaneExposureNanoUSD[r.Lane], r.HeldNanoUSD, known)
-		if err != nil {
-			return
-		}
-		if r.Overrun {
-			v.OverrunAttempts++
-		}
-		if r.UnboundedExposure {
-			v.UnboundedAttempts++
-		}
+	if err = v.addAttempts(ctx, c, prime); err != nil {
+		return
 	}
 	v.AdmissionExposureNanoUSD, err = budgetSum(v.KnownNanoUSD, v.HeldNanoUSD, v.CarriedNanoUSD)
 	if err != nil {
@@ -418,7 +463,8 @@ func (l *SQLLedger) Reserve(ctx context.Context, r Reservation, p BudgetPolicy) 
 		if !errors.Is(e, sql.ErrNoRows) {
 			return e
 		}
-		coverage, e := l.coverage(ctx, c, p)
+		at := l.at()
+		coverage, e := l.windowCoverage(ctx, c, p, at[:10], true)
 		if e != nil {
 			return e
 		}
@@ -486,7 +532,6 @@ func (l *SQLLedger) Reserve(ctx context.Context, r Reservation, p BudgetPolicy) 
 		} else if p.PerTurnNanoUSD != nil || p.PerTurnTokens != nil || p.PerTurnCalls != nil {
 			return errors.New("budget_turn_identity_required")
 		}
-		at := l.at()
 		var turn any
 		if r.TurnID != "" {
 			turn = r.TurnID
@@ -507,7 +552,7 @@ func (l *SQLLedger) Start(ctx context.Context, id string) (started bool, e error
 		if r.State != "reserved" {
 			return nil
 		}
-		v, e := l.coverage(ctx, c, r.Policy)
+		v, e := l.windowCoverage(ctx, c, r.Policy, l.at()[:10], true)
 		if e != nil {
 			return e
 		}

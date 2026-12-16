@@ -8,7 +8,7 @@
     "src/memory/knowledge/registry.ts": "68890f82985bd22b9f9dd4ae386e3bcc579043b52227b39859689c4aa2f3f529",
     "src/memory/domain/proofs.ts": "7750cf6113c5d61713ab408c43744ee5c74d0a5fadb9eb85902264773f160708",
     "src/memory/domain/events.ts": "0fb9fee44f86ba46d78dee632e053ebfb20227056f63c993262279ff4e24f288",
-    "package-lock.json": "c91aa97fcae8b66a305958ef5b7df9ff86fcbc2a6df1ec491fb4715de01875c4"
+    "package-lock.json": "f71c2a831327715df3081eeae1b3d65aea471822d49b3be7cdc90a9f1c774ba0"
   },
   "cases": [
     {

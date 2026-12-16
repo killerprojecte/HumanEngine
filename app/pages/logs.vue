@@ -3,7 +3,7 @@ import type { components } from '~/types/api'
 import { localizedError, presentationCatalog } from '../../src/diagnostics/flow-catalog'
 import { readableLog, diagnosticLines, type ReadableLog } from '../../src/diagnostics/format'
 type Log = components['schemas']['Log']
-type Diagnostic = components['schemas']['Diagnostic']
+type Diagnostic = components['schemas']['Diagnostic'] | components['schemas']['DiagnosticSummary']
 const { t, locale } = useI18n(),
   { client } = useApi()
 const logMessage = (log: Log) => {
@@ -86,8 +86,8 @@ const roleLabel = (role: string) =>
   ['planner', 'replyer', 'thinker', 'learning', 'vision', 'embedding'].includes(role)
     ? t('mcRole' + role[0]!.toUpperCase() + role.slice(1))
     : role
-const logs = ref<Log[]>([]),
-  diagnostics = ref<Diagnostic[]>([])
+const logs = shallowRef<Log[]>([]),
+  diagnostics = shallowRef<Diagnostic[]>([])
 const busy = ref(false),
   live = ref(true)
 const route = useRoute()
@@ -190,6 +190,46 @@ const filtered = computed(() => {
 })
 let timer: ReturnType<typeof setTimeout> | undefined
 let controller: AbortController | undefined
+const openedDiagnostics = shallowRef(new Set<string>())
+let diagnosticController: AbortController | undefined
+
+function projectDiagnostic(row: Diagnostic): Diagnostic {
+  if (openedDiagnostics.value.has(row.id)) return row
+  return { id: row.id, at: row.at, role: row.role, modelId: row.modelId }
+}
+
+async function readDiagnostics(active: () => boolean) {
+  diagnosticController?.abort()
+  const request = new AbortController()
+  diagnosticController = request
+  const result = await client
+    .GET('/api/diagnostics', {
+      signal: AbortSignal.any([request.signal, AbortSignal.timeout(10000)]),
+      params: { query: { view: 'summary', detail: [...openedDiagnostics.value] } },
+    })
+    .catch(() => undefined)
+  if (request.signal.aborted || disposed || !active()) return
+  // Never retain old model I/O when the server clears it, verification
+  // fails, or the panel closes while its details are in flight.
+  const rows = result?.data?.slice(0, 20) ?? []
+  const visible = new Set(rows.map((row) => row.id))
+  openedDiagnostics.value = new Set([...openedDiagnostics.value].filter((id) => visible.has(id)))
+  diagnostics.value = rows.map(projectDiagnostic)
+  diagnosticError.value =
+    result?.data === undefined ? (result?.error?.error ?? t('networkError')) : ''
+}
+
+function toggleDiagnostic(id: string, event: Event) {
+  if (disposed) return
+  const open = (event.currentTarget as HTMLDetailsElement).open
+  const next = new Set(openedDiagnostics.value)
+  if (open) next.add(id)
+  else next.delete(id)
+  openedDiagnostics.value = next
+  if (open) void readDiagnostics(() => true)
+  else diagnostics.value = diagnostics.value.map(projectDiagnostic)
+}
+
 let generation = 0,
   disposed = false
 async function scrollToLatest() {
@@ -238,16 +278,19 @@ async function refresh(force = false) {
         if (!items) return
         lastFetched.value = new Date().toISOString()
         // The API returns newest first. Keep one bounded snapshot, oldest at the top.
-        logs.value = [...items].reverse()
-        const visible = new Set(logs.value.map((log) => log.id))
-        expanded.value = new Set([...expanded.value].filter((id) => visible.has(id)))
+        const previous = new Map(logs.value.map((log) => [log.id, log]))
+        const next = items.reverse().map((log) => {
+          const old = previous.get(log.id)
+          return old && JSON.stringify(old) === JSON.stringify(log) ? old : log
+        })
+        if (next.length !== logs.value.length || next.some((row, i) => row !== logs.value[i])) {
+          logs.value = next
+          const visible = new Set(next.map((log) => log.id))
+          expanded.value = new Set([...expanded.value].filter((id) => visible.has(id)))
+        }
         if (live.value) void scrollToLatest()
       }),
-      read(client.GET('/api/diagnostics', { signal }), (items, failure) => {
-        // Never retain old model I/O when the server clears it or verification fails.
-        diagnostics.value = items?.slice(0, 20) ?? []
-        diagnosticError.value = failure
-      }),
+      readDiagnostics(active),
       read(client.GET('/api/logs/status', { signal }), (status, failure) => {
         delivery.value = status
         deliveryError.value = failure
@@ -319,15 +362,21 @@ function context(log: Log) {
     }).filter(([, value]) => value !== undefined),
   )
 }
-const timestamp = (at: string) =>
-  new Date(at).toLocaleString(locale.value, {
-    month: '2-digit',
-    day: '2-digit',
-    hour: '2-digit',
-    minute: '2-digit',
-    second: '2-digit',
-    hour12: false,
-  })
+const dateFormat = computed(
+  () =>
+    new Intl.DateTimeFormat(locale.value, {
+      month: '2-digit',
+      day: '2-digit',
+      hour: '2-digit',
+      minute: '2-digit',
+      second: '2-digit',
+      hour12: false,
+    }),
+)
+function timestamp(at: string) {
+  const date = new Date(at)
+  return Number.isNaN(date.getTime()) ? date.toString() : dateFormat.value.format(date)
+}
 watch(
   () => route.query.q,
   (query) => {
@@ -348,6 +397,7 @@ onBeforeUnmount(() => {
   ++generation
   clearTimeout(timer)
   controller?.abort()
+  diagnosticController?.abort()
   diagnostics.value = []
 })
 </script>
@@ -472,7 +522,12 @@ onBeforeUnmount(() => {
             )
           }}
         </p>
-        <div v-for="log in filtered" :key="log.id" class="console-divider border-b last:border-0">
+        <div
+          v-for="log in filtered"
+          :key="log.id"
+          v-memo="[log, locale, expanded.has(log.id)]"
+          class="console-divider border-b last:border-0"
+        >
           <button
             class="log-row w-full cursor-pointer text-left items-start rounded-sm px-1"
             :aria-expanded="expanded.has(log.id)"
@@ -582,20 +637,30 @@ onBeforeUnmount(() => {
       <details
         v-for="entry in diagnostics"
         :key="entry.id"
+        @toggle="toggleDiagnostic(entry.id, $event)"
         class="border-t border-default py-3 first:border-0"
       >
         <summary class="cursor-pointer text-sm">
           {{ roleLabel(entry.role) }} · {{ entry.modelId }} ·
           {{ new Date(entry.at).toLocaleString(locale) }}
         </summary>
-        <h3 class="mt-3 font-medium text-sm">{{ t('modelInput') }}</h3>
-        <pre
-          class="text-xs whitespace-pre-wrap break-all bg-muted p-3 rounded-md max-h-80 overflow-auto"
-          >{{ entry.input }}</pre>
-        <h3 class="mt-3 font-medium text-sm">{{ t('modelOutput') }}</h3>
-        <pre
-          class="text-xs whitespace-pre-wrap break-all bg-muted p-3 rounded-md max-h-80 overflow-auto"
-          >{{ entry.output }}</pre>
+        <template v-if="'input' in entry && openedDiagnostics.has(entry.id)">
+          <h3 class="mt-3 font-medium text-sm">{{ t('modelInput') }}</h3>
+          <pre
+            class="text-xs whitespace-pre-wrap break-all bg-muted p-3 rounded-md max-h-80 overflow-auto"
+            >{{ entry.input }}</pre>
+          <h3 class="mt-3 font-medium text-sm">{{ t('modelOutput') }}</h3>
+          <pre
+            class="text-xs whitespace-pre-wrap break-all bg-muted p-3 rounded-md max-h-80 overflow-auto"
+            >{{ entry.output }}</pre>
+        </template>
+        <UIcon
+          v-else-if="openedDiagnostics.has(entry.id)"
+          class="mt-3 size-4 animate-spin"
+          name="i-lucide-loader-circle"
+          role="status"
+          :aria-label="t('uxLoading')"
+        />
       </details>
     </section>
   </div>

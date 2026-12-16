@@ -7,8 +7,8 @@ import (
 )
 
 // Count actual host protocol frames, not a substitute getter or cached status.
-// Combined with Runtime's counted source oracle, this proves two recognized
-// property reads produce two RPCs, never four hidden normalization reads.
+// Combined with Runtime's snapshot test, this proves that one status snapshot
+// issues exactly one worker RPC per recognized adapter.
 func TestAdapterStatusOneRPCPerRawRead(t *testing.T) {
 	fixture := newAdapterFixture(t, map[string]any{})
 	sequence := func() uint64 {

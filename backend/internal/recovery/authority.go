@@ -227,31 +227,37 @@ func (a *Authority) publishLocked(ctx context.Context, conn *sql.Conn, read func
 		if err != nil {
 			return err
 		}
-		// The authority reservation still excludes every writer. The main view is
-		// the WAL snapshot used for the projection or its exact revalidation
-		// (a later WAL commit is allowed). Final validation mirrors the TS
-		// host's observed-head/gate check immediately before its output enqueue.
-		for _, owned := range []*sql.Conn{a.conn, conn} {
-			active, stateErr := transactionActive(owned)
-			if stateErr != nil {
-				return stateErr
-			}
-			if !active {
-				return errors.New("recovery_publication_snapshot_lost")
-			}
-		}
-		finalGate, err := ReadGate(ctx, conn)
-		if err != nil {
-			return err
-		}
-		if finalGate != gate || finalGate.Head != head {
-			return ErrPublicationHeadChanged
-		}
-		if err = ctx.Err(); err != nil {
-			return err
-		}
-		return emit(bytes)
+		return a.enqueueLocked(ctx, conn, head, gate, bytes, emit)
 	})
+}
+
+// enqueueLocked is the sole final check for a publication. Both transactions
+// must still be owned, with this gate from snapshotGate under this reservation.
+func (a *Authority) enqueueLocked(ctx context.Context, conn *sql.Conn, head Head, gate Gate, bytes []byte, emit func([]byte) error) error {
+	// The authority reservation still excludes every writer. The main view is
+	// the WAL snapshot used for the projection or its exact revalidation
+	// (a later WAL commit is allowed). Final validation mirrors the TS
+	// host's observed-head/gate check immediately before its output enqueue.
+	for _, owned := range []*sql.Conn{a.conn, conn} {
+		active, stateErr := transactionActive(owned)
+		if stateErr != nil {
+			return stateErr
+		}
+		if !active {
+			return errors.New("recovery_publication_snapshot_lost")
+		}
+	}
+	finalGate, err := ReadGate(ctx, conn)
+	if err != nil {
+		return err
+	}
+	if finalGate != gate || finalGate.Head != head {
+		return ErrPublicationHeadChanged
+	}
+	if err = ctx.Err(); err != nil {
+		return err
+	}
+	return emit(bytes)
 }
 func (a *Authority) current(ctx context.Context) (Head, error) {
 	var identity string

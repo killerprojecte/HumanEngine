@@ -60,7 +60,11 @@ func (s *Service) BindWorkingSetAdminRead(publisher *recovery.ReadPublisher, sch
 		}
 		started := false
 		status := http.StatusOK
-		err := publish(ctx, func(ws *workingset.Service) (body []byte, err error) {
+		viewCtx := ctx
+		if q != nil && !q.Rebuild {
+			viewCtx = recovery.WithWorkspaceRepin(ctx)
+		}
+		err := publish(viewCtx, func(ws *workingset.Service) (body []byte, err error) {
 			started = true
 			status = http.StatusOK
 			if q == nil {

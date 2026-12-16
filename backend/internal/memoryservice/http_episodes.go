@@ -74,7 +74,7 @@ func (s *Service) BindEpisodesAdminRead(publisher *recovery.ReadPublisher, schem
 		}
 		started, allowPlans := false, false
 		status := http.StatusOK
-		err := publish(ctx, func(*assertions.Reader, commitments.Context) (bool, error) {
+		err := publish(recovery.WithWorkspaceRepin(ctx), func(*assertions.Reader, commitments.Context) (bool, error) {
 			return allowPlans, nil
 		}, func(r *assertions.Reader, read *commitments.ReadService, _ commitments.PublicationQuery) ([]byte, error) {
 			started = true
@@ -224,6 +224,11 @@ func (s *Service) prepareWorkspaceCandidates(ctx context.Context, q EpisodesQuer
 	c := commitments.Context{SceneID: q.SceneID}
 	currentPlans := func(ctx context.Context, read func(*commitments.ReadService) error) error {
 		if s.d.Assertions == s.publishedStore {
+			// Only the pure Episodes GET plans projection. Legacy capture
+			// has finished above; rebuild and runtime exposure stay unchanged.
+			if experienceOnly && !maintain {
+				ctx = recovery.WithWorkspaceRepin(ctx)
+			}
 			return s.readCurrentPlans(ctx, read)
 		}
 		return s.d.Commitments.ReadCurrent(ctx, s.d.Assertions, s.d.CommitmentsEnabled, s.d.Authority, read)

@@ -109,17 +109,6 @@ func (r *ReadPublisher) publish(ctx context.Context, read func(*sql.Conn, Gate) 
 		return err
 	}
 	defer conn.Close()
-	if clock != nil && !clock.locked {
-		// Releases the lock as soon as the verified WAL snapshot is pinned.
-		read, err = r.prepareLocked(ctx, conn, read, clock)
-		if err != nil {
-			return err
-		}
-		if err = a.mu.LockContext(ctx); err != nil {
-			return err
-		}
-	}
-	defer a.mu.Unlock()
 	if clock != nil {
 		accept := emit
 		emit = func(body []byte) error {
@@ -133,6 +122,34 @@ func (r *ReadPublisher) publish(ctx context.Context, read func(*sql.Conn, Gate) 
 			return accept(body)
 		}
 	}
+	if clock != nil && !clock.locked {
+		var view preparedView
+		// Keep the same physical connection across *all* WAL snapshots.
+		// No retry on callback or cleanup errors. At most two unlocked
+		// projections, then the ordinary fenced fallback under churn.
+		for pass := 0; pass < 2; pass++ {
+			view, err = r.prepareLocked(ctx, conn, read, clock, view, emit)
+			if err != nil || view == nil {
+				return err
+			}
+			if err = a.mu.LockContext(ctx); err != nil {
+				return err
+			}
+			if clock.check != nil || ctx.Value(workspaceRepin{}) != true {
+				break
+			}
+		}
+		project := read
+		read = func(conn *sql.Conn, gate Gate) ([]byte, error) {
+			body, ok, err := view(conn, gate)
+			if ok || err != nil {
+				return body, err
+			}
+			return project(conn, gate)
+		}
+	}
+	defer a.mu.Unlock()
+
 	return a.publishLocked(ctx, conn, read, emit)
 }
 

@@ -365,7 +365,7 @@ func (c *Client) Request(ctx context.Context, r Request) (result map[string]any,
 			id = response.Header.Get("request-id")
 		}
 		responseID = providerfault.RequestID(id, credential)
-		projector := providerfault.Projector{Credential: credential, Request: body}
+		projector := providerfault.Projector{Credential: credential}
 		if r.failureDiagnostic != nil {
 			r.failureDiagnostic.responseID = responseID
 		}

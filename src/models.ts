@@ -87,7 +87,6 @@ export interface ModelInstance {
   /** Explicit capability override for gateways; auto is conservative for official endpoints. */
   promptCacheMode?: 'auto' | 'off' | 'openai'
   streaming?: boolean
-  forceReplyTool?: boolean
 }
 export interface RoleRoute {
   role: ModelRole

@@ -363,6 +363,9 @@
           "streaming": {
             "type": "boolean"
           },
+          "forceReplyTool": {
+            "type": "boolean"
+          },
           "inputUsdPerMillion": {
             "type": "number",
             "minimum": 0

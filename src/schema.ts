@@ -80,6 +80,7 @@ export const ModelSchema = z
     embeddingDimensions: z.number().int().min(1).max(16384).optional(),
     promptCacheMode: z.enum(['auto', 'off', 'openai']).optional(),
     streaming: z.boolean().optional(),
+    forceReplyTool: z.boolean().optional(),
     inputUsdPerMillion: z.number().min(0).optional(),
     outputUsdPerMillion: z.number().min(0).optional(),
     cacheReadUsdPerMillion: z.number().min(0).optional(),

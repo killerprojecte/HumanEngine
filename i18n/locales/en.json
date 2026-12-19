@@ -1796,6 +1796,8 @@
   "mcallsStatus_completed": "Completed",
   "mcallsStatus_failed": "Failed",
   "mcallsAttempt": "Attempt",
+  "mcForceReplyTool": "Require the send tool for replies",
+  "mcForceReplyToolHelp": "Applies when the reply model has only the send-message tool. Turn off to allow either a tool call or a text reply.",
   "mcStreaming": "Response streaming",
   "mcStreamingEnabled": "Enable streaming",
   "mcStreamingHelp": "Enabled by default for native OpenAI Chat and Responses requests. Turn off for synchronous responses. Embeddings and custom protocol adapters are unchanged.",

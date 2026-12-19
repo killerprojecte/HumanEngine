@@ -319,11 +319,13 @@ const probeResults = ref<Record<string, ProbeResponse>>({})
 const operationBusy = computed(() => busy.value || discoveryBusy.value || probeBusy.value)
 const selectedProvider = computed(() => providerDraft.value)
 const selectedModel = computed(() => modelDraft.value)
-const nativeStreaming = computed(() =>
-  ['openai-chat', 'openai-responses'].includes(
+const selectedModelProtocol = computed(
+  () =>
     config.value.providers.find((provider) => provider.id === selectedModel.value?.providerId)
-      ?.protocol ?? '',
-  ),
+      ?.protocol,
+)
+const nativeStreaming = computed(() =>
+  ['openai-chat', 'openai-responses'].includes(selectedModelProtocol.value ?? ''),
 )
 const selectedRoute = computed(() => routeDraft.value)
 const inUseCount = computed(
@@ -1894,6 +1896,13 @@ watch(section, () => {
                   @update:model-value="selectedModel.streaming = $event"
                 />
               </UFormField>
+              <USwitch
+                v-if="selectedModelProtocol === 'openai-responses'"
+                :model-value="selectedModel.forceReplyTool !== false"
+                :label="t('mcForceReplyTool')"
+                :description="t('mcForceReplyToolHelp')"
+                @update:model-value="selectedModel.forceReplyTool = $event"
+              />
               <UFormField :label="t('mcPromptCacheMode')" :help="t('mcPromptCacheHelp')"
                 ><USelect
                   :model-value="selectedModel.promptCacheMode ?? 'auto'"

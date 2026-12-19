@@ -19,11 +19,12 @@ type Provider struct {
 	TimeoutMS  *float64 `json:"timeoutMs,omitempty"`
 }
 type Model struct {
-	ID           string   `json:"id"`
-	ProviderID   string   `json:"providerId"`
-	APIModelName string   `json:"apiModelName"`
-	Capabilities []string `json:"capabilities"`
-	Streaming    *bool    `json:"streaming,omitempty"`
+	ID             string   `json:"id"`
+	ProviderID     string   `json:"providerId"`
+	APIModelName   string   `json:"apiModelName"`
+	Capabilities   []string `json:"capabilities"`
+	Streaming      *bool    `json:"streaming,omitempty"`
+	ForceReplyTool *bool    `json:"forceReplyTool,omitempty"`
 }
 type Route struct {
 	Role            string   `json:"role"`

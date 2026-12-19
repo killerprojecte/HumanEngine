@@ -109,7 +109,8 @@ type Authority interface {
 
 type Completion struct {
 	replyplan.Completion
-	Text, ModelID string
+	Text, ModelID  string
+	PlainReplyText string
 }
 type ModelRequest struct {
 	Role, Stage     string

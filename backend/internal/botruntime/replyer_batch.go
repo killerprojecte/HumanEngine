@@ -2,6 +2,7 @@ package botruntime
 
 import (
 	"context"
+	"strings"
 
 	"github.com/killerprojecte/HumanEngine/backend/internal/replyplan"
 )
@@ -34,11 +35,25 @@ func (r *Runtime) sendReplyerBatch(t *turn, ctx context.Context, projection *rep
 		seen[op] = true
 		segments = append(segments, array(get(parsed, "segments"))...)
 	}
-	// Every call already met the normal schema. Hooks may not grow the
-	// aggregate beyond the total input size admitted under that schema.
-	batch := cloneJSON(perCall).(*Object)
+	return r.sendReplyerSegments(t, ctx, "replyer-send-batch", segments, issues)
+}
+
+func plainReplySegments(text string) []any {
+	var segments []any
+	for line := range strings.SplitSeq(strings.ReplaceAll(text, "\r", "\n"), "\n") {
+		if line = strings.TrimSpace(line); line != "" {
+			segments = append(segments, obj("parts", []any{obj("type", "text", "text", line)}))
+		}
+	}
+	return segments
+}
+
+// Validate one ordered draft using the normal per-segment schema, grounding,
+// authorization, deduplication and receipt handling. Hooks may not grow it.
+func (r *Runtime) sendReplyerSegments(t *turn, ctx context.Context, operationID string, segments []any, issues *int) error {
+	batch := cloneJSON(get(contracts, "sendSchema")).(*Object)
 	_ = get(get(batch, "properties"), "segments").(*Object).Set("maxItems", float64(len(segments)))
-	receipts, err := r.sendWithSchema(t, ctx, obj("operationId", "replyer-send-batch", "segments", segments), batch, true)
+	receipts, err := r.sendWithSchema(t, ctx, obj("operationId", operationID, "segments", segments), batch, true)
 	if err != nil {
 		*issues++
 		return err

@@ -58,6 +58,13 @@ func (r *Runtime) replyTurn(t *turn, f *turnFrame, issues *int) error {
 		}
 		messages = append(messages, result.Assistant)
 		if len(result.ToolCalls) == 0 {
+			// Never reinterpret an explanation after an earlier tool call (including a
+			// rejected one), or plain text for a plan that required explicit addressing.
+			if step == 0 && str(get(plan, "deliveryTool")) == "messages.send" && result.PlainReplyText != "" {
+				if segments := plainReplySegments(result.PlainReplyText); len(segments) > 0 {
+					return r.sendReplyerSegments(t, dialogueStage, "replyer-plain-text", segments, issues)
+				}
+			}
 			t.result.Reason = "no_tool_calls"
 			if result.Text != "" {
 				t.result.Reason = "terminal_text_not_delivered"

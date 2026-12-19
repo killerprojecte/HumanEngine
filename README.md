@@ -20,6 +20,8 @@ npm run dev
 
 Open `http://127.0.0.1:3000`. Enter the server's administration token. The token remains in tab memory, not local storage. Configure a provider using either **OpenAI Chat Completions** or **OpenAI Responses**, create independent model instances, then assign the ordered Planner and Dialogue routes (`planner` and `thinker` IDs remain unchanged). Model names can be typed manually even when discovery is unavailable. Save providers before discovery.
 
+Go runtime: in a Responses model instance, **Require the send tool for replies** is on by default. Turn it off if that model rejects required tool selection. Ordinary replies still get the same send tool, but the model may instead return final text; each nonblank line is sent as a separate message, without another model request. This does not change Planner, web search, or other tools.
+
 ```sh
 npm run check
 npm run build

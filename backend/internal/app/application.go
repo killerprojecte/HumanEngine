@@ -544,6 +544,10 @@ func (a *Application) observeModel(e modelservice.Event) {
 		fields["maxAttempts"] = e.MaxAttempts
 		fields["timeoutMs"] = e.TimeoutMS
 	}
+	if e.FinalAttempt != 0 {
+		fields["attempt"] = e.FinalAttempt
+		fields["maxAttempts"] = e.FinalMaxAttempts
+	}
 	if e.Kind == "retry" {
 		fields["delayMs"] = e.DelayMS
 	}
@@ -559,10 +563,23 @@ func (a *Application) observeModel(e modelservice.Event) {
 	if e.Protocol != "" {
 		fields["protocol"] = e.Protocol
 	}
-	if e.Kind == "failed" {
+	if e.Kind == "failed" || (e.Kind == "retry" && e.DiagnosticCode != "") {
+		code := e.Code
+		if e.DiagnosticCode != "" {
+			code = e.DiagnosticCode
+		}
+		fields["reason"] = code
 		d.Summary = "Model provider request failed"
 		d.Status = "failed"
-		failure = &observability.Failure{Code: e.Code, SystemCode: e.SystemCode, Retryable: e.Retryable}
+		if e.Kind == "retry" {
+			d.Status = "retrying"
+			d.Summary = "Model provider request will retry"
+		} else if code == "request_cancelled" {
+			level = "warn"
+			d.Status = "cancelled"
+			d.Summary = "Model request cancelled by caller"
+		}
+		failure = &observability.Failure{Code: code, SystemCode: e.SystemCode, Retryable: e.Retryable}
 		d.Failure = failure
 		if e.HTTPStatus != nil {
 			fields["httpStatus"] = *e.HTTPStatus
@@ -596,6 +613,25 @@ func (a *Application) observeModel(e modelservice.Event) {
 		failure.Detail = detail
 		d.Operation = "read_sse"
 		d.Summary = "Model response stream failed"
+	}
+	if failure != nil {
+		info := e.Upstream
+		var extra []string
+		for _, kv := range []struct{ k, v string }{{"upstreamCode", info.Code}, {"upstreamType", info.Type}, {"upstreamParam", info.Param}, {"upstreamRequestId", info.RequestID}} {
+			if kv.v != "" {
+				fields[kv.k] = kv.v
+				extra = append(extra, kv.k+"="+kv.v)
+			}
+		}
+		if info.Message != "" {
+			extra = append(extra, info.Message)
+		}
+		if len(extra) > 0 {
+			if failure.Detail != "" {
+				extra = append([]string{failure.Detail}, extra...)
+			}
+			failure.Detail = strings.Join(extra, "; ")
+		}
 	}
 	emit(a.options.Logs, observability.Event{Level: level, Module: "model", Code: "model." + e.Kind, Diagnostic: d, Fields: fields, SceneID: e.SceneID, TurnID: e.TurnID, Stage: e.Stage, DurationMS: e.DurationMS})
 }

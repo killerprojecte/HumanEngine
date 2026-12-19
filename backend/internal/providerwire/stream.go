@@ -1,7 +1,9 @@
 package providerwire
 
 import (
+	"encoding/json"
 	"github.com/killerprojecte/HumanEngine/backend/internal/jsjson"
+	"github.com/killerprojecte/HumanEngine/backend/internal/providerfault"
 	"io"
 	"math"
 	"reflect"
@@ -13,6 +15,7 @@ import (
 )
 
 type StreamError struct {
+	Upstream               providerfault.Detail `json:"-"`
 	Message, Code          string
 	Event, Field           string
 	Frame                  int
@@ -517,8 +520,14 @@ func (s *streamReduction) event(name, payload string) map[string]any {
 		if cause := recover(); cause != nil {
 			if e, ok := cause.(*StreamError); ok {
 				e.Frame = s.frames
+				if e.Code == "provider_stream_upstream_error" || e.Code == "incomplete_model_response" {
+					e.Upstream = providerfault.Envelope(data)
+				}
+
 				e.Event = safeStreamEvent(data["type"])
-				if s.protocol == "openai-chat" {
+				if name == "error" {
+					e.Event = "error"
+				} else if s.protocol == "openai-chat" {
 					e.Event = "chat.chunk"
 				}
 				if e.OutputIndex == nil {
@@ -533,6 +542,12 @@ func (s *streamReduction) event(name, payload string) map[string]any {
 		}
 	}()
 	if name == "error" {
+		var decoded Object
+		// Invalid data in an explicit error envelope still has the original classification.
+		if len(payload) <= 16<<10 {
+			_ = json.Unmarshal([]byte(payload), &decoded)
+		}
+		data = decoded
 		streamFail("provider_stream_error", "provider_stream_upstream_error")
 	}
 	if payload == "[DONE]" {

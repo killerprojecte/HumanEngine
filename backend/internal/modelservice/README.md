@@ -87,6 +87,21 @@ supports deterministic oracle replay; normal execution uses the clock and caller
 cancellation. `ModelError` public text/JSON omit private causes and failure data;
 internal callers may inspect a copied failure list.
 
+For a failed model call, open the **Logs** page, find the `model.failed` row
+for its turn and expand the root cause. The failure records the selected
+provider, API model, role and stage. An HTTP rejection can also carry
+`httpStatus`, `upstreamCode`, `upstreamType`, `upstreamParam` and
+`upstreamRequestId` (a provider reference, **not** HumanEngine's request ID).
+Stream failures retain their SSE frame/event location. The expanded
+`rootCause.errorMessage` includes these safe facts; the debug model-I/O switch
+is not required. A policy retry is a warning, not a second terminal failure.
+Caller cancellations are marked cancelled rather than counted as provider
+errors. Unknown vendor prose, raw bodies/headers, credentials and prompts are
+never included. If a gateway returns only arbitrary text, use the HTTP status
+and a recognized upstream request ID, when present, to correlate its own logs.
+These log-only observations do not change admission, billing, routing, or retry
+decisions.
+
 `ParseRetryAfter` implements numeric seconds, ECMAScript whitespace trimming and
 the three HTTP-date forms, including the source two-digit year pivot of 50. An
 optional date parser supplies the source JavaScript `Date.parse` behavior for its

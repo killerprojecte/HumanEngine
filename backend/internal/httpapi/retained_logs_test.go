@@ -268,3 +268,38 @@ func TestRetainedLogsOverview(t *testing.T) {
 		}
 	}
 }
+
+func TestRetainedProviderMessageRequiresAdminAndPreservesFullDetail(t *testing.T) {
+	s, _ := retainedFixture(t)
+	logs := observability.NewStoreLogger(observability.StoreLoggerOptions{Database: ":memory:"})
+	t.Cleanup(func() { _ = logs.Close(t.Context()) })
+	s.logs = logs
+	long := strings.Repeat("provider field diagnostic; ", 75) + `tool_choice: type "tool" and "any" are not supported for this model.`
+	safe := &observability.Diagnostic{Summary: "Provider failure", Operation: "read_sse", Status: "failed",
+		Failure: &observability.Failure{Code: "provider_stream_upstream_error", Detail: "SSE frame #3; Upstream: " + long}}
+	if err := s.logs.Emit(observability.Event{Level: "error", Module: "model", Code: "model.failed", Diagnostic: safe,
+		Fields: map[string]any{"upstreamMessage": long}}); err != nil {
+		t.Fatal(err)
+	}
+	for _, auth := range []string{"", "Bearer wrong", "Bearer synthetic-token"} {
+		r := httptest.NewRequest(http.MethodGet, "/api/logs", nil)
+		r.Header.Set("Authorization", auth)
+		w := httptest.NewRecorder()
+		s.ServeHTTP(w, r)
+		if auth != "Bearer synthetic-token" {
+			if w.Code != http.StatusUnauthorized || strings.Contains(w.Body.String(), "upstreamMessage") {
+				t.Fatalf("unauthorized read: %d %s", w.Code, w.Body.String())
+			}
+			continue
+		}
+		var rows []struct {
+			UpstreamMessage string
+			RootCause       observability.Failure
+		}
+		if err := json.Unmarshal(w.Body.Bytes(), &rows); w.Code != http.StatusOK || err != nil ||
+			len(rows) != 1 || rows[0].UpstreamMessage != long || rows[0].RootCause.Detail != safe.Failure.Detail ||
+			w.Header().Get("Cache-Control") != "no-store" {
+			t.Fatalf("authorized read did not preserve full detail: code=%d parseErr=%v rows=%d", w.Code, err, len(rows))
+		}
+	}
+}

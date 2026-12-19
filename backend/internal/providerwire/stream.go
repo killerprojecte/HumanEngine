@@ -357,6 +357,9 @@ func (r *responsesStream) event(d map[string]any) map[string]any {
 		if _, ok := d["choices"].([]any); ok {
 			streamFail("invalid_provider_stream", "provider_stream_protocol_mismatch")
 		}
+		if truth(d["error"]) {
+			streamFail("provider_stream_error", "provider_stream_upstream_error")
+		}
 	}
 	t := ss(d["type"])
 	if t == "error" || t == "response.failed" || t == "response.incomplete" {
@@ -521,7 +524,10 @@ func (s *streamReduction) event(name, payload string) map[string]any {
 		if cause := recover(); cause != nil {
 			if e, ok := cause.(*StreamError); ok {
 				e.Frame = s.frames
-				if e.Code == "provider_stream_upstream_error" || e.Code == "incomplete_model_response" {
+				// Keep explicit provider failure text even when a proxy omits
+				// the matching payload type in a named error/failed event.
+				explicitFailure := name == "response.failed" || name == "response.incomplete"
+				if e.Code == "provider_stream_upstream_error" || e.Code == "incomplete_model_response" || (e.Code == "provider_stream_event_mismatch" && explicitFailure) {
 					if name == "error" && data == nil && len(payload) <= 16<<10 {
 						e.Upstream = s.diagnostics.Payload([]byte(payload))
 					} else {
@@ -530,6 +536,9 @@ func (s *streamReduction) event(name, payload string) map[string]any {
 				}
 
 				e.Event = safeStreamEvent(data["type"])
+				if explicitFailure && e.Event == "" {
+					e.Event = name
+				}
 				if name == "error" || e.Event == "error" || (s.protocol == "openai-chat" && truth(data["error"])) {
 					e.Event = "error"
 				} else if s.protocol == "openai-chat" {

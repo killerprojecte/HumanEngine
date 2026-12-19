@@ -160,8 +160,10 @@ test('expanded provider failure keeps the full upstream text and quoted paramete
   const providerText = `${'Provider diagnostic context; '.repeat(56)}${original}`
   for (const locale of ['en', 'zh-CN', 'zh-TW']) {
     const cause = {
+      errorType: 'ModelError',
       errorCode: 'provider_stream_upstream_error',
       errorMessage: `SSE frame #3; event=error; Upstream: ${providerText}`,
+      stackFrames: [],
     }
     const lines = diagnosticLines({ rootCause: cause }, locale)
     assert.ok(lines.some((line) => line.endsWith(cause.errorMessage)), locale)

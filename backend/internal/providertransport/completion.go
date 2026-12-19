@@ -26,12 +26,14 @@ type Message struct {
 	output  []any
 }
 type Completion struct {
-	Text      string
-	ToolCalls []any
-	Usage     map[string]any
-	ModelID   string
-	Assistant *Message
-	Summary   map[string]any
+	// PlainReplyText is set only by an opt-in model on an unforced, tool-free final reply.
+	PlainReplyText string
+	Text           string
+	ToolCalls      []any
+	Usage          map[string]any
+	ModelID        string
+	Assistant      *Message
+	Summary        map[string]any
 }
 type CompletionRequest struct {
 	FirstContent  func()
@@ -161,7 +163,14 @@ func (m *NativeModels) Complete(ctx context.Context, request CompletionRequest) 
 			wireMessages[0] = maps.Clone(expanded[0])
 			wireMessages[0]["role"] = "developer"
 		}
-		body, err := providerwire.BuildRequest(provider.Protocol, model.APIModelName, wireMessages, request.Tools, cache, stream, request.Role == "replyer")
+		sendChoice := providerwire.NoReplyerSend
+		if request.Role == "replyer" {
+			sendChoice = providerwire.RequireReplyerSend
+			if model.ForceReplyTool != nil && !*model.ForceReplyTool {
+				sendChoice = providerwire.AutoReplyerSend
+			}
+		}
+		body, err := providerwire.BuildRequest(provider.Protocol, model.APIModelName, wireMessages, request.Tools, cache, stream, sendChoice)
 		if err != nil {
 			complete(nil, safe(err.Error()))
 			return
@@ -200,7 +209,9 @@ func (m *NativeModels) Complete(ctx context.Context, request CompletionRequest) 
 			path = "responses"
 		}
 		descriptor := Descriptor{ProviderID: provider.ID, ModelID: model.ID, Protocol: provider.Protocol, APIModelName: model.APIModelName, Operation: "complete", Role: attempt.Candidate.Role, Prices: m.Prices[model.ID]}
-		m.nativeCompletion(Request{Provider: provider, Path: path, Body: body, Descriptor: &descriptor, diagnostic: func(ctx context.Context, c *Completion, secrets []string) {
+		// Only BuildRequest's exact sole-send guard can emit this explicit choice.
+		allowPlainReply := sendChoice == providerwire.AutoReplyerSend && body["tool_choice"] == string(providerwire.AutoReplyerSend)
+		m.nativeCompletion(Request{Provider: provider, Path: path, Body: body, allowPlainReply: allowPlainReply, Descriptor: &descriptor, diagnostic: func(ctx context.Context, c *Completion, secrets []string) {
 			m.captureDiagnostic(ctx, attempt.Candidate.Role, expanded, c, false, secrets)
 		}}, model.ID, wireNames)(ctx, attempt, complete)
 
@@ -270,7 +281,10 @@ func (m *NativeModels) nativeCompletion(r Request, modelID string, wireNames map
 			assistant.modelID = modelID
 			assistant.output, _ = result["output"].([]any)
 		}
-		completion := &Completion{text, calls, usage, modelID, assistant, summary}
+		completion := &Completion{Text: text, ToolCalls: calls, Usage: usage, ModelID: modelID, Assistant: assistant, Summary: summary}
+		if r.allowPlainReply && len(calls) == 0 {
+			completion.PlainReplyText = finalAssistantText(assistant.output)
+		}
 		if r.diagnostic != nil {
 			r.diagnostic(ctx, completion, secrets)
 		}

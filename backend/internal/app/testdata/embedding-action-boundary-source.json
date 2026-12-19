@@ -4,7 +4,7 @@
     "src/api.ts": "98d51191f3508cf32c29098a641891d1a55772c3b93a9e6edcf676f86f933321",
     "src/admin.ts": "834fb166e1917531c0952f2c516e1388dfb472b0f7aad07cab5346b43af11257",
     "src/embedding-index.ts": "78f460b094f84bef9b484df9e14307b33652e02ac2551ae0acd770bfc4eb2deb",
-    "src/schema.ts": "adbb3398a8269ca43a084f61b2ad749e4b7ac5de4ec0220a7f1a9ddc038d04ed"
+    "src/schema.ts": "a913ea0516245045b641efb18c396bc144cb0c35cf9384c9cf63300daed2d544"
   },
   "providerCalls": 0,
   "cases": [

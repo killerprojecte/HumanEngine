@@ -147,11 +147,13 @@ func modelConfiguration(v map[string]any, client *providertransport.Client, opti
 	}
 	for _, raw := range v["models"].([]any) {
 		p := raw.(map[string]any)
-		var streaming *bool
-		if b, ok := p["streaming"].(bool); ok {
-			streaming = &b
+		optionalBool := func(key string) *bool {
+			if b, ok := p[key].(bool); ok {
+				return &b
+			}
+			return nil
 		}
-		config.Models = append(config.Models, modelservice.Model{ID: p["id"].(string), ProviderID: p["providerId"].(string), APIModelName: p["apiModelName"].(string), Capabilities: stringsOf(p["capabilities"]), Streaming: streaming})
+		config.Models = append(config.Models, modelservice.Model{ID: p["id"].(string), ProviderID: p["providerId"].(string), APIModelName: p["apiModelName"].(string), Capabilities: stringsOf(p["capabilities"]), Streaming: optionalBool("streaming"), ForceReplyTool: optionalBool("forceReplyTool")})
 	}
 	for _, raw := range v["routes"].([]any) {
 		p := raw.(map[string]any)

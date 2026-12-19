@@ -398,7 +398,18 @@ func NativeToolSchema(schema Object) Object {
 	r["type"] = "object"
 	return r
 }
-func BuildRequest(protocol, apiModel string, messages []Object, tools []Object, cache, stream bool, replyerSend ...bool) (Object, error) {
+
+// ReplyerSendChoice applies only to the single messages.send Responses contract.
+// Other stages and protocols retain their normal tool selection.
+type ReplyerSendChoice string
+
+const (
+	NoReplyerSend      ReplyerSendChoice = ""
+	RequireReplyerSend ReplyerSendChoice = "required"
+	AutoReplyerSend    ReplyerSendChoice = "auto"
+)
+
+func BuildRequest(protocol, apiModel string, messages []Object, tools []Object, cache, stream bool, replyerSend ReplyerSendChoice) (Object, error) {
 	r := Object{"model": apiModel, "stream": stream}
 	responses := protocol == "openai-responses"
 	if responses {
@@ -440,13 +451,13 @@ func BuildRequest(protocol, apiModel string, messages []Object, tools []Object, 
 				return nil, e
 			}
 			f := Object{"name": WireName(n), "description": t["description"], "parameters": NativeToolSchema(schema), "strict": false}
-			if responses && len(replyerSend) > 0 && replyerSend[0] && len(tools) == 1 && n == "messages.send" {
+			if responses && replyerSend != NoReplyerSend && len(tools) == 1 && n == "messages.send" {
 				f["parameters"], e = strictSendSchema(schema)
 				if e != nil {
 					return nil, e
 				}
 				f["strict"] = true
-				r["tool_choice"] = "required"
+				r["tool_choice"] = string(replyerSend)
 				r["parallel_tool_calls"] = true
 			}
 			if responses {

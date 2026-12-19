@@ -6050,6 +6050,7 @@ export interface components {
             /** @enum {string} */
             promptCacheMode?: "auto" | "off" | "openai";
             streaming?: boolean;
+            forceReplyTool?: boolean;
             inputUsdPerMillion?: number;
             outputUsdPerMillion?: number;
             cacheReadUsdPerMillion?: number;

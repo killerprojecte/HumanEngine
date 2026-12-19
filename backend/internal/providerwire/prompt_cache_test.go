@@ -24,7 +24,7 @@ func TestGPT62NativePromptCacheWire(t *testing.T) {
 				request, err := BuildRequest(protocol, tc.model, []Object{
 					{"role": "system", "content": "Static planner", "promptCacheBreakpoint": true},
 					{"role": "user", "content": "Changing turn state"},
-				}, nil, active, true)
+				}, nil, active, true, NoReplyerSend)
 				if err != nil {
 					t.Fatal(err)
 				}

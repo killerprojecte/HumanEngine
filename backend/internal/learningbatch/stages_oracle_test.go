@@ -88,7 +88,7 @@ func TestActualSourceExtractionRequestsAndModelResponseOrder(t *testing.T) {
 			b.r.d.Models = syntheticModels(t, func(actual map[string]any) map[string]any {
 				count++
 				want := tc.Requests[0]
-				expected, e := providerwire.BuildRequest("openai-chat", "synthetic", want.Messages, want.Tools, false, false)
+				expected, e := providerwire.BuildRequest("openai-chat", "synthetic", want.Messages, want.Tools, false, false, providerwire.NoReplyerSend)
 				if e != nil {
 					t.Error(e)
 				}

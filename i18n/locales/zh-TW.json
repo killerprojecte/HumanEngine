@@ -1796,6 +1796,8 @@
   "mcallsStatus_completed": "已完成",
   "mcallsStatus_failed": "失敗",
   "mcallsAttempt": "嘗試次數",
+  "mcForceReplyTool": "回覆時強制呼叫傳送工具",
+  "mcForceReplyToolHelp": "僅在回覆模型只有傳送訊息工具時生效。關閉後仍可使用工具，也可直接回覆文字。",
   "mcStreaming": "回應串流傳輸",
   "mcStreamingEnabled": "啟用串流傳輸",
   "mcStreamingHelp": "原生 OpenAI Chat 和 Responses 請求預設啟用。關閉後使用同步回應。嵌入請求與自訂協定適配器保持不變。",

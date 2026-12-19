@@ -105,6 +105,7 @@ type Request struct {
 	diagnosticSecrets []string
 	failureDiagnostic *upstreamDiagnostic
 	hostedWebSearch   bool
+	allowPlainReply   bool
 	streamIdle        time.Duration
 	ImageRequestLimit *int
 

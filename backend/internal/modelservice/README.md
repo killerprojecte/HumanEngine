@@ -99,14 +99,15 @@ off. A policy retry is a warning, not a second terminal failure. Caller
 cancellations are not counted as provider errors.
 
 Built-in transports take the message from recognized JSON error slots or a
-short, single-line non-HTML plain-text error. It is single-line, at most 320
-UTF-8 bytes, and removes recognizable credential patterns, credential labels,
-URLs, quoted values (except known protocol fields/types), explicitly echoed
-payloads and directly matching submitted text. Raw bodies and headers are not
-logged. This is defensive redaction, not proof that every disguised or
-transformed secret or arbitrary unlabeled personal content can be recognized.
-An over-limit/ambiguous message is omitted. For opaque responses, use the HTTP
-status and recognized upstream request ID to correlate provider-side logs.
+short, single-line non-HTML plain-text error. Normal protocol values, field
+paths, quotes, and wording are kept verbatim in the admin logs. The message
+is one line and capped at 8 KiB of UTF-8 with an explicit truncation marker.
+Only actual/recognizable credentials, authorization values, credential URLs
+and recognizable serialized request dumps are removed; the original request
+tree is not consulted or printed. Raw payloads and headers are not attached.
+This cannot recognize every disguised secret or content a provider includes
+in its own message. For opaque responses, use HTTP status and the provider
+request ID to correlate provider-side logs.
 V1 adapters are still limited to the SDK's classified failures; their contract
 does not expose provider response payloads or arbitrary exception strings.
 These log-only observations do not change admission, billing, routing, or retry

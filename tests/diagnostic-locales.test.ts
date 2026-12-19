@@ -154,3 +154,16 @@ test('Go runtime failure codes are shown instead of cause_not_captured', () => {
     assert.match(stage[0]!, /\[grounding_rejected\]/)
   }
 })
+
+test('expanded provider failure keeps the full upstream text and quoted parameters', () => {
+  const original = `tool_choice: type "tool" and "any" are not supported for this model.`
+  const providerText = `${'Provider diagnostic context; '.repeat(56)}${original}`
+  for (const locale of ['en', 'zh-CN', 'zh-TW']) {
+    const cause = {
+      errorCode: 'provider_stream_upstream_error',
+      errorMessage: `SSE frame #3; event=error; Upstream: ${providerText}`,
+    }
+    const lines = diagnosticLines({ rootCause: cause }, locale)
+    assert.ok(lines.some((line) => line.endsWith(cause.errorMessage)), locale)
+  }
+})

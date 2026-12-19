@@ -61,7 +61,7 @@ func (p Projector) Payload(b []byte) Detail {
 	// for a plain-text diagnostic. Embedded JSON in a real message field is
 	// treated independently by the error-message sanitizer.
 	plain := strings.TrimSpace(string(b))
-	if plain != "" && !strings.ContainsAny(plain, "\r\n") && !strings.HasPrefix(plain, "[") && !strings.HasPrefix(plain, `"`) {
+	if plain != "" && !strings.ContainsAny(plain, "\r\n") && !strings.HasPrefix(plain, "[") && !strings.HasPrefix(plain, "{") && !strings.HasPrefix(plain, "<") && !strings.HasPrefix(plain, `"`) {
 		if m := p.message(plain); m != "" {
 			return Detail{UpstreamMessage: m}
 		}
@@ -105,18 +105,33 @@ func firstError(v any) map[string]any {
 	return nil
 }
 
+func directMessage(o map[string]any) string {
+	for _, field := range []string{"message", "detail", "error", "msg"} {
+		if m := value(o, field); m != "" {
+			return m
+		}
+	}
+	return ""
+}
+
 func (projector Projector) Envelope(o map[string]any) Detail {
+	outer := directMessage(o)
 	if resp, ok := o["response"].(map[string]any); ok {
 		o = resp
 	}
+	incomplete := ""
 	if v, ok := o["incomplete_details"].(map[string]any); ok {
-		if c := errorCode(value(v, "reason")); c != "" && projector.safeFact(c) {
-			return Detail{Code: c, Message: "Provider reported an incomplete response"}
+		incomplete = errorCode(value(v, "reason"))
+		if !projector.safeFact(incomplete) {
+			incomplete = ""
 		}
 	}
 	// Gateways occasionally wrap error slots one or two layers deep. Do not
 	// walk arbitrary objects: input, metadata and output are not diagnostics.
 	for i := 0; i < 3; i++ {
+		if outer == "" {
+			outer = directMessage(o)
+		}
 		if v, ok := o["error"].(map[string]any); ok {
 			o = v
 		} else if v, ok := o["detail"].(map[string]any); ok {
@@ -140,17 +155,17 @@ func (projector Projector) Envelope(o map[string]any) Detail {
 	if !projector.safeFact(typ) {
 		typ = ""
 	}
+	if code == "" {
+		code = incomplete
+	}
 	d := Detail{Code: code, Type: typ}
 	p := value(o, "param")
-	m := value(o, "message")
+	m := directMessage(o)
 	if m == "" {
-		m = value(o, "detail")
+		m = outer
 	}
-	if m == "" {
-		m = value(o, "error")
-	}
-	if m == "" {
-		m = value(o, "msg") // common validation detail wrapper
+	if m == "" && incomplete != "" {
+		d.Message = "Provider reported an incomplete response"
 	}
 	if len(m) <= messageInputLimit && strings.HasPrefix(strings.TrimSpace(m), "{") {
 		var nested map[string]any

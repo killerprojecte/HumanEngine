@@ -3,6 +3,7 @@ package modelservice
 import (
 	"context"
 	"errors"
+	"github.com/killerprojecte/HumanEngine/backend/internal/providerfault"
 	"github.com/killerprojecte/HumanEngine/backend/internal/quiescence"
 	"math"
 	"strings"
@@ -29,21 +30,24 @@ type Attempt struct {
 	FirstContent func()
 }
 type Event struct {
-	Kind                                               string         `json:"kind"`
-	ModelID                                            string         `json:"modelId,omitempty"`
-	Index                                              int            `json:"index,omitempty"`
-	Attempt                                            int            `json:"attempt,omitempty"`
-	MaxAttempts                                        int            `json:"maxAttempts,omitempty"`
-	TimeoutMS                                          float64        `json:"timeoutMs,omitempty"`
-	DelayMS                                            float64        `json:"delayMs,omitempty"`
-	Code                                               string         `json:"code,omitempty"`
-	StreamCauseCode                                    string         `json:"-"`
-	StreamLocation                                     StreamLocation `json:"-"`
-	Role, Stage, ProviderID, Protocol, TurnID, SceneID string         `json:"-"`
-	APIModel, SystemCode                               string         `json:"-"`
-	DurationMS                                         float64        `json:"-"`
-	HTTPStatus                                         *int           `json:"-"`
-	Retryable                                          *bool          `json:"-"`
+	FinalAttempt, FinalMaxAttempts                     int                  `json:"-"`
+	DiagnosticCode                                     string               `json:"-"`
+	Kind                                               string               `json:"kind"`
+	ModelID                                            string               `json:"modelId,omitempty"`
+	Index                                              int                  `json:"index,omitempty"`
+	Attempt                                            int                  `json:"attempt,omitempty"`
+	MaxAttempts                                        int                  `json:"maxAttempts,omitempty"`
+	TimeoutMS                                          float64              `json:"timeoutMs,omitempty"`
+	DelayMS                                            float64              `json:"delayMs,omitempty"`
+	Code                                               string               `json:"code,omitempty"`
+	Upstream                                           providerfault.Detail `json:"-"`
+	StreamCauseCode                                    string               `json:"-"`
+	StreamLocation                                     StreamLocation       `json:"-"`
+	Role, Stage, ProviderID, Protocol, TurnID, SceneID string               `json:"-"`
+	APIModel, SystemCode                               string               `json:"-"`
+	DurationMS                                         float64              `json:"-"`
+	HTTPStatus                                         *int                 `json:"-"`
+	Retryable                                          *bool                `json:"-"`
 }
 type Options struct {
 	Clock     Clock
@@ -257,7 +261,6 @@ func (p *Policy) run(ctx context.Context, request Request, invoke Invocation) (a
 		if _, err := ProviderPolicy(row.Candidate.Provider); err != nil {
 			return nil, err
 		}
-		started := time.Now()
 		value, err := p.attempts(ctx, *row.Candidate, invoke, false)
 		if err == nil {
 			return value, nil
@@ -269,29 +272,13 @@ func (p *Policy) run(ctx context.Context, request Request, invoke Invocation) (a
 			failures = failures[1:]
 		}
 		failures = append(failures, err)
-		scope, _ := ctx.Value(diagnosticScopeKey{}).(DiagnosticScope)
-		event := scopedModelEvent(scope, *row.Candidate)
-		event.Kind, event.Code = "failed", "provider_request_failed"
-		event.DurationMS = float64(time.Since(started)) / float64(time.Millisecond)
 		lastStatus = nil
 		if e, ok := err.(*ModelError); ok {
 			retryable = retryable && e.Retryable
 			lastStatus = e.Status
-			event.Code = e.Code
-			event.SystemCode = e.systemCode
-			if p.observe != nil {
-				e.reported.Store(true)
-			}
-			event.HTTPStatus = e.Status
-			event.Retryable = &e.Retryable
-			if cause, ok := e.cause.(streamCause); ok {
-				event.StreamCauseCode = string(cause)
-				event.StreamLocation = e.streamLocation
-			}
 		} else {
 			retryable = false
 		}
-		p.emit(event)
 		if StopsFallback(err) {
 			return nil, err
 		}
@@ -320,11 +307,63 @@ func scopedModelEvent(scope DiagnosticScope, c Candidate) Event {
 		APIModel: c.Model.APIModelName, Protocol: c.Provider.Protocol, Stage: scope.Stage, TurnID: scope.TurnID, SceneID: scope.SceneID}
 }
 
+// Emit one root failure for each selected candidate, also on single-attempt,
+// embedding and list-model paths that have no outer fallback loop.
+func (p *Policy) observeFailure(ctx context.Context, c Candidate, start time.Time, err error, attempt, maxAttempts int) {
+	if err == nil || p.observe == nil {
+		return
+	}
+	scope, _ := ctx.Value(diagnosticScopeKey{}).(DiagnosticScope)
+	event := scopedModelEvent(scope, c)
+	event.Kind = "failed"
+	event.FinalAttempt, event.FinalMaxAttempts = attempt, maxAttempts
+	event.DurationMS = float64(time.Since(start)) / float64(time.Millisecond)
+	classifyEvent(&event, err)
+	if ctx.Err() != nil {
+		switch cause := context.Cause(ctx).(type) {
+		case *ModelError:
+			if cause.Code == "model_stage_timeout" || cause.Code == "provider_timeout" || cause.Code == "probe_timeout" {
+				event.DiagnosticCode = cause.Code
+			} else {
+				event.DiagnosticCode = "request_cancelled"
+			}
+		default:
+			if errors.Is(cause, context.DeadlineExceeded) {
+				event.DiagnosticCode = "deadline_exceeded"
+			} else {
+				event.DiagnosticCode = "request_cancelled"
+			}
+		}
+	}
+	event.Code = event.DiagnosticCode
+	if e, ok := err.(*ModelError); ok {
+		e.reported.Store(true)
+	}
+	p.emit(event)
+}
+func classifyEvent(event *Event, err error) {
+	event.DiagnosticCode = "provider_request_failed"
+	if e, ok := err.(*ModelError); ok {
+		event.DiagnosticCode = e.Code
+		event.HTTPStatus = e.Status
+		event.SystemCode = e.systemCode
+		event.Retryable = &e.Retryable
+		event.Upstream = e.upstream
+		if cause, ok := e.cause.(streamCause); ok {
+			event.StreamCauseCode = string(cause)
+			event.StreamLocation = e.streamLocation
+		}
+	}
+}
+
 func (p *Policy) attempts(ctx context.Context, c Candidate, invoke Invocation, single bool) (result any, err error) {
 	policy, err := ProviderPolicy(c.Provider)
 	if err != nil {
 		return nil, err
 	}
+	started := time.Now()
+	var lastAttempt int
+	defer func() { p.observeFailure(ctx, c, started, err, lastAttempt, policy.MaxAttempts) }()
 	if single {
 		policy.MaxAttempts = 1
 	}
@@ -352,6 +391,7 @@ func (p *Policy) attempts(ctx context.Context, c Candidate, invoke Invocation, s
 		}
 		event := baseEvent
 		event.Kind, event.Attempt = "attempt", attempt
+		lastAttempt = attempt
 		p.emit(event)
 		if ctx.Err() != nil {
 			return nil, cancelled(context.Cause(ctx))
@@ -373,6 +413,7 @@ func (p *Policy) attempts(ctx context.Context, c Candidate, invoke Invocation, s
 		}
 		delay := RetryDelay(float64(attempt), e.RetryAfterMS)
 		event.Kind, event.DelayMS = "retry", delay
+		classifyEvent(&event, err)
 		p.emit(event)
 		if ctx.Err() != nil {
 			return nil, cancelled(context.Cause(ctx))

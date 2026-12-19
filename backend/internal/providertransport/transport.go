@@ -4,7 +4,10 @@ package providertransport
 import (
 	"bytes"
 	"context"
+	"crypto/tls"
+	"crypto/x509"
 	"errors"
+	"github.com/killerprojecte/HumanEngine/backend/internal/providerfault"
 	"golang.org/x/text/encoding/unicode"
 	"io"
 	"net"
@@ -100,6 +103,7 @@ type Request struct {
 	credentialUsed    func(string)
 	diagnostic        func(context.Context, *Completion, []string)
 	diagnosticSecrets []string
+	failureDiagnostic *upstreamDiagnostic
 	hostedWebSearch   bool
 	streamIdle        time.Duration
 	ImageRequestLimit *int
@@ -113,6 +117,13 @@ type Request struct {
 }
 
 func safe(code string) *modelservice.ModelError { return modelservice.NewError(code, nil, false) }
+
+// Keep local transport failures distinguishable without relaying Error(), which
+// may include a credential, a URL, image contents, or a plugin stack.
+func requestFailure(detail string) *modelservice.ModelError {
+	return safe("provider_request_failed").WithUpstream(providerfault.Detail{Message: detail})
+}
+
 func budgetFailure(err error) error {
 	code := err.Error()
 	if !modelservice.IsBudgetFailureCode(code) {
@@ -157,7 +168,7 @@ func (c *Client) Request(ctx context.Context, r Request) (result map[string]any,
 	}
 	credential, e := c.Credentials.Resolve(ctx, r.Provider)
 	if e != nil {
-		return nil, safe("provider_request_failed")
+		return nil, requestFailure("Provider credential lookup failed")
 	}
 	if r.credentialUsed != nil {
 		r.credentialUsed(credential)
@@ -182,6 +193,7 @@ func (c *Client) Request(ctx context.Context, r Request) (result map[string]any,
 		wireCtx, watch.cancel = context.WithCancelCause(ctx)
 		defer watch.cancel(nil)
 	}
+	var responseID string
 	first := false
 	var attempt BudgetAttempt
 	// Accounting outlives caller cancellation; failed durable transitions never become success.
@@ -214,7 +226,7 @@ func (c *Client) Request(ctx context.Context, r Request) (result map[string]any,
 				code = "provider_stream_interrupted"
 			}
 			if stream != nil {
-				err = modelservice.BuiltinStreamFailure(code, stream.Code, modelservice.StreamLocation{Event: stream.Event, Field: stream.Field, Frame: stream.Frame, OutputIndex: stream.OutputIndex, PartIndex: stream.PartIndex})
+				err = modelservice.BuiltinStreamFailure(code, stream.Code, modelservice.StreamLocation{Event: stream.Event, Field: stream.Field, Frame: stream.Frame, OutputIndex: stream.OutputIndex, PartIndex: stream.PartIndex}).WithUpstream(withRequestID(stream.Upstream, responseID))
 			} else {
 				err = safe(code)
 			}
@@ -265,7 +277,7 @@ func (c *Client) Request(ctx context.Context, r Request) (result map[string]any,
 				serialized, e = providerwire.EncodeJSON(body)
 			}
 			if e != nil {
-				return nil, safe("provider_request_failed")
+				return nil, requestFailure("Could not encode the model request body")
 			}
 		}
 		var measurement *Measurement
@@ -300,7 +312,7 @@ func (c *Client) Request(ctx context.Context, r Request) (result map[string]any,
 		if !sdk {
 			compatibleRequest, e = http.NewRequestWithContext(wireCtx, method, strings.TrimSuffix(base, "/")+"/"+r.Path, bytes.NewReader(serialized))
 			if e != nil {
-				return nil, safe("provider_request_failed")
+				return nil, requestFailure("Could not construct the model HTTP request")
 			}
 			compatibleRequest.Header.Set("Accept", accept)
 			if body != nil {
@@ -347,9 +359,18 @@ func (c *Client) Request(ctx context.Context, r Request) (result map[string]any,
 		if e != nil {
 			return nil, networkFailure(e)
 		}
+		id := response.Header.Get("x-request-id")
+		if id == "" {
+			id = response.Header.Get("request-id")
+		}
+		responseID = providerfault.RequestID(id, credential)
+		projector := providerfault.Projector{Credential: credential, Request: body}
+		if r.failureDiagnostic != nil {
+			r.failureDiagnostic.responseID = responseID
+		}
 		if response.StatusCode < 200 || response.StatusCode >= 300 {
-			_ = response.Body.Close()
 			if response.StatusCode == 413 && serialized != nil && inlineImages(body) {
+				_ = response.Body.Close()
 				if attempt != nil {
 					if e = attempt.Fail(accounting); e != nil {
 						return nil, budgetFailure(e)
@@ -362,7 +383,21 @@ func (c *Client) Request(ctx context.Context, r Request) (result map[string]any,
 				next.ImageRequestLimit = &limit
 				return nil, &imageRetry{request: next}
 			}
-			return nil, modelservice.HTTPFailure(response.StatusCode, retryAfter(response.Header.Get("Retry-After")))
+			var upstream providerfault.Detail
+			if budget := modelservice.DiagnosticReadBudget(ctx, 250*time.Millisecond); budget <= 0 {
+				if response.Body != nil {
+					_ = response.Body.Close()
+				}
+				upstream.Message = "HTTP error body omitted near request deadline"
+			} else if response.Body != nil {
+				// A slow/indefinite error body must not consume the entire model deadline.
+				stop := time.AfterFunc(budget, func() { _ = response.Body.Close() })
+				upstream = projector.Read(response.Body)
+				if stop.Stop() {
+					_ = response.Body.Close()
+				}
+			}
+			return nil, modelservice.HTTPFailure(response.StatusCode, retryAfter(response.Header.Get("Retry-After"))).WithUpstream(withRequestID(upstream, responseID))
 		}
 		var streamErr error
 		contentType := response.Header.Get("Content-Type")
@@ -379,9 +414,9 @@ func (c *Client) Request(ctx context.Context, r Request) (result map[string]any,
 				}
 			}
 			if sdk {
-				result, e = providerwire.ReadOpenAIStream(response, r.Provider.Protocol, progress)
+				result, e = providerwire.ReadOpenAIStreamWithDiagnostics(response, r.Provider.Protocol, progress, projector)
 			} else {
-				result, e = providerwire.ReadStream(response.Body, r.Provider.Protocol, progress)
+				result, e = providerwire.ReadStreamWithDiagnostics(response.Body, r.Provider.Protocol, progress, projector)
 			}
 			streamErr = watch.finish(wireCtx, e)
 			if e != nil {
@@ -393,12 +428,12 @@ func (c *Client) Request(ctx context.Context, r Request) (result map[string]any,
 			}
 			if !strings.Contains(contentType, "application/json") {
 				_ = response.Body.Close()
-				return nil, safe("invalid_provider_content_type")
+				return nil, safe("invalid_provider_content_type").WithUpstream(withRequestID(providerfault.Detail{}, responseID))
 			}
 			raw, readErr := io.ReadAll(io.LimitReader(response.Body, 8*1024*1024+1))
 			_ = response.Body.Close()
 			if readErr != nil {
-				return nil, networkFailure(readErr)
+				return nil, networkFailure(readErr).WithUpstreamRequestID(responseID)
 			}
 			if len(raw) > 8*1024*1024 {
 				return nil, safe("provider_response_too_large")
@@ -409,13 +444,17 @@ func (c *Client) Request(ctx context.Context, r Request) (result map[string]any,
 			decoded, _ := unicode.UTF8.NewDecoder().Bytes(raw)
 			value, decodeErr := providerwire.DecodeJSON(decoded)
 			if decodeErr != nil {
-				return nil, safe("invalid_provider_json")
+				return nil, safe("invalid_provider_json").WithUpstream(withRequestID(providerfault.Detail{}, responseID))
 			}
 			var ok bool
 			result, ok = value.(map[string]any)
 			if !ok {
 				return nil, safe("invalid_provider_response")
 			}
+		}
+		if r.failureDiagnostic != nil && (result["error"] != nil || result["incomplete_details"] != nil || result["message"] != nil || result["detail"] != nil || result["errors"] != nil) {
+			r.failureDiagnostic.projector = projector
+			r.failureDiagnostic.envelope = result
 		}
 		if attempt != nil {
 			usage := providerwire.NormalizeProviderUsage(result["usage"], "openai", r.Path == "embeddings")
@@ -434,10 +473,27 @@ func (c *Client) Request(ctx context.Context, r Request) (result map[string]any,
 		return result, nil
 	}
 }
+
+// Keep the raw references in the private response path only. In particular,
+// a successful JSON result must never trigger request-text redaction work.
+type upstreamDiagnostic struct {
+	responseID string
+	projector  providerfault.Projector
+	envelope   map[string]any
+}
+
+func (d upstreamDiagnostic) detail() providerfault.Detail {
+	return withRequestID(d.projector.Envelope(d.envelope), d.responseID)
+}
+
+func withRequestID(detail providerfault.Detail, id string) providerfault.Detail {
+	detail.RequestID = id
+	return detail
+}
 func retryAfter(value string) *float64 {
 	return modelservice.ParseRetryAfter(&value, float64(time.Now().UnixMilli()))
 }
-func networkFailure(err error) error {
+func networkFailure(err error) *modelservice.ModelError {
 	code := ""
 	switch {
 	case errors.Is(err, syscall.ECONNRESET):
@@ -458,7 +514,37 @@ func networkFailure(err error) error {
 			code = "EAI_AGAIN"
 		}
 	}
-	return modelservice.BuiltinNetworkFailure(code, "", nil)
+	f := modelservice.BuiltinNetworkFailure(code, "", nil)
+	var detail string
+	var dns *net.DNSError
+	var certificate x509.UnknownAuthorityError
+	var hostname x509.HostnameError
+	var invalid x509.CertificateInvalidError
+	var tlsRecord tls.RecordHeaderError
+	var timeout net.Error
+	switch {
+	case errors.As(err, &certificate):
+		detail = "TLS certificate authority is not trusted"
+	case errors.As(err, &hostname):
+		detail = "TLS certificate hostname mismatch"
+	case errors.As(err, &invalid):
+		detail = "TLS certificate validation failed"
+	case errors.As(err, &tlsRecord):
+		detail = "TLS handshake did not receive a TLS record"
+	case errors.As(err, &dns):
+		if dns.IsNotFound {
+			detail = "DNS hostname not found"
+		} else {
+			detail = "DNS lookup failed"
+		}
+	case errors.As(err, &timeout) && timeout.Timeout():
+		detail = "Network operation timed out"
+	case errors.Is(err, io.ErrUnexpectedEOF):
+		detail = "Unexpected end of response body"
+	case errors.Is(err, io.EOF):
+		detail = "Connection closed before a response was received"
+	}
+	return f.WithUpstream(providerfault.Detail{Message: detail})
 }
 
 type imageRetry struct{ request Request }

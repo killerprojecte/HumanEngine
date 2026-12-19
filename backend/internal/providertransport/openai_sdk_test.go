@@ -2,6 +2,7 @@ package providertransport
 
 import (
 	"bytes"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -10,6 +11,7 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/killerprojecte/HumanEngine/backend/internal/modelservice"
 	"github.com/killerprojecte/HumanEngine/backend/internal/providerwire"
@@ -115,5 +117,33 @@ func TestOfficialOpenAISDKFirstContentAndInterruptedStream(t *testing.T) {
 	err, ok := e.(*modelservice.ModelError)
 	if !ok || err.Code != "provider_stream_interrupted" || err.Retryable || !modelservice.StopsFallback(err) || progress != 1 {
 		t.Fatalf("progress %d, failure %v", progress, e)
+	}
+}
+
+func TestSDKSlowFailureKeepsHeaderStatusWithoutFetchingAgain(t *testing.T) {
+	var calls atomic.Int32
+	release := make(chan struct{})
+	c, p := officialFixture(t, func(w http.ResponseWriter, r *http.Request) {
+		calls.Add(1)
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(503)
+		_, _ = io.WriteString(w, `{"error":`)
+		w.(http.Flusher).Flush()
+		select {
+		case <-r.Context().Done():
+		case <-release:
+		}
+	})
+	defer close(release)
+	finished := make(chan error, 1)
+	go func() { _, err := c.Request(t.Context(), Request{Provider: p, Path: "models"}); finished <- err }()
+	select {
+	case err := <-finished:
+		var m *modelservice.ModelError
+		if !errors.As(err, &m) || m.Code != "provider_http_503" || !m.Retryable || calls.Load() != 1 {
+			t.Fatal(err, calls.Load())
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("diagnostic read blocked the request")
 	}
 }

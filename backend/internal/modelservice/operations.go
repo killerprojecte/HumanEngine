@@ -3,13 +3,14 @@ package modelservice
 import (
 	"context"
 	"github.com/killerprojecte/HumanEngine/backend/internal/quiescence"
+	"time"
 )
 
 // RunProviderOperation executes an explicitly selected provider operation. Unlike
 // completion routing, embeddings do not require a text capability and model lists
 // do not require a model. Native model listing bypasses the model scheduler, as
 // the source does. Custom listing uses the shared scheduler and cancellation race.
-func (p *Policy) RunProviderOperation(ctx context.Context, providerID, modelID, role string, invoke Invocation) (any, error) {
+func (p *Policy) RunProviderOperation(ctx context.Context, providerID, modelID, role string, invoke Invocation) (resultValue any, resultErr error) {
 	scopeDone, scopeAccepted := quiescence.ContextChild(ctx)
 	if !scopeAccepted {
 		return nil, NewError("model_policy_scope_closed", nil, false)
@@ -59,10 +60,14 @@ func (p *Policy) RunProviderOperation(ctx context.Context, providerID, modelID, 
 	if err != nil {
 		return nil, err
 	}
+	start := time.Now()
+	var lastAttempt int
+	defer func() { p.observeFailure(ctx, candidate, start, resultErr, lastAttempt, policy.MaxAttempts) }()
 	for number := 1; number <= policy.MaxAttempts; number++ {
 		if ctx.Err() != nil {
 			return nil, cancelled(context.Cause(ctx))
 		}
+		lastAttempt = number
 		deadline := newDeadline(ctx, policy.TimeoutMS, "provider_timeout", p.clock)
 		done := make(chan outcome, 1)
 		invoke(deadline.Context, Attempt{Candidate: candidate, Number: number, MaxAttempts: policy.MaxAttempts, TimeoutMS: policy.TimeoutMS, FirstContent: func() {}}, func(v any, e error) { done <- outcome{v, e} })

@@ -2,6 +2,7 @@ package modelservice
 
 import (
 	"errors"
+	"github.com/killerprojecte/HumanEngine/backend/internal/providerfault"
 	"strconv"
 	"strings"
 	"sync/atomic"
@@ -18,6 +19,7 @@ type ModelError struct {
 	cause          error
 	failures       []error
 	streamLocation StreamLocation
+	upstream       providerfault.Detail
 	handled        atomic.Bool
 	reported       atomic.Bool
 	systemCode     string
@@ -31,6 +33,16 @@ func NewError(code string, status *int, retryable bool) *ModelError {
 	}
 	return e
 }
+
+// WithUpstream adds only a pre-projected, log-only observation. It cannot
+// change retry, fallback, public error text/JSON or the original failure.
+func (e *ModelError) WithUpstream(f providerfault.Detail) *ModelError { e.upstream = f; return e }
+
+func (e *ModelError) WithUpstreamRequestID(id string) *ModelError {
+	e.upstream.RequestID = id
+	return e
+}
+
 func (e *ModelError) Error() string     { return e.Code }
 func (e *ModelError) Unwrap() error     { return e.cause }
 func (e *ModelError) Failures() []error { return append([]error(nil), e.failures...) }

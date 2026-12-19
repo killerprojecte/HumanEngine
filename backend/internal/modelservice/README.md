@@ -87,6 +87,31 @@ supports deterministic oracle replay; normal execution uses the clock and caller
 cancellation. `ModelError` public text/JSON omit private causes and failure data;
 internal callers may inspect a copied failure list.
 
+For a failed model call, open the **Logs** page, find the `model.failed` row
+for its turn and expand the root cause. The failure records the selected
+provider, API model, role and stage. An HTTP rejection can also carry
+`httpStatus`, `upstreamCode`, `upstreamType`, `upstreamParam` and
+`upstreamRequestId` (a provider reference, **not** HumanEngine's request ID).
+Stream failures retain their SSE frame/event location. The expanded
+`rootCause.errorMessage` includes these facts and, when available, the upstream
+error's message (`upstreamMessage`). This works with the debug model-I/O switch
+off. A policy retry is a warning, not a second terminal failure. Caller
+cancellations are not counted as provider errors.
+
+Built-in transports take the message from recognized JSON error slots or a
+short, single-line non-HTML plain-text error. It is single-line, at most 320
+UTF-8 bytes, and removes recognizable credential patterns, credential labels,
+URLs, quoted values (except known protocol fields/types), explicitly echoed
+payloads and directly matching submitted text. Raw bodies and headers are not
+logged. This is defensive redaction, not proof that every disguised or
+transformed secret or arbitrary unlabeled personal content can be recognized.
+An over-limit/ambiguous message is omitted. For opaque responses, use the HTTP
+status and recognized upstream request ID to correlate provider-side logs.
+V1 adapters are still limited to the SDK's classified failures; their contract
+does not expose provider response payloads or arbitrary exception strings.
+These log-only observations do not change admission, billing, routing, or retry
+decisions.
+
 `ParseRetryAfter` implements numeric seconds, ECMAScript whitespace trimming and
 the three HTTP-date forms, including the source two-digit year pivot of 50. An
 optional date parser supplies the source JavaScript `Date.parse` behavior for its

@@ -98,7 +98,7 @@ func (a *Application) modelProbe(owners Owners, client *providertransport.Client
 			probeClient.MaxOutputTokens = nil // The source probe has no static router cap; the budget gate still applies.
 			probeClient.Budgets = probeAdmission{owners.Main, owners.Authority, owners.Budgets}
 			probeClient.CheckUnavailableProtocolBudget = true
-			next, err := modelConfiguration(configured, &probeClient, modelservice.Options{Scheduler: sched})
+			next, err := modelConfiguration(configured, &probeClient, modelservice.Options{Scheduler: sched, Observe: a.observeModel})
 			if err != nil {
 				return nil, err
 			}

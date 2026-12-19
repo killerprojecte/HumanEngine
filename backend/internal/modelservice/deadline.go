@@ -4,6 +4,7 @@ import (
 	"context"
 	"math"
 	"sync"
+	"time"
 
 	"github.com/killerprojecte/HumanEngine/backend/internal/scheduler"
 )
@@ -20,13 +21,14 @@ type progressKey struct{}
 // contexts captured by an executor or an opaque continuation owner.
 type progressDeadline struct {
 	context.Context
-	cancel     context.CancelCauseFunc
-	mu         sync.Mutex
-	timer      Timer
-	stopped    bool
-	disposed   bool
-	stopParent func() bool
-	parent     context.Context
+	cancel           context.CancelCauseFunc
+	mu               sync.Mutex
+	timer            Timer
+	stopped          bool
+	disposed         bool
+	stopParent       func() bool
+	parent           context.Context
+	diagnosticsUntil time.Time
 }
 
 // StartProbeDeadline mirrors the administrative operation's outer deadline;
@@ -45,7 +47,7 @@ func newDeadline(parent context.Context, ms float64, code string, clock Clock) *
 // by a later parent abort or by a nondeterministic select of ready channels.
 func newDeadlineWithTimeout(parent context.Context, ms float64, code string, clock Clock, onTimeout func(error)) *progressDeadline {
 	ctx, cancel := context.WithCancelCause(parent)
-	d := &progressDeadline{Context: ctx, cancel: cancel, parent: parent}
+	d := &progressDeadline{Context: ctx, cancel: cancel, parent: parent, diagnosticsUntil: time.Now().Add(time.Duration(ms * float64(time.Millisecond)))}
 	d.Context = context.WithValue(ctx, progressKey{}, d)
 	d.mu.Lock()
 	d.timer = clock.AfterFunc(ms, func() {
@@ -67,6 +69,24 @@ func newDeadlineWithTimeout(parent context.Context, ms float64, code string, clo
 		d.Dispose()
 	}
 	return d
+}
+
+// DiagnosticReadBudget is only used after receipt of HTTP rejection headers.
+// A short role/attempt deadline (or time already spent connecting) must not
+// be consumed by an optional slow error body and mask the actual HTTP status.
+// Leave half of even the nearest deadline for settlement. A stopped progress
+// timer can only shorten diagnostics; it never changes the real policy.
+func DiagnosticReadBudget(ctx context.Context, limit time.Duration) time.Duration {
+	if deadline, ok := ctx.Deadline(); ok {
+		limit = min(limit, time.Until(deadline)/2)
+	}
+	for d, ok := ctx.Value(progressKey{}).(*progressDeadline); ok; d, ok = d.parent.Value(progressKey{}).(*progressDeadline) {
+		limit = min(limit, time.Until(d.diagnosticsUntil)/2)
+	}
+	if limit < 5*time.Millisecond {
+		return 0
+	}
+	return limit
 }
 func (d *progressDeadline) Progress() {
 	d.mu.Lock()

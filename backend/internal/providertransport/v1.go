@@ -65,7 +65,7 @@ func (m *NativeModels) completeV1(ctx context.Context, a modelservice.Attempt, r
 	}
 	credential, err := m.Client.Credentials.Resolve(ctx, provider)
 	if err != nil {
-		return nil, safe("provider_request_failed")
+		return nil, requestFailure("Provider credential lookup failed")
 	}
 	if credential == "" && (provider.CredentialConfigured || provider.CredentialEnv != "") {
 		return nil, safe("credential_not_configured")
@@ -143,7 +143,7 @@ func (m *NativeModels) completeV1(ctx context.Context, a modelservice.Attempt, r
 		if classified, ok := modelservice.V1ProtocolFailure(err); ok {
 			return nil, classified
 		}
-		return nil, safe("provider_request_failed")
+		return nil, requestFailure("Provider protocol plugin failed without a classified SDK error")
 	}
 	text, _ := parsed["text"].(string)
 	calls, _ := parsed["toolCalls"].([]any)
@@ -257,7 +257,7 @@ func (m *NativeModels) customOperation(ctx context.Context, a modelservice.Attem
 	}
 	secret, e := m.Client.Credentials.Resolve(ctx, provider)
 	if e != nil {
-		return nil, safe("provider_request_failed")
+		return nil, requestFailure("Provider credential lookup failed")
 	}
 	if secret == "" && (provider.CredentialConfigured || provider.CredentialEnv != "") {
 		return nil, safe("credential_not_configured")
@@ -313,7 +313,7 @@ func (m *NativeModels) customOperation(ctx context.Context, a modelservice.Attem
 		if classified, ok := modelservice.V1ProtocolFailure(e); ok {
 			return nil, classified
 		}
-		return nil, safe("provider_request_failed")
+		return nil, requestFailure("Provider protocol plugin failed without a classified SDK error")
 	}
 	if operation != "listModels" && len(raw) > 8*1024*1024 {
 		return nil, safe("provider_response_too_large")

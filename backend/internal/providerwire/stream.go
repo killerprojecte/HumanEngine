@@ -1,7 +1,9 @@
 package providerwire
 
 import (
+	"encoding/json"
 	"github.com/killerprojecte/HumanEngine/backend/internal/jsjson"
+	"github.com/killerprojecte/HumanEngine/backend/internal/providerfault"
 	"io"
 	"math"
 	"reflect"
@@ -13,6 +15,7 @@ import (
 )
 
 type StreamError struct {
+	Upstream               providerfault.Detail `json:"-"`
 	Message, Code          string
 	Event, Field           string
 	Frame                  int
@@ -162,7 +165,7 @@ type chatStream struct {
 }
 
 func (c *chatStream) event(d map[string]any) {
-	if truth(d["error"]) {
+	if d["type"] == "error" || truth(d["error"]) {
 		streamFail("provider_stream_error", "provider_stream_upstream_error")
 	}
 	if _, ok := d["choices"].([]any); !ok {
@@ -490,18 +493,19 @@ func (r *responsesStream) event(d map[string]any) map[string]any {
 const streamByteLimit = 8 * 1024 * 1024
 
 type streamReduction struct {
-	protocol  string
-	frames    int
-	lastEvent string
-	chat      chatStream
-	responses responsesStream
+	protocol    string
+	frames      int
+	lastEvent   string
+	diagnostics providerfault.Projector
+	chat        chatStream
+	responses   responsesStream
 }
 
-func newStreamReduction(protocol string, progress func(string)) streamReduction {
+func newStreamReduction(protocol string, progress func(string), diagnostics providerfault.Projector) streamReduction {
 	if progress == nil {
 		progress = func(string) {}
 	}
-	reduction := streamReduction{protocol: protocol}
+	reduction := streamReduction{protocol: protocol, diagnostics: diagnostics}
 	if protocol == "openai-chat" {
 		reduction.chat = chatStream{map[string]any{}, map[int]map[string]any{}, map[int]map[int]map[string]any{}, progress}
 	} else {
@@ -517,8 +521,18 @@ func (s *streamReduction) event(name, payload string) map[string]any {
 		if cause := recover(); cause != nil {
 			if e, ok := cause.(*StreamError); ok {
 				e.Frame = s.frames
+				if e.Code == "provider_stream_upstream_error" || e.Code == "incomplete_model_response" {
+					if name == "error" && data == nil && len(payload) <= 16<<10 {
+						e.Upstream = s.diagnostics.Payload([]byte(payload))
+					} else {
+						e.Upstream = s.diagnostics.Envelope(data)
+					}
+				}
+
 				e.Event = safeStreamEvent(data["type"])
-				if s.protocol == "openai-chat" {
+				if name == "error" || e.Event == "error" || (s.protocol == "openai-chat" && truth(data["error"])) {
+					e.Event = "error"
+				} else if s.protocol == "openai-chat" {
 					e.Event = "chat.chunk"
 				}
 				if e.OutputIndex == nil {
@@ -533,6 +547,10 @@ func (s *streamReduction) event(name, payload string) map[string]any {
 		}
 	}()
 	if name == "error" {
+		// Preserve event position metadata without trusting other fields.
+		if len(payload) <= 16<<10 {
+			_ = json.Unmarshal([]byte(payload), &data)
+		}
 		streamFail("provider_stream_error", "provider_stream_upstream_error")
 	}
 	if payload == "[DONE]" {
@@ -582,13 +600,18 @@ func recoverStream(result *map[string]any, err *error) {
 }
 
 // ReadStream consumes SSE and closes the response body. Limits match the source protocol.
-func ReadStream(body io.ReadCloser, protocol string, progress func(string)) (result map[string]any, err error) {
+func ReadStream(body io.ReadCloser, protocol string, progress func(string)) (map[string]any, error) {
+	return ReadStreamWithDiagnostics(body, protocol, progress, providerfault.Projector{})
+}
+
+// ReadStreamWithDiagnostics also strips echoes of the particular request.
+func ReadStreamWithDiagnostics(body io.ReadCloser, protocol string, progress func(string), diagnostics providerfault.Projector) (result map[string]any, err error) {
 	defer recoverStream(&result, &err)
 	if body == nil {
 		streamFail("incomplete_model_response")
 	}
 	defer body.Close()
-	reduction := newStreamReduction(protocol, progress)
+	reduction := newStreamReduction(protocol, progress, diagnostics)
 	var line strings.Builder
 	data := []string{}
 	eventName := ""

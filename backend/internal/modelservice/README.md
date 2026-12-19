@@ -93,12 +93,22 @@ provider, API model, role and stage. An HTTP rejection can also carry
 `httpStatus`, `upstreamCode`, `upstreamType`, `upstreamParam` and
 `upstreamRequestId` (a provider reference, **not** HumanEngine's request ID).
 Stream failures retain their SSE frame/event location. The expanded
-`rootCause.errorMessage` includes these safe facts; the debug model-I/O switch
-is not required. A policy retry is a warning, not a second terminal failure.
-Caller cancellations are marked cancelled rather than counted as provider
-errors. Unknown vendor prose, raw bodies/headers, credentials and prompts are
-never included. If a gateway returns only arbitrary text, use the HTTP status
-and a recognized upstream request ID, when present, to correlate its own logs.
+`rootCause.errorMessage` includes these facts and, when available, the upstream
+error's message (`upstreamMessage`). This works with the debug model-I/O switch
+off. A policy retry is a warning, not a second terminal failure. Caller
+cancellations are not counted as provider errors.
+
+Built-in transports take the message from recognized JSON error slots or a
+short, single-line non-HTML plain-text error. It is single-line, at most 320
+UTF-8 bytes, and removes recognizable credential patterns, credential labels,
+URLs, quoted values (except known protocol fields/types), explicitly echoed
+payloads and directly matching submitted text. Raw bodies and headers are not
+logged. This is defensive redaction, not proof that every disguised or
+transformed secret or arbitrary unlabeled personal content can be recognized.
+An over-limit/ambiguous message is omitted. For opaque responses, use the HTTP
+status and recognized upstream request ID to correlate provider-side logs.
+V1 adapters are still limited to the SDK's classified failures; their contract
+does not expose provider response payloads or arbitrary exception strings.
 These log-only observations do not change admission, billing, routing, or retry
 decisions.
 

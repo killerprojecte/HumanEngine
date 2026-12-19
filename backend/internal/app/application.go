@@ -623,7 +623,10 @@ func (a *Application) observeModel(e modelservice.Event) {
 				extra = append(extra, kv.k+"="+kv.v)
 			}
 		}
-		if info.Message != "" {
+		if info.UpstreamMessage != "" {
+			fields["upstreamMessage"] = info.UpstreamMessage
+			extra = append(extra, "Upstream: "+info.UpstreamMessage)
+		} else if info.Message != "" {
 			extra = append(extra, info.Message)
 		}
 		if len(extra) > 0 {

@@ -10,16 +10,17 @@ import (
 )
 
 type Detail struct {
-	Code      string
-	Type      string
-	Param     string
-	Message   string
-	RequestID string
+	Code            string
+	Type            string
+	Param           string
+	Message         string
+	UpstreamMessage string
+	RequestID       string
 }
 
-// Read only complete small JSON envelopes. Do not log truncations, HTML, plain
-// text or arbitrary object values. The caller owns the response lifetime.
-func Read(r io.Reader) Detail {
+// Read only complete small error envelopes. No payload outside recognized
+// error slots (or a short plain-text error) is passed to the log projection.
+func (p Projector) Read(r io.Reader) Detail {
 	const diagnosticLimit = 16 << 10
 	b, err := io.ReadAll(io.LimitReader(r, diagnosticLimit+1))
 	switch {
@@ -30,15 +31,42 @@ func Read(r io.Reader) Detail {
 	case len(b) == 0:
 		return Detail{Message: "Upstream returned an empty error body"}
 	}
-	var obj map[string]any
-	if json.Unmarshal(b, &obj) != nil {
-		return Detail{Message: "Upstream returned a non-JSON error body"}
-	}
-	d := Envelope(obj)
+	d := p.Payload(b)
 	if d == (Detail{}) {
 		d.Message = "Upstream JSON has no recognized diagnostic fields"
 	}
 	return d
+}
+
+func (p Projector) safeFact(v string) bool {
+	return p.Credential == "" || !strings.Contains(v, p.Credential)
+}
+
+// Payload also handles explicit SSE error events whose data is plain text.
+func (p Projector) Payload(b []byte) Detail {
+	if len(b) > 16<<10 {
+		return Detail{Message: "Upstream error envelope exceeds the diagnostics size limit"}
+	}
+	var raw any
+	if json.Unmarshal(b, &raw) == nil {
+		switch v := raw.(type) {
+		case map[string]any:
+			return p.Envelope(v)
+		case string:
+			return Detail{UpstreamMessage: p.message(v)}
+		}
+		return Detail{}
+	}
+	// Do not mistake malformed JSON, a web page or multiple response lines
+	// for a plain-text diagnostic. Embedded JSON in a real message field is
+	// treated independently by the error-message sanitizer.
+	plain := strings.TrimSpace(string(b))
+	if plain != "" && !strings.ContainsAny(plain, "\r\n") && !strings.HasPrefix(plain, "[") && !strings.HasPrefix(plain, `"`) {
+		if m := p.message(plain); m != "" {
+			return Detail{UpstreamMessage: m}
+		}
+	}
+	return Detail{Message: "Upstream returned a non-JSON error body"}
 }
 
 var requestID = regexp.MustCompile(`^(?:(?:req[_-])?[0-9a-fA-F]{16,64}|(?:req[_-])?[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12})$`)
@@ -69,23 +97,49 @@ func errorCode(s string) string {
 var fieldPath = regexp.MustCompile(`^(?:model|input|messages|tools|tool_choice|max_tokens|max_completion_tokens|max_output_tokens|temperature|top_p|stream|stream_options|reasoning|reasoning_effort|response_format|previous_response_id|store|include|instructions|parallel_tool_calls|prompt_cache_key|text|dimensions)(?:(?:\[[0-9]{1,5}\])|(?:\.(?:content|role|name|type|input|id|function|parameters|effort|summary|format|strict|schema|tool_call_id|tool_calls|arguments|include_usage|text|image_url))){0,8}$`)
 var quotedField = regexp.MustCompile(`(?i)^(?:unsupported parameter|unknown parameter|missing required parameter|invalid value for|unsupported value for)[: ]+['"]([^'"]{1,100})['"]`)
 
-func Envelope(o map[string]any) Detail {
+func firstError(v any) map[string]any {
+	if list, ok := v.([]any); ok && len(list) > 0 {
+		first, _ := list[0].(map[string]any)
+		return first
+	}
+	return nil
+}
+
+func (projector Projector) Envelope(o map[string]any) Detail {
 	if resp, ok := o["response"].(map[string]any); ok {
 		o = resp
 	}
 	if v, ok := o["incomplete_details"].(map[string]any); ok {
-		if c := errorCode(value(v, "reason")); c != "" {
+		if c := errorCode(value(v, "reason")); c != "" && projector.safeFact(c) {
 			return Detail{Code: c, Message: "Provider reported an incomplete response"}
 		}
 	}
-	if v, ok := o["error"].(map[string]any); ok {
-		o = v
+	// Gateways occasionally wrap error slots one or two layers deep. Do not
+	// walk arbitrary objects: input, metadata and output are not diagnostics.
+	for i := 0; i < 3; i++ {
+		if v, ok := o["error"].(map[string]any); ok {
+			o = v
+		} else if v, ok := o["detail"].(map[string]any); ok {
+			o = v
+		} else if v := firstError(o["detail"]); v != nil {
+			o = v
+		} else if v := firstError(o["errors"]); v != nil {
+			o = v
+		} else {
+			break
+		}
 	}
 	code := errorCode(value(o, "code"))
 	if code == "" {
 		code = errorCode(value(o, "status"))
 	}
+	if !projector.safeFact(code) {
+		code = ""
+	}
 	typ := errorCode(value(o, "type"))
+	if !projector.safeFact(typ) {
+		typ = ""
+	}
 	d := Detail{Code: code, Type: typ}
 	p := value(o, "param")
 	m := value(o, "message")
@@ -95,16 +149,33 @@ func Envelope(o map[string]any) Detail {
 	if m == "" {
 		m = value(o, "error")
 	}
+	if m == "" {
+		m = value(o, "msg") // common validation detail wrapper
+	}
+	if len(m) <= messageInputLimit && strings.HasPrefix(strings.TrimSpace(m), "{") {
+		var nested map[string]any
+		if json.Unmarshal([]byte(m), &nested) == nil {
+			if v, ok := nested["error"].(map[string]any); ok {
+				nested = v
+			}
+			if inner := value(nested, "message"); inner != "" {
+				m = inner
+			}
+		}
+	}
 	if p == "" {
 		if matches := quotedField.FindStringSubmatch(m); len(matches) == 2 {
 			p = matches[1]
 		}
 	}
-	if fieldPath.MatchString(p) {
+	if fieldPath.MatchString(p) && projector.safeFact(p) {
 		d.Param = p
 	}
-	// Categorize the explanation rather than exposing sender-controlled prose.
-	msg := strings.ToLower(m)
+	d.UpstreamMessage = projector.message(m)
+	// Classify from the safe projection, not an echoed prompt that contains an
+	// error-like phrase. A retained technical reason is still useful when an
+	// error carries no exposable message.
+	msg := strings.ToLower(d.UpstreamMessage)
 	switch {
 	case strings.Contains(msg, "maximum context length") || strings.Contains(msg, "context window") || strings.Contains(msg, "context length"):
 		d.Message = "Input exceeds the model context limit"
@@ -131,8 +202,8 @@ func Envelope(o map[string]any) Detail {
 	case strings.Contains(msg, "overload") || strings.Contains(msg, "service unavailable"):
 		d.Message = "The provider reports that the service is unavailable"
 	default:
-		if m != "" {
-			d.Message = "Unrecognized provider message withheld"
+		if m != "" && d.UpstreamMessage == "" {
+			d.Message = "Provider message omitted by diagnostics redaction or size limit"
 		}
 	}
 	return d

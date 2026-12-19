@@ -75,13 +75,18 @@ func (m *NativeModels) ListModels(ctx context.Context, providerID string) ([]str
 			done(names, nil)
 			return
 		}
-		result, e := m.Client.Request(ctx, Request{Provider: provider, Path: "models"})
+		var upstream upstreamDiagnostic
+		result, e := m.Client.Request(ctx, Request{Provider: provider, Path: "models", failureDiagnostic: &upstream})
 		if e != nil {
 			done(nil, e)
 			return
 		}
 		names, e := providerwire.ParseModels(result)
-		done(names, e)
+		if e != nil {
+			done(nil, safe(e.Error()).WithUpstream(upstream.detail()))
+			return
+		}
+		done(names, nil)
 	}))
 	if err != nil {
 		return nil, err
@@ -186,14 +191,15 @@ func (m *NativeModels) Embeddings(ctx context.Context, model EmbeddingModel, inp
 				body["dimensions"] = *model.Dimensions
 			}
 			descriptor := Descriptor{ProviderID: provider.ID, ModelID: model.ID, Protocol: provider.Protocol, APIModelName: model.APIModelName, Operation: "embedding", Role: "embedding", Prices: m.Prices[model.ID]}
-			result, e := m.Client.Request(ctx, Request{Provider: provider, Path: "embeddings", Body: body, Descriptor: &descriptor})
+			var upstream upstreamDiagnostic
+			result, e := m.Client.Request(ctx, Request{Provider: provider, Path: "embeddings", failureDiagnostic: &upstream, Body: body, Descriptor: &descriptor})
 			if e != nil {
 				done(nil, e)
 				return
 			}
 			vectors, usage, e := providerwire.ParseEmbeddings(result, len(batch))
 			if e != nil {
-				done(nil, safe(e.Error()))
+				done(nil, safe(e.Error()).WithUpstream(upstream.detail()))
 				return
 			}
 			observeCallUsage(ctx, usage)

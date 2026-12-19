@@ -103,7 +103,7 @@ type Request struct {
 	credentialUsed    func(string)
 	diagnostic        func(context.Context, *Completion, []string)
 	diagnosticSecrets []string
-	responseID        *string
+	failureDiagnostic *upstreamDiagnostic
 	hostedWebSearch   bool
 	streamIdle        time.Duration
 	ImageRequestLimit *int
@@ -364,8 +364,9 @@ func (c *Client) Request(ctx context.Context, r Request) (result map[string]any,
 			id = response.Header.Get("request-id")
 		}
 		responseID = providerfault.RequestID(id, credential)
-		if r.responseID != nil {
-			*r.responseID = responseID
+		projector := providerfault.Projector{Credential: credential, Request: body}
+		if r.failureDiagnostic != nil {
+			r.failureDiagnostic.responseID = responseID
 		}
 		if response.StatusCode < 200 || response.StatusCode >= 300 {
 			if response.StatusCode == 413 && serialized != nil && inlineImages(body) {
@@ -391,7 +392,7 @@ func (c *Client) Request(ctx context.Context, r Request) (result map[string]any,
 			} else if response.Body != nil {
 				// A slow/indefinite error body must not consume the entire model deadline.
 				stop := time.AfterFunc(budget, func() { _ = response.Body.Close() })
-				upstream = providerfault.Read(response.Body)
+				upstream = projector.Read(response.Body)
 				if stop.Stop() {
 					_ = response.Body.Close()
 				}
@@ -413,9 +414,9 @@ func (c *Client) Request(ctx context.Context, r Request) (result map[string]any,
 				}
 			}
 			if sdk {
-				result, e = providerwire.ReadOpenAIStream(response, r.Provider.Protocol, progress)
+				result, e = providerwire.ReadOpenAIStreamWithDiagnostics(response, r.Provider.Protocol, progress, projector)
 			} else {
-				result, e = providerwire.ReadStream(response.Body, r.Provider.Protocol, progress)
+				result, e = providerwire.ReadStreamWithDiagnostics(response.Body, r.Provider.Protocol, progress, projector)
 			}
 			streamErr = watch.finish(wireCtx, e)
 			if e != nil {
@@ -451,6 +452,10 @@ func (c *Client) Request(ctx context.Context, r Request) (result map[string]any,
 				return nil, safe("invalid_provider_response")
 			}
 		}
+		if r.failureDiagnostic != nil && (result["error"] != nil || result["incomplete_details"] != nil || result["message"] != nil || result["detail"] != nil || result["errors"] != nil) {
+			r.failureDiagnostic.projector = projector
+			r.failureDiagnostic.envelope = result
+		}
 		if attempt != nil {
 			usage := providerwire.NormalizeProviderUsage(result["usage"], "openai", r.Path == "embeddings")
 			if e = attempt.Settle(accounting, usage); e != nil {
@@ -468,6 +473,19 @@ func (c *Client) Request(ctx context.Context, r Request) (result map[string]any,
 		return result, nil
 	}
 }
+
+// Keep the raw references in the private response path only. In particular,
+// a successful JSON result must never trigger request-text redaction work.
+type upstreamDiagnostic struct {
+	responseID string
+	projector  providerfault.Projector
+	envelope   map[string]any
+}
+
+func (d upstreamDiagnostic) detail() providerfault.Detail {
+	return withRequestID(d.projector.Envelope(d.envelope), d.responseID)
+}
+
 func withRequestID(detail providerfault.Detail, id string) providerfault.Detail {
 	detail.RequestID = id
 	return detail

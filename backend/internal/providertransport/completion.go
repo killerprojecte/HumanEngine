@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"github.com/killerprojecte/HumanEngine/backend/internal/plugins"
-	"github.com/killerprojecte/HumanEngine/backend/internal/providerfault"
 	"github.com/killerprojecte/HumanEngine/backend/internal/quiescence"
 	"maps"
 	"reflect"
@@ -237,8 +236,8 @@ func (m *NativeModels) nativeCompletion(r Request, modelID string, wireNames map
 				secrets = append(secrets, value)
 			}
 		}
-		var responseID string
-		r.responseID = &responseID
+		var upstream upstreamDiagnostic
+		r.failureDiagnostic = &upstream
 		result, err := m.Client.Request(ctx, r)
 		if retry, ok := err.(*imageRetry); ok {
 			retry.request.diagnosticSecrets = secrets
@@ -257,7 +256,7 @@ func (m *NativeModels) nativeCompletion(r Request, modelID string, wireNames map
 			parsed, err = providerwire.ParseChat(result, wireNames)
 		}
 		if err != nil {
-			complete(nil, safe(err.Error()).WithUpstream(withRequestID(providerfault.Envelope(result), responseID)))
+			complete(nil, safe(err.Error()).WithUpstream(upstream.detail()))
 			return
 		}
 		text, _ := parsed["text"].(string)

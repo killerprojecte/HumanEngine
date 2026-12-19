@@ -49,12 +49,22 @@ func TestModelFailureProviderToRetainedLog(t *testing.T) {
 	}{
 		{"routed", "planner", "openai-responses", "", "{\"error\":{\"code\":\"unsupported_parameter\",\"type\":\"invalid_request_error\",\"message\":\"Unsupported parameter: 'temperature' synthetic-chat-text private-synthetic-credential\"}}", "application/json", 400, false, []string{"provider_http_400", "unsupported_parameter", "temperature", "unsupported"}},
 		{"single-sdk", "replyer", "openai-chat", "single", `{"error":{"code":"insufficient_quota","message":"You exceeded your quota: synthetic-chat-text"}}`, "application/json", 429, true, []string{"provider_http_429", "insufficient_quota"}},
-		{"embedding", "embedding", "openai-responses", "embedding", `{"error":{"type":"server_error","message":"service unavailable https://name:demo@example.invalid?token=private-synthetic-credential"}}`, "application/json", 503, false, []string{"provider_http_503", "server_error", "service is unavailable"}},
+		{"embedding", "embedding", "openai-responses", "embedding", `{"error":{"type":"server_error","message":"service unavailable https://name:demo@example.invalid?token=private-synthetic-credential"}}`, "application/json", 503, false, []string{"provider_http_503", "server_error", "service unavailable"}},
 		{"list", "models", "openai-chat", "list", "<html>synthetic-chat-text private-synthetic-credential</html>", "text/html", 502, true, []string{"provider_http_502", "non-JSON error body"}},
-		{"SSE-error", "planner", "openai-chat", "", "data: {\"choices\":[{\"index\":0,\"delta\":{\"content\":\"hello\"}}]}\n\nevent: error\ndata: {\"code\":\"invalid_tool_call\",\"type\":\"error\",\"message\":\"No tool output found for tool call_id synthetic-chat-text\"}\n\n", "text/event-stream", 200, false, []string{"provider_stream_upstream_error", "invalid_tool_call", "SSE frame #2", "tool result"}},
+		{"SSE-error", "planner", "openai-chat", "", "data: {\"choices\":[{\"index\":0,\"delta\":{\"content\":\"hello\"}}]}\n\nevent: error\ndata: {\"code\":\"invalid_tool_call\",\"type\":\"error\",\"message\":\"No tool output found for tool call_id synthetic-chat-text\"}\n\n", "text/event-stream", 200, false, []string{"provider_stream_upstream_error", "invalid_tool_call", "SSE frame #2", "No tool output found for tool call_id"}},
 		{"SSE-failed", "learner", "openai-responses", "", "data: {\"type\":\"response.failed\",\"response\":{\"error\":{\"code\":\"server_error\",\"message\":\"service unavailable synthetic-chat-text\"}}}\n\n", "text/event-stream", 200, true, []string{"provider_stream_upstream_error", "server_error", "SSE frame #1", "response.failed"}},
 		{"invalid-stream", "planner", "openai-responses", "", "data: not-json synthetic-chat-text\n\n", "text/event-stream", 200, false, []string{"provider_stream_invalid_json", "SSE frame #1"}},
-		{"unknown-body", "planner", "openai-chat", "", `{"error":{"type":"private-synthetic-credential","code":"synthetic-chat-text","message":"A wholly private reply: synthetic-chat-text","param":"sk-test"}}`, "application/json", 400, false, []string{"provider_http_400", "Unrecognized provider message withheld"}},
+		{"unknown-body", "planner", "openai-chat", "", `{"error":{"type":"private-synthetic-credential","code":"synthetic-chat-text","message":"private reply: synthetic-chat-text","param":"sk-test"}}`, "application/json", 400, false, []string{"provider_http_400", "Provider message omitted by diagnostics redaction or size limit"}},
+		{"message-only-400", "learner", "openai-responses", "", `{"message":"Invalid type for 'input[0].content': expected 'input_text', got 'audio'."}`, "application/json", 400, false, []string{"provider_http_400", "Invalid type for 'input[0].content': expected 'input_text', got 'audio'."}},
+		{"proxy-custom-429", "planner", "openai-chat", "", `{"error":{"message":"Upstream account pool is warming up; retry after 30s"}}`, "application/json", 429, true, []string{"provider_http_429", "Upstream account pool is warming up; retry after 30s"}},
+		{"proxy-chinese", "planner", "openai-chat", "", `{"detail":{"error":"上游连接池尚未初始化，预计 30 秒后就绪"}}`, "application/json", 503, false, []string{"provider_http_503", "上游连接池尚未初始化，预计 30 秒后就绪"}},
+		{"invalid-json-detail", "replyer", "openai-chat", "single", `{"detail":[{"loc":["body",17],"msg":"JSON decode error: expected a property name at byte 17","input":"synthetic-chat-text"}]}`, "application/json", 422, false, []string{"provider_http_422", "JSON decode error: expected a property name at byte 17"}},
+		{"redact-with-reason-401", "planner", "openai-chat", "", `{"error":{"message":"Account suspended; supplied credential was private-synthetic-credential. Endpoint https://user:semicolon@example.invalid/a?token=secret-url. Authorization: Bearer synthetic-other-bearer; retain this clue."}}`, "application/json", 401, false, []string{"provider_http_401", "Account suspended", "retain this clue"}},
+		{"plain-proxy", "models", "openai-chat", "list", `Model catalog temporarily unavailable on this route; retry after 2s.`, "text/plain", 502, false, []string{"provider_http_502", "Model catalog temporarily unavailable on this route; retry after 2s."}},
+		{"SSE-unnamed-chat-error", "replyer", "openai-chat", "", "data: {\"type\":\"error\",\"message\":\"Provider dropped session because the account was rotated\",\"prompt\":\"synthetic-chat-text\"}\n\n", "text/event-stream", 200, false, []string{"SSE frame #1", "Provider dropped session because the account was rotated"}},
+		{"SSE-explicit-plain", "planner", "openai-responses", "", "event: error\ndata: Connection closed by upstream after 15 seconds; input prompt: synthetic-chat-text\n\n", "text/event-stream", 200, false, []string{"SSE frame #1", "Connection closed by upstream after 15 seconds"}},
+		{"successful-http-error-envelope", "learner", "openai-responses", "", `{"status":"failed","error":{"message":"Model deployment was paused by the provider"}}`, "application/json", 200, false, []string{"Model deployment was paused by the provider"}},
+		{"embedding-http-error-envelope", "embedding", "openai-responses", "embedding", `{"error":{"message":"Embedding endpoint rejected batches containing mixed modalities"}}`, "application/json", 200, false, []string{"Embedding endpoint rejected batches containing mixed modalities"}},
 		{"retry-recovered", "planner", "openai-chat", "retry", `{"error":{"code":"rate_limit_exceeded"}}`, "application/json", 429, true, []string{"provider_http_429", "rate_limit_exceeded", `"status":"retrying"`, `"attempt":1`, `"delayMs":1000`}},
 		{"short-deadline-headers", "planner", "openai-chat", "slow", "", "application/json", 429, true, []string{"provider_http_429", `"retryable":true`}},
 		{"broken-body", "planner", "openai-chat", "broken", "", "application/json", 200, false, []string{"provider_request_failed", "Unexpected end of response body"}},
@@ -174,6 +184,18 @@ func TestModelFailureProviderToRetainedLog(t *testing.T) {
 						t.Errorf("missing %s in %s", v, line)
 					}
 				}
+				if upstream, _ := row["upstreamMessage"].(string); upstream != "" {
+					root, _ := row["rootCause"].(map[string]any)
+					message, _ := root["errorMessage"].(string)
+					if !strings.Contains(message, upstream) {
+						t.Errorf("expanded root cause omitted upstream message: %s", line)
+					}
+					if err != nil && strings.Contains(err.Error(), upstream) {
+						t.Errorf("log-only text appeared in public error: %v", err)
+					}
+				} else if tc.name == "proxy-custom-429" || tc.name == "proxy-chinese" || tc.name == "message-only-400" || tc.name == "plain-proxy" {
+					t.Errorf("no structured upstreamMessage: %s", line)
+				}
 				if tc.status != 0 && !strings.Contains(line, rid) {
 					t.Errorf("missing upstream ID in %s", line)
 				}
@@ -181,7 +203,7 @@ func TestModelFailureProviderToRetainedLog(t *testing.T) {
 			if failed != 1 {
 				t.Errorf("got %d root failures: %s", failed, raw)
 			}
-			for _, bad := range []string{secret, prompt, "example.invalid", "sk-test"} {
+			for _, bad := range []string{secret, prompt, "example.invalid", "sk-test", "synthetic-other-bearer", "secret-url", "semicolon"} {
 				if strings.Contains(string(raw), bad) || (err != nil && strings.Contains(err.Error(), bad)) {
 					t.Errorf("sensitive fixture leaked %s", bad)
 				}

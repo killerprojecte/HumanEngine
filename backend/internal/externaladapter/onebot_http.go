@@ -16,6 +16,7 @@ import (
 
 	"github.com/killerprojecte/HumanEngine/backend/internal/credentials"
 	"github.com/killerprojecte/HumanEngine/backend/internal/jsjson"
+	"github.com/killerprojecte/HumanEngine/backend/internal/onebotwire"
 	"github.com/killerprojecte/HumanEngine/backend/internal/pluginconfig"
 	"github.com/killerprojecte/HumanEngine/backend/internal/pluginmanager"
 )
@@ -141,7 +142,16 @@ func bindOneBotHTTP(ports BindingPorts, desc pluginmanager.V2AdapterDescriptor) 
 					privateNames: forward && privateNames == true && ports.SceneName != nil,
 					senderNames:  forward && senderNames == true && ports.SenderName != nil}}
 
-			return openHTTP(ctx, in.Life, owner, p, call, sourcePorts{ingest: ports.Ingest, recall: ports.Recall, stopped: ports.Stopped, original: ports.Original, sceneName: ports.SceneName, senderName: ports.SenderName})
+			session, err := openHTTP(ctx, in.Life, owner, p, call, sourcePorts{ingest: ports.Ingest, recall: ports.Recall, stopped: ports.Stopped, original: ports.Original, sceneName: ports.SceneName, senderName: ports.SenderName})
+			if err != nil {
+				var wire *onebotwire.Error
+				if errors.As(err, &wire) {
+					err = pluginmanager.NewStartupErrorWithCause(wire.Code, map[string]any{"httpStatus": wire.HTTPStatus}, err)
+				}
+				// openHTTP has already retired an unsuccessful session. Do not box a nil pointer as a lifetime.
+				return nil, err
+			}
+			return session, nil
 		},
 		Policy: pluginmanager.BuiltinPolicy{
 			Validate: func(_ context.Context, in *jsjson.Object) error {
@@ -270,15 +280,18 @@ func (s *httpSession) oneBotLogin(ctx context.Context, p *oneBotHTTP) error {
 	req.Header.Set("Content-Type", "application/json")
 	res, err := s.client.Do(req)
 	if err != nil {
-		return pluginmanager.NewStartupError("http_request_failed", nil)
+		return pluginmanager.NewStartupErrorWithCause("http_request_failed", nil, err)
 	}
 	defer res.Body.Close()
 	if res.StatusCode < 200 || res.StatusCode >= 300 {
 		return pluginmanager.NewStartupError("http_action_failed", map[string]any{"httpStatus": res.StatusCode})
 	}
 	raw, err := io.ReadAll(io.LimitReader(res.Body, oneBotActionResponseLimit+1))
-	if err != nil || len(raw) > oneBotActionResponseLimit {
-		return pluginmanager.NewStartupError("invalid_http_response", nil)
+	if err != nil {
+		return pluginmanager.NewStartupErrorWithCause("invalid_http_response", nil, err)
+	}
+	if len(raw) > oneBotActionResponseLimit {
+		return pluginmanager.NewStartupError("http_response_too_large", nil)
 	}
 	return s.validateOneBotLogin(ctx, raw)
 }
@@ -289,11 +302,11 @@ func (s *httpSession) validateOneBotLogin(ctx context.Context, raw []byte) error
 		Response json.RawMessage `json:"response"`
 	}{s.profile.account, raw})
 	if err != nil {
-		return pluginmanager.NewStartupError("invalid_http_response", nil)
+		return pluginmanager.NewStartupErrorWithCause("invalid_http_response", nil, err)
 	}
 	result, err := guestObject(out)
 	if err != nil {
-		return pluginmanager.NewStartupError("invalid_http_response", nil)
+		return pluginmanager.NewStartupErrorWithCause("invalid_http_response", nil, err)
 	}
 	if text(result, "account") != s.profile.account {
 		return pluginmanager.NewStartupError("account_mismatch", nil)

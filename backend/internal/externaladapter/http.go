@@ -21,6 +21,7 @@ import (
 	"github.com/killerprojecte/HumanEngine/backend/internal/memeservice"
 	"github.com/killerprojecte/HumanEngine/backend/internal/onebotwire"
 	"github.com/killerprojecte/HumanEngine/backend/internal/outboundmedia"
+	"github.com/killerprojecte/HumanEngine/backend/internal/pluginmanager"
 	"github.com/killerprojecte/HumanEngine/backend/internal/publicimage"
 	"github.com/killerprojecte/HumanEngine/backend/internal/quiescence"
 )
@@ -96,7 +97,7 @@ func openHTTP(ctx, life context.Context, owner *botruntime.AdapterOwner, profile
 		if err != nil {
 			cancel()
 			lease.Release()
-			return nil, errors.New("external_adapter_listen_failed")
+			return nil, pluginmanager.NewStartupErrorWithCause("http_event_listen_failed", nil, err)
 		}
 		transport := http.DefaultTransport.(*http.Transport).Clone()
 		transport.Proxy = nil

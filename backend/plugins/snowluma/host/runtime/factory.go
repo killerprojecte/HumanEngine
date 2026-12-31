@@ -74,7 +74,10 @@ func Factory(ports InstallationPorts, environment func(string) (string, bool)) p
 		owner, err := InstallPrepared(ctx, in.Host, in.ID, plan, generation)
 		var known *transport.Error
 		if errors.As(err, &known) {
-			err = pluginmanager.NewStartupError(known.Code, map[string]any{"httpStatus": known.HTTPStatus})
+			err = pluginmanager.NewStartupErrorWithCause(known.Code, map[string]any{"httpStatus": known.HTTPStatus}, err)
+		}
+		if owner == nil {
+			return nil, err
 		}
 		return owner, err
 	}

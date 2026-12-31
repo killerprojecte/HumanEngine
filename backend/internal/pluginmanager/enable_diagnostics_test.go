@@ -2,7 +2,12 @@ package pluginmanager
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
+	"net"
+	"net/url"
+	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -89,5 +94,99 @@ func TestEnableDiagnosticsLocateWaitingAndArtifactFailure(t *testing.T) {
 	}
 	if !artifact || !root {
 		t.Fatalf("missing artifact/failure diagnostics: %v/%v", artifact, root)
+	}
+}
+
+// A real WASM initializer traps before any plugin factory may run.
+func TestEnableDiagnosticsRetainWASMTrap(t *testing.T) {
+	m, _, _ := queueManager(t)
+	ctx := t.Context()
+	host, err := plugins.NewWASMHost(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer host.Close(context.Background())
+	if err := m.WithWASM(host); err != nil {
+		t.Fatal(err)
+	}
+	artifact := []byte{0, 97, 115, 109, 1, 0, 0, 0, 1, 4, 1, 96, 0, 0, 3, 2, 1, 0, 5, 3, 1, 0, 1, 7, 15, 1, 11}
+	artifact = append(artifact, []byte("_initialize")...)
+	// A one-page memory; load a word at address 65536, exactly outside it.
+	artifact = append(artifact, 0, 0, 10, 12, 1, 10, 0, 0x41, 0x80, 0x80, 0x04, 0x28, 2, 0, 0x1a, 0x0b)
+	const id = "wasm-trap"
+	if err := m.RegisterBuiltin(BuiltinDescriptor{
+		Manifest:     []byte(`{"id":"wasm-trap","apiVersion":2,"configSchema":{"type":"object"}}`),
+		LoadArtifact: func() ([]byte, error) { return artifact, nil },
+		Start: func(context.Context, BuiltinRuntimeInput) (BuiltinLifetime, error) {
+			t.Fatal("trapping guest activated")
+			return nil, nil
+		},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	logs := make(enableLogCapture, 24)
+	m.logs = logs
+	err = m.Enable(ctx, id, "trap-request")
+	if err == nil || err.Error() != "plugin_setup_failed" || host.Loaded(id) {
+		t.Fatalf("invalid trap outcome: %v", err)
+	}
+	close(logs)
+	var root *observability.Failure
+	for e := range logs {
+		if e.Level == "error" {
+			if e.Stage != "load_wasm" || e.RequestID != "trap-request" {
+				t.Fatalf("wrong correlation: %+v", e)
+			}
+			root = e.Diagnostic.Failure
+		}
+	}
+	if root == nil || !strings.Contains(root.Detail, "instantiate:") || !strings.Contains(root.Detail, "wasm error: out of bounds memory access") || !strings.Contains(root.Detail, "wasm stack trace:") {
+		t.Fatalf("lost WASM trap and stack: %+v", root)
+	}
+}
+
+func TestEnableDiagnosticsRetainTransportCauseWithoutURL(t *testing.T) {
+	m, _, _ := queueManager(t)
+	ctx := t.Context()
+	host, err := plugins.NewWASMHost(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer host.Close(context.Background())
+	if err := m.WithWASM(host); err != nil {
+		t.Fatal(err)
+	}
+	const id = "network-diagnostic"
+	cause := &url.Error{Op: "Get", URL: "https://secret:token@private.example/", Err: &net.OpError{Op: "dial", Net: "tcp", Err: syscall.ECONNREFUSED}}
+	if err := m.RegisterBuiltin(BuiltinDescriptor{
+		Manifest:     []byte(`{"id":"network-diagnostic","apiVersion":2,"configSchema":{"type":"object"}}`),
+		LoadArtifact: func() ([]byte, error) { return nil, NewStartupErrorWithCause("connection_failed", nil, cause) },
+		Start: func(context.Context, BuiltinRuntimeInput) (BuiltinLifetime, error) {
+			t.Fatal("failed artifact loader started")
+			return nil, nil
+		},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	logs := make(enableLogCapture, 24)
+	m.logs = logs
+	err = m.Enable(ctx, id, "network-request")
+	var start *StartupError
+	if !errors.As(err, &start) || start.Code != "connection_failed" || start.SystemCode != "ECONNREFUSED" {
+		t.Fatalf("startup result: %+v", start)
+	}
+	wire, _ := json.Marshal(start)
+	if strings.Contains(string(wire), "private.example") || strings.Contains(string(wire), "token") {
+		t.Fatalf("public error leaked URL: %s", wire)
+	}
+	close(logs)
+	var root *observability.Failure
+	for e := range logs {
+		if e.Level == "error" {
+			root = e.Diagnostic.Failure
+		}
+	}
+	if root == nil || root.Detail != syscall.ECONNREFUSED.Error() || root.SystemCode != "ECONNREFUSED" {
+		t.Fatalf("lost transport reason: %+v", root)
 	}
 }

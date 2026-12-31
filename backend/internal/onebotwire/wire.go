@@ -12,9 +12,11 @@ type Error struct {
 	Code        string
 	Transmitted bool
 	HTTPStatus  int
+	cause       error
 }
 
 func (e *Error) Error() string { return e.Code }
+func (e *Error) Unwrap() error { return e.cause }
 func Failure(code string, transmitted bool) error {
 	return &Error{Code: code, Transmitted: transmitted}
 }

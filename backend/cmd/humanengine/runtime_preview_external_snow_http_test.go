@@ -54,6 +54,7 @@ func TestRuntimePreviewExternalSnowHTTP(t *testing.T) {
 	run(".", "go", "build", "-tags=sqlite_fts5,humanengine_icu", "-o", binary, ".")
 	const token, eventToken = "synthetic-portable-action", "synthetic-portable-event"
 	var logins, imageLookups, unexpectedDownloads, messageLookups atomic.Int32
+	var rejectLogin atomic.Bool
 	var groupLookups, privateLookups atomic.Int32
 	groupHeld, releaseGroup := make(chan struct{}), make(chan struct{})
 	privateHeld, releasePrivate := make(chan struct{}), make(chan struct{})
@@ -88,6 +89,10 @@ func TestRuntimePreviewExternalSnowHTTP(t *testing.T) {
 		}
 		switch r.URL.Path {
 		case "/get_login_info":
+			if rejectLogin.Load() {
+				http.Error(w, "synthetic private upstream error", 401)
+				return
+			}
 			logins.Add(1)
 			fmt.Fprint(w, `{"status":"ok","retcode":0,"data":{"user_id":42}}`)
 		case "/get_group_info":
@@ -357,6 +362,37 @@ func TestRuntimePreviewExternalSnowHTTP(t *testing.T) {
 	if bytes.Contains(public, []byte(token)) || bytes.Contains(public, []byte(eventToken)) {
 		t.Fatal("stored credentials exposed")
 	}
+	rejectLogin.Store(true)
+	rejected := commandRequest(t, addr, "PUT", "/api/plugins/snowluma/enabled", []byte(`{"enabled":true}`), 503)
+	var failure struct {
+		Error, RequestID string
+		HTTPStatus       int
+	}
+	if err := json.Unmarshal(rejected, &failure); err != nil || failure.Error != "http_action_failed" || failure.HTTPStatus != 401 || failure.RequestID == "" {
+		t.Fatalf("original startup failure lost: %s", rejected)
+	}
+	catalog(addr, true, false)
+	retained := commandRequest(t, addr, "GET", "/api/logs", nil, 200)
+	var entries []struct {
+		Module, RequestID, Stage string
+		RootCause                struct {
+			ErrorCode, ErrorMessage string
+			HTTPStatus              int
+		}
+	}
+	if err := json.Unmarshal(retained, &entries); err != nil {
+		t.Fatal(err)
+	}
+	found := false
+	for _, row := range entries {
+		if row.Module == "plugin:snowluma" && row.RequestID == failure.RequestID && row.Stage == "activate_plugin" && row.RootCause.ErrorCode == "http_action_failed" && row.RootCause.HTTPStatus == 401 && row.RootCause.ErrorMessage == "HTTP 401 Unauthorized" {
+			found = true
+		}
+	}
+	if !found || bytes.Contains(retained, []byte("synthetic private upstream error")) || bytes.Contains(retained, []byte(token)) {
+		t.Fatal("original failure not retained correctly")
+	}
+	rejectLogin.Store(false)
 	commandRequest(t, addr, "PUT", "/api/plugins/snowluma/enabled", []byte(`{"enabled":true}`), 200)
 	catalog(addr, true, true)
 	if logins.Load() != 1 {

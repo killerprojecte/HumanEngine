@@ -527,24 +527,26 @@ func (m *Manager) disable(ctx context.Context, id string, persist bool, requestI
 func (m *Manager) failure(i *item, err error, requestID, operation, phase string) error {
 	var config *ConfigurationError
 	var failure *StartupError
+	original := err
 	if errors.As(err, &config) {
 		config.RequestID = requestID
 	} else if !errors.As(err, &failure) {
 		code := "plugin_setup_failed"
-		original := err
 		switch {
 		case errors.Is(err, botruntime.ErrAdapterIDInUse):
 			code = "adapter_id_in_use"
 		case errors.Is(err, errPluginProfileUnsupported):
 			code = profileUnsupportedCode
 		}
-		failure = NewStartupError(code, nil)
-		root := observability.Classify(code, original)
-		failure.SystemCode = root.SystemCode
+		failure = NewStartupErrorWithCause(code, nil, original)
 		failure.RequestID = requestID
 		err = failure
 	} else {
 		failure.RequestID = requestID
+	}
+	root := observability.Classify(err.Error(), original)
+	if failure != nil && failure.SystemCode == "" {
+		failure.SystemCode = root.SystemCode
 	}
 	m.mu.Lock()
 	i.failure = err.Error()
@@ -553,7 +555,8 @@ func (m *Manager) failure(i *item, err error, requestID, operation, phase string
 	m.mu.Unlock()
 	if m.logs != nil {
 		id := text(i.manifest, "id")
-		d := observability.Failed("Plugin operation failed", operation, err.Error(), nil)
+		root.Detail = startupDiagnosticDetail(original)
+		d := &observability.Diagnostic{Summary: "Plugin operation failed", Operation: operation, Status: "failed", Failure: root}
 		if failure != nil {
 			d.Failure.SystemCode, d.Failure.HTTPStatus = failure.SystemCode, failure.HTTPStatus
 		}

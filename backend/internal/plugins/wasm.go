@@ -62,7 +62,7 @@ type CompiledGuest struct {
 func (h *WASMHost) Compile(ctx context.Context, artifact []byte) (*CompiledGuest, error) {
 	code, err := h.runtime.CompileModule(ctx, artifact)
 	if err != nil {
-		return nil, err
+		return nil, wasmFailure("compile", err)
 	}
 	return &CompiledGuest{host: h, code: code}, nil
 }
@@ -135,10 +135,12 @@ func (h *WASMHost) enable(ctx context.Context, id string, artifact []byte, borro
 		code := borrowed
 		if code == nil {
 			instance.compiled, instance.err = h.runtime.CompileModule(loading, artifact)
+			instance.err = wasmFailure("compile", instance.err)
 			code = instance.compiled
 		}
 		if instance.err == nil {
 			instance.module, instance.err = h.runtime.InstantiateModule(loading, code, wazero.NewModuleConfig().WithName(id).WithStartFunctions("_initialize"))
+			instance.err = wasmFailure("instantiate", instance.err)
 		}
 		if instance.err == nil {
 			signatures := map[string]struct{ params, results []api.ValueType }{
@@ -147,17 +149,17 @@ func (h *WASMHost) enable(ctx context.Context, id string, artifact []byte, borro
 				"plugin_call": {[]api.ValueType{api.ValueTypeI32, api.ValueTypeI32}, []api.ValueType{api.ValueTypeI64}},
 			}
 			if instance.module.Memory() == nil {
-				instance.err = errors.New("plugin ABI memory missing")
+				instance.err = wasmFailure("validate ABI", errors.New("plugin ABI memory missing"))
 			}
 			for name, want := range signatures {
 				fn := instance.module.ExportedFunction(name)
 				if fn == nil {
-					instance.err = fmt.Errorf("plugin ABI export missing: %s", name)
+					instance.err = wasmFailure("validate ABI", fmt.Errorf("plugin ABI export missing: %s", name))
 					break
 				}
 				got := fn.Definition()
 				if !sameTypes(got.ParamTypes(), want.params) || !sameTypes(got.ResultTypes(), want.results) {
-					instance.err = fmt.Errorf("plugin ABI signature invalid: %s", name)
+					instance.err = wasmFailure("validate ABI", fmt.Errorf("plugin ABI signature invalid: %s", name))
 					break
 				}
 			}
@@ -280,7 +282,7 @@ func (h *WASMHost) callInstance(ctx context.Context, id string, expected *wasmIn
 		// and a failing cleanup must not turn a cancelled call into success.
 		for i := len(allocations) - 1; i >= 0; i-- {
 			_, err := instance.module.ExportedFunction("free").Call(callContext, uint64(allocations[i]))
-			resultErr = errors.Join(resultErr, err)
+			resultErr = errors.Join(resultErr, wasmFailure("free", err))
 		}
 		resultErr = errors.Join(resultErr, callContext.Err())
 		if instance.stopped.Err() != nil {
@@ -292,22 +294,22 @@ func (h *WASMHost) callInstance(ctx context.Context, id string, expected *wasmIn
 	}()
 	allocated, err := instance.module.ExportedFunction("alloc").Call(callContext, uint64(len(input)))
 	if err != nil {
-		return nil, err
+		return nil, wasmFailure("alloc", err)
 	}
 	ptr := uint32(allocated[0])
 	allocations = append(allocations, ptr)
 	if !instance.module.Memory().Write(ptr, input) {
-		return nil, errors.New("plugin_input_memory_invalid")
+		return nil, wasmFailure("write input", errors.New("plugin_input_memory_invalid"))
 	}
 	response, err := instance.module.ExportedFunction("plugin_call").Call(callContext, uint64(ptr), uint64(len(input)))
 	if err != nil {
-		return nil, err
+		return nil, wasmFailure("plugin_call", err)
 	}
 	outPtr, outLen := uint32(response[0]>>32), uint32(response[0])
 	allocations = append(allocations, outPtr)
 	memory, ok := instance.module.Memory().Read(outPtr, outLen)
 	if !ok {
-		return nil, errors.New("plugin_output_memory_invalid")
+		return nil, wasmFailure("read output", errors.New("plugin_output_memory_invalid"))
 	}
 	return append([]byte(nil), memory...), nil
 }

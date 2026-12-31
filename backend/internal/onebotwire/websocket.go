@@ -168,10 +168,14 @@ func (w *WS) open(ctx context.Context) error {
 		}
 		headers.Set("Authorization", token)
 	}
-	socket, _, err := websocket.Dial(call, u.Href(false), &websocket.DialOptions{HTTPClient: &http.Client{Transport: transport, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}, HTTPHeader: headers, CompressionMode: websocket.CompressionContextTakeover, CompressionThreshold: 1})
+	socket, response, err := websocket.Dial(call, u.Href(false), &websocket.DialOptions{HTTPClient: &http.Client{Transport: transport, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}, HTTPHeader: headers, CompressionMode: websocket.CompressionContextTakeover, CompressionThreshold: 1})
 	if err != nil {
 		w.scheduleReconnect()
-		return Failure("connection_failed", false)
+		failure := &Error{Code: "connection_failed", cause: err}
+		if response != nil {
+			failure.HTTPStatus = response.StatusCode
+		}
+		return failure
 	}
 	socket.SetReadLimit(wsFrameBytes)
 	w.mu.Lock()
@@ -260,6 +264,7 @@ func (w *WS) readLoop(socket *websocket.Conn) {
 	// One FIFO consumer for this exact connection. The reader remains free
 	// to settle echoes while ingress runs plugin code or waits on storage.
 	queue := newIngress()
+	var readCause error
 	go queue.run(w)
 	defer func() {
 		socket.CloseNow()
@@ -276,7 +281,7 @@ func (w *WS) readLoop(socket *websocket.Conn) {
 		for echo, p := range w.pending {
 			if p.socket == socket {
 				delete(w.pending, echo)
-				p.result <- wsResult{err: Failure("connection_closed", p.transmitted)}
+				p.result <- wsResult{err: &Error{Code: "connection_closed", Transmitted: p.transmitted, cause: readCause}}
 			}
 		}
 		w.mu.Unlock()
@@ -296,6 +301,7 @@ func (w *WS) readLoop(socket *websocket.Conn) {
 	for {
 		kind, raw, err := socket.Read(w.life)
 		if err != nil {
+			readCause = err
 			var closeError websocket.CloseError
 			invalidCloseText := errors.As(err, &closeError) && !utf8.ValidString(closeError.Reason)
 			if websocket.CloseStatus(err) == -1 || invalidCloseText || errors.Is(err, websocket.ErrMessageTooBig) {
@@ -474,7 +480,7 @@ func (w *WS) actionPrepared(ctx context.Context, name string, params *jsjson.Obj
 			w.mu.Lock()
 			if w.pending[echo] == pending {
 				delete(w.pending, echo)
-				pending.result <- wsResult{err: Failure("socket_send_failed", true)}
+				pending.result <- wsResult{err: &Error{Code: "socket_send_failed", Transmitted: true, cause: err}}
 			}
 			w.mu.Unlock()
 		}

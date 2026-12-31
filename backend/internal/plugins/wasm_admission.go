@@ -90,7 +90,7 @@ func (h *WASMHost) callInstanceAdmitted(wait, ctx context.Context, id string, ex
 		// and a failing cleanup must not turn a cancelled call into success.
 		for i := len(allocations) - 1; i >= 0; i-- {
 			_, err := instance.module.ExportedFunction("free").Call(callContext, uint64(allocations[i]))
-			resultErr = errors.Join(resultErr, err)
+			resultErr = errors.Join(resultErr, wasmFailure("free", err))
 		}
 		resultErr = errors.Join(resultErr, callContext.Err())
 		if instance.stopped.Err() != nil {
@@ -102,22 +102,22 @@ func (h *WASMHost) callInstanceAdmitted(wait, ctx context.Context, id string, ex
 	}()
 	allocated, err := instance.module.ExportedFunction("alloc").Call(callContext, uint64(len(input)))
 	if err != nil {
-		return nil, err
+		return nil, wasmFailure("alloc", err)
 	}
 	ptr := uint32(allocated[0])
 	allocations = append(allocations, ptr)
 	if !instance.module.Memory().Write(ptr, input) {
-		return nil, errors.New("plugin_input_memory_invalid")
+		return nil, wasmFailure("write input", errors.New("plugin_input_memory_invalid"))
 	}
 	response, err := instance.module.ExportedFunction("plugin_call").Call(callContext, uint64(ptr), uint64(len(input)))
 	if err != nil {
-		return nil, err
+		return nil, wasmFailure("plugin_call", err)
 	}
 	outPtr, outLen := uint32(response[0]>>32), uint32(response[0])
 	allocations = append(allocations, outPtr)
 	memory, ok := instance.module.Memory().Read(outPtr, outLen)
 	if !ok {
-		return nil, errors.New("plugin_output_memory_invalid")
+		return nil, wasmFailure("read output", errors.New("plugin_output_memory_invalid"))
 	}
 	return append([]byte(nil), memory...), nil
 }

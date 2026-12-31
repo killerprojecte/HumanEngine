@@ -31,6 +31,7 @@ type NetworkDetails struct {
 	HTTPStatus int    `json:"httpStatus,omitempty"`
 }
 type StartupError struct {
+	cause     error
 	reported  bool
 	Code      string `json:"error"`
 	RequestID string `json:"requestId,omitempty"`
@@ -38,6 +39,14 @@ type StartupError struct {
 }
 
 func (e *StartupError) Error() string { return e.Code }
+func (e *StartupError) Unwrap() error { return e.cause }
+
+// NewStartupErrorWithCause keeps internal diagnostics while retaining the public error contract.
+func NewStartupErrorWithCause(code string, details map[string]any, cause error) *StartupError {
+	e := NewStartupError(code, details)
+	e.cause = cause
+	return e
+}
 func NewStartupError(code string, details map[string]any) *StartupError {
 	if !startupCodes[code] {
 		code = "plugin_setup_failed"
@@ -88,6 +97,7 @@ var startupCodes = map[string]bool{
 	"account_mismatch":                 true,
 	"connection_failed":                true,
 	"connection_closed":                true,
+	"socket_send_failed":               true,
 	"request_timeout":                  true,
 	"request_cancelled":                true,
 	"adapter_not_connected":            true,

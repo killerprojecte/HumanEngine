@@ -202,6 +202,15 @@ func testExternalSnowRedBag(t *testing.T, binary, transport string, supported, r
 		switch {
 		case offered("participation__decide"):
 			decisions.Add(1)
+			hint := false
+			for _, m := range req.Messages {
+				if m.Role == "system" && strings.Contains(m.Content, "consider claiming it, choose reply") {
+					hint = true
+				}
+			}
+			if hint != supported {
+				t.Errorf("wrong red bag decision hint: got %t, want %t", hint, supported)
+			}
 			target := ""
 			for _, m := range user.Messages {
 				for _, p := range m.Parts {

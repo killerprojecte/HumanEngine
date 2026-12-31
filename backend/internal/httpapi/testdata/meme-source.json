@@ -30,7 +30,7 @@
   },
   "node": "v24.22.1",
   "sourceHashes": {
-    "src/admin.ts": "834fb166e1917531c0952f2c516e1388dfb472b0f7aad07cab5346b43af11257",
+    "src/admin.ts": "7b7a66d1e27fce213739af306b562194b5de6c6e7af738a269d977fb84375ad9",
     "src/api.ts": "98d51191f3508cf32c29098a641891d1a55772c3b93a9e6edcf676f86f933321",
     "src/memes.ts": "cf477ac3f57827e77cc13b33aa9a177d5afa450abce3e84ba4c99fae25bf0756",
     "src/memory/read/model-read-policy.ts": "82da719b296faefb9cc6386c70d7b6f344e3c5577da75acce03b8e12d7ec23f8",

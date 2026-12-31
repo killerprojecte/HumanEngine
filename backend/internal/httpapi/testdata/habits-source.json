@@ -3,7 +3,7 @@
   "node": "v24.22.1",
   "sourceHashes": {
     "src/api.ts": "98d51191f3508cf32c29098a641891d1a55772c3b93a9e6edcf676f86f933321",
-    "src/admin.ts": "834fb166e1917531c0952f2c516e1388dfb472b0f7aad07cab5346b43af11257",
+    "src/admin.ts": "7b7a66d1e27fce213739af306b562194b5de6c6e7af738a269d977fb84375ad9",
     "src/habits.ts": "2f86453bfbbbb7be2afa8227bb9676a7649902265c34cd5cb4d4f841cd7d62fd",
     "src/memory/recovery/ledger.ts": "4c1a5f6cb400f5bbe636962e3bc332802f58998b291d6a5a05eb21685a6c1192",
     "node_modules/hono/dist/utils/url.js": "dfee0733103e376ecc92370d0faf70e4d202adcaa59d151021bce4f2c6319f65",

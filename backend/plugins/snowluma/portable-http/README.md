@@ -47,3 +47,7 @@ The package owns login-response checking and OneBot event, action and ACK
 projection. HumanEngine supplies the versioned OneBot transport,
 scoped credentials, runtime registrations and durable message/recall ownership.
 No SnowLuma implementation package is linked into the unbundled Go host.
+
+### Optional incoming red bags
+
+OneBot `redbag` segments are retained as structured message parts containing only display text. The adapter discovers the optional `grab_red_bag` action on the first incoming red bag by sending an empty, invalid request. Only the known validation response enables `redbag.claim`; unsupported or unavailable endpoints retain ordinary functionality without exposing the tool. WebSocket reconnects re-probe on the next incoming red bag. HTTP installations can re-enable the plugin to retry discovery. The model selects a scoped live message ID; no wallet metadata, raw target overrides, payment orders, password-list actions, or wallet agreement changes are exposed. Claim attempts are reserved once per installation lifetime; a missing response is not a confirmed claim.

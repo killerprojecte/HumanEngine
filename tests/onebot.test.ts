@@ -262,3 +262,47 @@ test('Generic profile does not claim SnowLuma history extensions; wrong account 
     await server.close()
   }
 })
+
+test('red bag message projection retains only display metadata and is not an outgoing part', async () => {
+  const messages: Message[] = []
+  const server = await fixture(() => {})
+  const adapter = new OneBotAdapter(
+    { id: 'snow', accountId: '42', url: server.url, credentialEnv: '' },
+    { onMessage: (message) => messages.push(message) },
+  )
+  try {
+    await adapter.connect()
+    server.sockets[0]!.send(
+      JSON.stringify(
+        event(81, {
+          message: [
+            { type: 'text', data: { text: 'A gift' } },
+            {
+              type: 'redbag',
+              data: {
+                title: 'Synthetic red bag wish',
+                authkey: 'private-wallet-auth',
+                pc_body: 'private-wallet-body',
+                pb_reserve: 'private-wallet-reserve',
+              },
+            },
+          ],
+        }),
+      ),
+    )
+    await pause()
+    assert.deepEqual(messages[0]?.parts, [
+      { type: 'text', text: 'A gift' },
+      { type: 'redbag', description: 'Synthetic red bag wish' },
+    ])
+    const before = server.requests.length
+    const result = await adapter.send(adapter.scene('group', '9'), {
+      parts: [{ type: 'redbag', description: 'Not an outgoing part' }],
+    })
+    assert.equal(result.status, 'failed')
+    assert.equal(server.requests.length, before)
+  } finally {
+    adapter.dispose()
+    await server.close()
+  }
+})

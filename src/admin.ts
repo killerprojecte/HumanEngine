@@ -60,7 +60,7 @@ const errors = {
   503: json(ErrorSchema, 'Service unavailable'),
 }
 const Part = z.object({
-  type: z.enum(['text', 'mention', 'media', 'unsupported']),
+  type: z.enum(['text', 'mention', 'media', 'unsupported', 'redbag']),
   text: z.string().optional(),
   userId: z.string().optional(),
   assetId: z.string().optional(),

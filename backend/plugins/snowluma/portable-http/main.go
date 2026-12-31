@@ -67,11 +67,19 @@ func invoke(raw []byte) any {
 	in := obj(get(q, "input"))
 	switch str(q, "operation") {
 	case "adapterProtocol":
-		return map[string]any{"wire": "onebot11-forward-1", "groupNames": true, "privateNames": true, "senderNames": true}
+		return map[string]any{"wire": "onebot11-forward-1", "groupNames": true, "privateNames": true, "senderNames": true, "redBags": true}
 	case "adapterGroupName":
 		return sceneName(in, "group", "group_id", "group_name")
 	case "adapterPrivateName":
 		return sceneName(in, "peer", "user_id", "nickname")
+	case "adapterRedBagProbe":
+		return redBagProbe()
+	case "adapterRedBagProbeResult":
+		return redBagProbeResult(obj(get(in, "response")))
+	case "adapterRedBagClaim":
+		return redBagClaim(in)
+	case "adapterRedBagReceipt":
+		return redBagReceipt(in)
 	case "adapterLogin":
 		account := str(in, "account")
 		response := obj(get(in, "response"))
@@ -175,7 +183,7 @@ func normalizedMessage(adapter, account string, event *jsjson.Object, origin, me
 	for i, value := range parts {
 		part := obj(value)
 		switch str(part, "type") {
-		case "text", "unsupported":
+		case "text", "unsupported", "redbag":
 			continue
 		case "mention":
 			target, err := snow.PlatformUser(adapter, account, get(part, "userId"))

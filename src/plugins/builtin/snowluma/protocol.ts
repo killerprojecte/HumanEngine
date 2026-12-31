@@ -16,6 +16,7 @@ export type MessagePart =
   | { type: 'mention'; userId: string }
   | { type: 'media'; assetId: string; mediaType: string }
   | { type: 'unsupported'; description: string }
+  | { type: 'redbag'; description: string }
 export interface Message {
   id: string
   sceneId: string

@@ -81,7 +81,9 @@ const messagePreview = (message?: Message) =>
               ? part.text
               : part.type === 'mention'
                 ? t('cwMention')
-                : t('media'),
+                : part.type === 'redbag'
+                  ? '🧧 ' + (part.description ?? '')
+                  : t('media'),
           )
           .join(' ')
 const filteredScenes = computed(() =>
@@ -878,7 +880,9 @@ onBeforeUnmount(() => {
                           "
                           :media-url="part.mediaUrl"
                           :media-kind="part.mediaKind"
-                        /><span v-else class="text-muted break-words"
+                        /><span v-else-if="part.type === 'redbag'" class="break-words"
+                          >🧧 {{ part.description }}</span
+                        ><span v-else class="text-muted break-words"
                           >[{{ t(mediaLabelKey(part)) }}]</span
                         ></template
                       ></template

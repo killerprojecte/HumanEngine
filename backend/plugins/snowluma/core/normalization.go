@@ -326,6 +326,16 @@ func Normalize(adapter, account string, event *jsjson.Object, origin, receivedAt
 				return nil, nil, err
 			}
 			parts = append(parts, image...)
+		case sameString(segmentType, "redbag"):
+			// Wallet authentication and raw claim parameters never leave the adapter.
+			wishing := textProperty(data, "title")
+			if wishing == "" {
+				wishing = textProperty(data, "notice")
+			}
+			if wishing == "" {
+				wishing = "QQ red bag"
+			}
+			parts = append(parts, makeObject("type", "redbag", "description", wishing))
 		case sameString(segmentType, "face"):
 			part, err := facePart(data)
 			if err != nil {

@@ -1,0 +1,361 @@
+//go:build linux && sqlite_fts5 && humanengine_icu
+
+package main
+
+import (
+	"bytes"
+	"context"
+	"crypto/hmac"
+	"crypto/sha1"
+	"encoding/base64"
+	"encoding/json"
+	"fmt"
+	"net"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"sync/atomic"
+	"syscall"
+	"testing"
+	"time"
+
+	"github.com/coder/websocket"
+)
+
+func TestRuntimePreviewExternalSnowRedBag(t *testing.T) {
+	// Test the actual production-profile binary, as the existing SnowLuma
+	// launcher gate does; "-race" instruments the test harness, not guest JIT.
+	binary := filepath.Join(t.TempDir(), "humanengine")
+	build := exec.CommandContext(t.Context(), "go", "build", "-tags=sqlite_fts5,humanengine_icu", "-o", binary, ".")
+	if out, err := build.CombinedOutput(); err != nil {
+		t.Fatalf("build actual runtime: %v %s", err, out)
+	}
+	for _, tc := range []struct {
+		transport        string
+		supported, reply bool
+	}{
+		{"http", true, true}, {"websocket", true, false},
+		{"http", false, false}, {"websocket", false, false},
+	} {
+		t.Run(fmt.Sprintf("%s_supported_%t", tc.transport, tc.supported), func(t *testing.T) {
+			testExternalSnowRedBag(t, binary, tc.transport, tc.supported, tc.reply)
+		})
+	}
+}
+
+func testExternalSnowRedBag(t *testing.T, binary, transport string, supported, reply bool) {
+	ctx, cancel := context.WithTimeout(t.Context(), 2*time.Minute)
+	defer cancel()
+	args := launcherArgs(t)
+	var root string
+	for i, arg := range args {
+		if arg == "--plugin-root" {
+			root = args[i+1]
+		}
+	}
+	build := exec.CommandContext(ctx, "make", "wasm-snowluma-http-preview", "SNOW_HTTP_PACKAGE_DIR="+root)
+	build.Dir = "../.."
+	if out, err := build.CombinedOutput(); err != nil {
+		t.Fatalf("build portable plugin: %v %s", err, out)
+	}
+	const token = "synthetic-redbag-token"
+	const eventToken = "synthetic-redbag-event"
+	const group = "812"
+	const msg = "801"
+	const wish = "Synthetic red bag wish"
+	var probes, claims, sends, decisions, plans, dialogues atomic.Int32
+	var accepted atomic.Bool
+	socketReady := make(chan *websocket.Conn, 1)
+	wireResponse := func(action string, params map[string]any) map[string]any {
+		data := map[string]any{}
+		result := map[string]any{"status": "ok", "retcode": 0, "data": data}
+		switch action {
+		case "get_login_info":
+			data["user_id"] = 42
+		case "get_group_info":
+			data["group_id"] = 812
+			data["group_name"] = "Synthetic group"
+		case "get_stranger_info":
+			data["user_id"] = 7
+			data["nickname"] = "Synthetic sender"
+		case "grab_red_bag":
+			if len(params) == 0 {
+				probes.Add(1)
+				if supported {
+					return map[string]any{"status": "failed", "retcode": 1400, "data": nil, "message": "Invalid param message_id: expected message_id or pc_body"}
+				}
+				return map[string]any{"status": "failed", "retcode": 1404, "data": nil, "message": "Unknown action"}
+			}
+			claims.Add(1)
+			if !supported || len(params) != 2 || params["message_id"] != float64(801) || params["auto_accept_agreement"] != false {
+				t.Errorf("unexpected or unsafe wallet claim: %+v", params)
+				return map[string]any{"status": "failed", "retcode": 1400}
+			}
+			data["result"] = 0
+			data["received"] = map[string]any{"recv_uin": "42", "amount": "12", "uid": "private-wallet-receipt"}
+			accepted.Store(true)
+		case "send_group_msg":
+			sends.Add(1)
+			if !reply || !accepted.Load() {
+				t.Error("unexpected chat send")
+			}
+			data["message_id"] = 802
+		default:
+			// Profile reads may vary by the source fixture; no wallet action may be sent other than grab.
+			if strings.Contains(action, "red_bag") {
+				t.Errorf("unexpected wallet operation %s", action)
+			}
+			return map[string]any{"status": "failed", "retcode": 1404}
+		}
+		return result
+	}
+	peer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Authorization") != "Bearer "+token {
+			http.Error(w, "auth", 401)
+			return
+		}
+		if transport == "http" {
+			var params map[string]any
+			if json.NewDecoder(r.Body).Decode(&params) != nil {
+				http.Error(w, "bad action", 400)
+				return
+			}
+			_ = json.NewEncoder(w).Encode(wireResponse(strings.TrimPrefix(r.URL.Path, "/"), params))
+			return
+		}
+		socket, err := websocket.Accept(w, r, nil)
+		if err != nil {
+			return
+		}
+		defer socket.CloseNow()
+		select {
+		case socketReady <- socket:
+		case <-ctx.Done():
+			return
+		}
+		for {
+			_, raw, err := socket.Read(ctx)
+			if err != nil {
+				return
+			}
+			var req struct {
+				Action string
+				Params map[string]any
+				Echo   string
+			}
+			if json.Unmarshal(raw, &req) != nil {
+				t.Error("invalid WS request")
+				return
+			}
+			response := wireResponse(req.Action, req.Params)
+			response["echo"] = req.Echo
+			out, _ := json.Marshal(response)
+			if socket.Write(ctx, websocket.MessageText, out) != nil {
+				return
+			}
+		}
+	}))
+	defer peer.Close()
+	model := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var req struct {
+			Messages []struct{ Role, Content string }
+			Tools    []struct{ Function struct{ Name string } }
+		}
+		if json.NewDecoder(r.Body).Decode(&req) != nil {
+			http.Error(w, "bad model request", 400)
+			return
+		}
+		var user struct {
+			Messages []struct {
+				ID    string
+				Parts []struct{ Type, Description string }
+			}
+			PlanContract   struct{ TargetMessageIDs, ContextMessageIDs []string }
+			ActionTools    []struct{ Name string }
+			ActionReceipts []struct{ ToolName, Status, AmountFen string }
+		}
+		var payload string
+		for _, m := range req.Messages {
+			if m.Role == "user" {
+				payload += m.Content + "\n"
+				_ = json.Unmarshal([]byte(m.Content), &user)
+			}
+		}
+		for _, marker := range []string{"private-wallet-auth", "private-wallet-body", "private-wallet-reserve", "private-wallet-receipt", "send_red_bag", "get_red_bag_password_list"} {
+			if strings.Contains(payload, marker) {
+				t.Errorf("private or prohibited payload reached model: %s", marker)
+			}
+		}
+		offered := func(name string) bool {
+			for _, tool := range req.Tools {
+				if tool.Function.Name == name {
+					return true
+				}
+			}
+			return false
+		}
+		name := ""
+		var arguments any
+		switch {
+		case offered("participation__decide"):
+			decisions.Add(1)
+			target := ""
+			for _, m := range user.Messages {
+				for _, p := range m.Parts {
+					if p.Type == "redbag" && p.Description == wish {
+						target = m.ID
+					}
+				}
+			}
+			if target == "" {
+				t.Errorf("model did not receive structured red bag: %s", payload)
+				http.Error(w, "missing redbag", 400)
+				return
+			}
+			name = "participation__decide"
+			arguments = map[string]any{"action": "reply", "reasonCode": "synthetic red bag", "targetMessageIds": []string{target}}
+		case offered("reply__plan"):
+			plans.Add(1)
+			available := false
+			for _, tool := range user.ActionTools {
+				if tool.Name == "redbag.claim" {
+					available = true
+				}
+			}
+			if available != supported {
+				t.Errorf("wrong claim capability: got %t, want %t; %s", available, supported, payload)
+				http.Error(w, "wrong capability", 400)
+				return
+			}
+			name = "reply__plan"
+			actions := []any{}
+			if supported {
+				actions = append(actions, map[string]any{"toolName": "redbag.claim", "arguments": map[string]any{"messageId": user.PlanContract.TargetMessageIDs[0]}})
+			}
+			choice := "noReply"
+			if reply {
+				choice = "reply"
+			}
+			arguments = map[string]any{"action": choice, "deliveryTool": "messages.send", "targetMessageIds": user.PlanContract.TargetMessageIDs, "contextMessageIds": user.PlanContract.ContextMessageIDs, "strategy": "Claim the synthetic red bag when capability is available.", "constraints": []any{}, "facts": []any{}, "assets": []any{}, "emoji": []any{}, "actions": actions}
+		case offered("messages__send"):
+			dialogues.Add(1)
+			ok := false
+			for _, receipt := range user.ActionReceipts {
+				if receipt.ToolName == "redbag.claim" && receipt.Status == "claimed" && receipt.AmountFen == "12" {
+					ok = true
+				}
+			}
+			if !reply || !ok {
+				t.Errorf("incorrect claim receipt: %s", payload)
+				http.Error(w, "missing receipt", 400)
+				return
+			}
+			name = "messages__send"
+			arguments = map[string]any{"operationId": "redbag-reply", "segments": []any{map[string]any{"parts": []any{map[string]any{"type": "text", "text": "Synthetic thanks"}}}}}
+		default:
+			http.Error(w, "unexpected model call", 400)
+			return
+		}
+		raw, _ := json.Marshal(arguments)
+		w.Header().Set("Content-Type", "application/json")
+		fmt.Fprintf(w, `{"choices":[{"finish_reason":"tool_calls","message":{"role":"assistant","tool_calls":[{"id":%q,"type":"function","function":{"name":%q,"arguments":%q}}]}}]}`, name, name, raw)
+	}))
+	defer model.Close()
+	proc, logs, done := runtimeCommandWithPlugin(t, args, "snowluma-http.v2.json", binary)
+	addr := runtimeAddress(t, logs, done)
+	defer func() { _ = proc.Process.Signal(syscall.SIGTERM); waitCommandExit(t, logs, done) }()
+	t.Cleanup(func() {
+		if t.Failed() {
+			l := logs.snapshot()
+			if len(l) > 10000 {
+				l = l[len(l)-10000:]
+			}
+			t.Log(l)
+		}
+	})
+	var settings map[string]json.RawMessage
+	if err := json.Unmarshal(commandRequest(t, addr, "GET", "/api/settings", nil, 200), &settings); err != nil {
+		t.Fatal(err)
+	}
+	settings["promptContextWindowEnabled"] = json.RawMessage("true")
+	settings["debounceMs"] = json.RawMessage("0")
+	settings["groupTurnCooldownMs"] = json.RawMessage("0")
+	sraw, _ := json.Marshal(settings)
+	commandRequest(t, addr, "PUT", "/api/settings", sraw, 200)
+	models := fmt.Sprintf(`{"providers":[{"id":"redbag","name":"Synthetic","protocol":"openai-chat","baseUrl":%q,"retryCount":0,"timeoutMs":5000}],"models":[{"id":"redbag","displayName":"Fixture","providerId":"redbag","apiModelName":"redbag-fixture","capabilities":["text","tools"]}],"routes":[{"role":"planner","orderedModelIds":["redbag"],"timeoutMs":7000},{"role":"replyer","orderedModelIds":["redbag"],"timeoutMs":7000}]}`, model.URL+"/v1")
+	commandRequest(t, addr, "PUT", "/api/models", []byte(models), 200)
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	port := listener.Addr().(*net.TCPAddr).Port
+	_ = listener.Close()
+	endpoint := peer.URL
+	if transport == "websocket" {
+		endpoint = "ws" + strings.TrimPrefix(endpoint, "http")
+	}
+	config, _ := json.Marshal(map[string]any{"transport": transport, "url": endpoint, "accountId": "42", "eventPort": port, "token": token, "eventToken": eventToken})
+	commandRequest(t, addr, "PUT", "/api/plugins/snowluma/config", config, 200)
+	enableCtx, stopEnable := context.WithTimeout(ctx, 30*time.Second)
+	commandRequestContext(t, enableCtx, addr, "PUT", "/api/plugins/snowluma/enabled", []byte(`{"enabled":true}`), 200)
+	stopEnable()
+	encode := func(s string) string { return base64.RawURLEncoding.EncodeToString([]byte(s)) }
+	scene := snowLaneScene(group, encode)
+	scenePath := "/api/scenes/" + url.PathEscape(scene)
+	sceneConfig := fmt.Sprintf(`{"id":%q,"adapterId":"snowluma","accountId":"42","platformSceneId":%q,"kind":"group","name":"Red bag fixture","participationEnabled":true,"learningEnabled":false,"proactiveEnabled":false}`, scene, group)
+	commandRequest(t, addr, "PUT", scenePath, []byte(sceneConfig), 200)
+	raw := []byte(fmt.Sprintf(`{"post_type":"message","message_type":"group","self_id":42,"group_id":%s,"user_id":7,"message_id":%s,"time":%d,"message":[{"type":"redbag","data":{"title":%q,"authkey":"private-wallet-auth","pc_body":"private-wallet-body","pb_reserve":"private-wallet-reserve"}}]}`, group, msg, time.Now().Unix(), wish))
+	if transport == "http" {
+		mac := hmac.New(sha1.New, []byte(eventToken))
+		_, _ = mac.Write(raw)
+		request, err := http.NewRequestWithContext(ctx, "POST", fmt.Sprintf("http://127.0.0.1:%d/onebot/events", port), bytes.NewReader(raw))
+		if err != nil {
+			t.Fatal(err)
+		}
+		request.Header.Set("Content-Type", "application/json")
+		request.Header.Set("X-Self-ID", "42")
+		request.Header.Set("X-Signature", fmt.Sprintf("sha1=%x", mac.Sum(nil)))
+		res, err := http.DefaultClient.Do(request)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_ = res.Body.Close()
+		if res.StatusCode != 204 {
+			t.Fatalf("event response: %d", res.StatusCode)
+		}
+	} else {
+		select {
+		case socket := <-socketReady:
+			if err := socket.Write(ctx, websocket.MessageText, raw); err != nil {
+				t.Fatal(err)
+			}
+		case <-ctx.Done():
+			t.Fatal("missing socket")
+		}
+	}
+	wantClaims, wantSends := int32(0), int32(0)
+	if supported {
+		wantClaims = 1
+	}
+	if reply {
+		wantSends = 1
+	}
+	for until := time.Now().Add(10 * time.Second); ; time.Sleep(30 * time.Millisecond) {
+		if plans.Load() > 0 && claims.Load() == wantClaims && sends.Load() == wantSends {
+			break
+		}
+		if time.Now().After(until) {
+			t.Fatalf("wrong redbag progress decisions/plans/probes/claims/sends %d/%d/%d/%d/%d", decisions.Load(), plans.Load(), probes.Load(), claims.Load(), sends.Load())
+		}
+	}
+	history := commandRequest(t, addr, "GET", scenePath+"/history?source=local", nil, 200)
+	if !bytes.Contains(history, []byte(wish)) || !bytes.Contains(history, []byte(`"type":"redbag"`)) || bytes.Contains(history, []byte("private-wallet-")) {
+		t.Fatalf("bad history: %s", history)
+	}
+	if probes.Load() != 1 || claims.Load() != wantClaims || sends.Load() != wantSends || dialogues.Load() != wantSends {
+		t.Fatalf("unexpected probe/claim/send/dialogue count: %d %d %d %d", probes.Load(), claims.Load(), sends.Load(), dialogues.Load())
+	}
+}

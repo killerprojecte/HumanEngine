@@ -216,5 +216,12 @@ func (r *Runtime) decisionMessages(t *turn, p *replyplan.ContextProjection, rece
 	}
 	user := obj("role", "user", "content", text)
 	r.layout(user, "messages", cfg, ticket)
-	return []*Object{obj("role", "system", "content", cfg.Persona+"\n"+manual+"\n"+prompt("decision")), user}, nil
+	instructions := prompt("decision")
+	for _, e := range r.exts() {
+		if toolNamed(extensionTools(e, t.context), "redbag.claim") != nil {
+			instructions += "\nA real incoming redbag part can be considered for redbag.claim during planning. If you want to consider claiming it, choose reply to proceed to the plan; the plan may still choose noReply and claim without sending chat text."
+			break
+		}
+	}
+	return []*Object{obj("role", "system", "content", cfg.Persona+"\n"+manual+"\n"+instructions), user}, nil
 }

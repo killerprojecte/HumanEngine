@@ -46,34 +46,37 @@ type httpProfile struct {
 type guestCall func(context.Context, context.Context, []byte) ([]byte, error)
 
 type sourcePorts struct {
-	ingest     func(context.Context, *botruntime.Adapter, dispatch.SceneRef, *jsjson.Object) error
-	recall     func(context.Context, dispatch.SceneRef, string) error
-	stopped    func(string) error
-	original   func(context.Context, string, string) (memeservice.Original, error)
-	senderName func(context.Context, dispatch.SceneRef, string, string, func(context.Context) (string, error)) (bool, error)
-	sceneName  func(context.Context, dispatch.SceneRef, func(context.Context) (string, error)) (bool, error)
+	ingest            func(context.Context, *botruntime.Adapter, dispatch.SceneRef, *jsjson.Object) error
+	recall            func(context.Context, dispatch.SceneRef, string) error
+	stopped           func(string) error
+	original          func(context.Context, string, string) (memeservice.Original, error)
+	senderName        func(context.Context, dispatch.SceneRef, string, string, func(context.Context) (string, error)) (bool, error)
+	sceneName         func(context.Context, dispatch.SceneRef, func(context.Context) (string, error)) (bool, error)
+	registerExtension func(*botruntime.Extension) func()
 }
 
 type httpSession struct {
-	profile     httpProfile
-	call        guestCall
-	source      sourcePorts
-	life        context.Context
-	cancel      context.CancelFunc
-	lease       *botruntime.AdapterRegistration
-	client      *http.Client
-	ws          *onebotwire.WS
-	encoder     *outboundmedia.Encoder
-	publicImage *publicimage.Reader
-	server      http.Server
-	listener    net.Listener
-	adapter     botruntime.Adapter
-	work        quiescence.Group
-	stop        sync.Once
-	served      chan struct{}
-	done        chan struct{}
-	closeErr    error
-	profiles    profileLookups
+	profile               httpProfile
+	call                  guestCall
+	source                sourcePorts
+	life                  context.Context
+	cancel                context.CancelFunc
+	lease                 *botruntime.AdapterRegistration
+	client                *http.Client
+	ws                    *onebotwire.WS
+	encoder               *outboundmedia.Encoder
+	publicImage           *publicimage.Reader
+	server                http.Server
+	listener              net.Listener
+	adapter               botruntime.Adapter
+	work                  quiescence.Group
+	stop                  sync.Once
+	served                chan struct{}
+	done                  chan struct{}
+	closeErr              error
+	profiles              profileLookups
+	redBags               *redBagSession
+	removeRedBagExtension func()
 }
 
 func openHTTP(ctx, life context.Context, owner *botruntime.AdapterOwner, profile httpProfile, call guestCall, source sourcePorts) (*httpSession, error) {
@@ -85,6 +88,9 @@ func openHTTP(ctx, life context.Context, owner *botruntime.AdapterOwner, profile
 	s := &httpSession{
 		profile: profile, call: call, source: source, life: bound, cancel: cancel,
 		lease: lease, done: make(chan struct{}),
+	}
+	if profile.redBags && source.registerExtension != nil {
+		s.redBags = newRedBagSession()
 	}
 	var published chan struct{}
 	if p := profile.onebotHTTP; p != nil && p.websocket {
@@ -168,6 +174,9 @@ func openHTTP(ctx, life context.Context, owner *botruntime.AdapterOwner, profile
 			return nil, err
 		}
 	}
+	if s.redBags != nil {
+		s.removeRedBagExtension = source.registerExtension(s.redBagExtension())
+	}
 	if err := lease.Publish(&s.adapter); err != nil {
 		s.closeUnpublished()
 		return nil, err
@@ -188,6 +197,9 @@ func openHTTP(ctx, life context.Context, owner *botruntime.AdapterOwner, profile
 
 func (s *httpSession) closeUnpublished() {
 	s.cancel()
+	if s.removeRedBagExtension != nil {
+		s.removeRedBagExtension()
+	}
 	if s.ws != nil {
 		_ = s.ws.CloseAndWait(context.Background())
 	} else {
@@ -203,6 +215,9 @@ func (s *httpSession) closeUnpublished() {
 func (s *httpSession) Dispose() {
 	s.stop.Do(func() {
 		s.cancel()
+		if s.removeRedBagExtension != nil {
+			s.removeRedBagExtension()
+		}
 		s.work.Seal()
 		if s.encoder != nil {
 			s.encoder.Dispose()
@@ -340,6 +355,9 @@ func (s *httpSession) receiveEvent(ctx context.Context, raw []byte) int {
 		message, e := s.profile.message(scene, ev, time.Now())
 		if e != nil {
 			return http.StatusUnprocessableEntity
+		}
+		if s.redBags != nil && ev.Sender != s.profile.account && hasRedBag(message) {
+			s.observeRedBag(ctx, message)
 		}
 		err = s.source.ingest(ctx, &s.adapter, scene, message)
 		if err == nil && p != nil {

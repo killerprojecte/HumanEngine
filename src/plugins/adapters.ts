@@ -99,7 +99,7 @@ export function installAdapter(
               ? typeof part.userId !== 'string'
               : part.type === 'media'
                 ? typeof part.assetId !== 'string' || typeof part.mediaType !== 'string'
-                : part.type === 'unsupported'
+                : part.type === 'unsupported' || part.type === 'redbag'
                   ? typeof part.description !== 'string'
                   : true),
       )
@@ -125,7 +125,7 @@ export function installAdapter(
                   assetId: part.assetId,
                   mediaType: part.mediaType,
                 }
-              : { type: 'unsupported', description: part.description },
+              : { type: part.type, description: part.description },
       ),
     }
     if (store.recalled(scope.id, message.id) || value.status !== 'available') {

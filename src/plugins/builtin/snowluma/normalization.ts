@@ -91,6 +91,14 @@ export function normalizeMessage(
     else if (segment.type === 'reply') message.replyToId = context.messageId(scene, rawId(data.id))
     else if (['image', 'mface', 'sticker', 'emoji'].includes(String(segment.type)))
       message.parts.push(...imageParts(scene.id, String(segment.type), data))
+    else if (segment.type === 'redbag')
+      message.parts.push({
+        type: 'redbag',
+        description:
+          (typeof data.title === 'string' && data.title) ||
+          (typeof data.notice === 'string' && data.notice) ||
+          'QQ red bag',
+      })
     else if (segment.type === 'face') message.parts.push(facePart(data))
     else if (['record', 'video'].includes(String(segment.type)))
       message.parts.push({

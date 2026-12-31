@@ -349,7 +349,7 @@ func groundHistoryPart(v any) bool {
 	case "media":
 		_, mediaOK := groundGet(o, "mediaType").(string)
 		return o.Len() == 3 && groundString(groundGet(o, "assetId")) != "" && mediaOK
-	case "unsupported":
+	case "unsupported", "redbag":
 		_, ok := groundGet(o, "description").(string)
 		return ok
 	default:

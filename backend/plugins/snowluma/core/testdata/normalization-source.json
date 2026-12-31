@@ -1831,6 +1831,122 @@
     }
   },
   {
+    "name": "redbag-display-only",
+    "input": {
+      "operation": "normalize",
+      "adapter": "snowluma",
+      "account": "42",
+      "event": {
+        "self_id": 42,
+        "message_type": "group",
+        "group_id": 99,
+        "user_id": 7,
+        "message_id": 10,
+        "time": 1700000000,
+        "sender": {
+          "nickname": " Sender "
+        },
+        "group_name": " Group ",
+        "message": [
+          {
+            "type": "redbag",
+            "data": {
+              "title": "Synthetic wish",
+              "authkey": "synthetic-wallet-auth",
+              "pc_body": "synthetic-wallet-body",
+              "pb_reserve": "synthetic-wallet-reserve"
+            }
+          }
+        ]
+      },
+      "origin": "live",
+      "receivedAt": "2026-10-18T04:05:06.007Z",
+      "recalled": false
+    },
+    "expected": {
+      "message": {
+        "id": "ob:s:WyJzbm93bHVtYSIsIjQyIiwiZ3JvdXAiLCI5OSJd:m:IjEwIg",
+        "sceneId": "ob:s:WyJzbm93bHVtYSIsIjQyIiwiZ3JvdXAiLCI5OSJd",
+        "senderId": "ob:u:WyJzbm93bHVtYSIsIjQyIiwiNyJd",
+        "senderPlatformId": "7",
+        "senderDisplayName": "Sender",
+        "senderAvatarUrl": "https://q1.qlogo.cn/g?b=qq&nk=7&s=100",
+        "sentAt": "2023-11-14T22:13:20.000Z",
+        "receivedAt": "2026-10-18T04:05:06.007Z",
+        "origin": "live",
+        "parts": [
+          {
+            "type": "redbag",
+            "description": "Synthetic wish"
+          }
+        ],
+        "status": "available"
+      },
+      "scene": {
+        "id": "ob:s:WyJzbm93bHVtYSIsIjQyIiwiZ3JvdXAiLCI5OSJd",
+        "kind": "group",
+        "adapterId": "snowluma",
+        "accountId": "42",
+        "platformSceneId": "99",
+        "displayName": "Group",
+        "avatarUrl": "https://p.qlogo.cn/gh/99/99/100"
+      }
+    }
+  },
+  {
+    "name": "redbag-cq-notice",
+    "input": {
+      "operation": "normalize",
+      "adapter": "snowluma",
+      "account": "42",
+      "event": {
+        "self_id": 42,
+        "message_type": "group",
+        "group_id": 99,
+        "user_id": 7,
+        "message_id": 10,
+        "time": 1700000000,
+        "sender": {
+          "nickname": " Sender "
+        },
+        "group_name": " Group ",
+        "message": "[CQ:redbag,notice=Synthetic notice,authkey=synthetic-wallet-auth]"
+      },
+      "origin": "live",
+      "receivedAt": "2026-10-18T04:05:06.007Z",
+      "recalled": false
+    },
+    "expected": {
+      "message": {
+        "id": "ob:s:WyJzbm93bHVtYSIsIjQyIiwiZ3JvdXAiLCI5OSJd:m:IjEwIg",
+        "sceneId": "ob:s:WyJzbm93bHVtYSIsIjQyIiwiZ3JvdXAiLCI5OSJd",
+        "senderId": "ob:u:WyJzbm93bHVtYSIsIjQyIiwiNyJd",
+        "senderPlatformId": "7",
+        "senderDisplayName": "Sender",
+        "senderAvatarUrl": "https://q1.qlogo.cn/g?b=qq&nk=7&s=100",
+        "sentAt": "2023-11-14T22:13:20.000Z",
+        "receivedAt": "2026-10-18T04:05:06.007Z",
+        "origin": "live",
+        "parts": [
+          {
+            "type": "redbag",
+            "description": "Synthetic notice"
+          }
+        ],
+        "status": "available"
+      },
+      "scene": {
+        "id": "ob:s:WyJzbm93bHVtYSIsIjQyIiwiZ3JvdXAiLCI5OSJd",
+        "kind": "group",
+        "adapterId": "snowluma",
+        "accountId": "42",
+        "platformSceneId": "99",
+        "displayName": "Group",
+        "avatarUrl": "https://p.qlogo.cn/gh/99/99/100"
+      }
+    }
+  },
+  {
     "name": "unknown-segments",
     "input": {
       "operation": "normalize",
@@ -2134,7 +2250,7 @@
     }
   },
   {
-    "name": "cq-44",
+    "name": "cq-46",
     "input": {
       "operation": "parse_cq",
       "text": "[CQ:text,__proto__=ignored,text=actual]"
@@ -2149,7 +2265,7 @@
     ]
   },
   {
-    "name": "cq-45",
+    "name": "cq-47",
     "input": {
       "operation": "parse_cq",
       "text": "prefix[CQ:bad[CQ:at,qq=all]tail"
@@ -2176,7 +2292,7 @@
     ]
   },
   {
-    "name": "cq-46",
+    "name": "cq-48",
     "input": {
       "operation": "parse_cq",
       "text": "[CQ:image,file=a&#44;b]&amp;"

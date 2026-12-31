@@ -20,6 +20,7 @@ type scope struct {
 	adapter string
 	account string
 	onebot  bool
+	redBags bool
 }
 
 type peer struct {
@@ -224,6 +225,12 @@ func (s scope) projectParts(value any) ([]any, error) {
 			parts = append(parts, messagePart("text", jsjson.Member{Key: "text", Value: text(o, "text")}))
 		case "unsupported":
 			parts = append(parts, messagePart("unsupported", jsjson.Member{Key: "description", Value: text(o, "description")}))
+		case "redbag":
+			kind := "unsupported"
+			if s.redBags {
+				kind = "redbag"
+			}
+			parts = append(parts, messagePart(kind, jsjson.Member{Key: "description", Value: text(o, "description")}))
 		case "mention":
 			target := text(o, "platformUserId")
 			if !validWireIdentity(target) {

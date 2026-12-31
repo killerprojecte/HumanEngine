@@ -105,6 +105,7 @@ func bindOneBotHTTP(ports BindingPorts, desc pluginmanager.V2AdapterDescriptor) 
 			groupNames, _ := protocol.Get("groupNames")
 			privateNames, _ := protocol.Get("privateNames")
 			senderNames, _ := protocol.Get("senderNames")
+			redBags, _ := protocol.Get("redBags")
 			token, err := oneBotSecret(ctx, in, "token", "credential_not_configured")
 			if err != nil {
 				return nil, err
@@ -134,7 +135,7 @@ func bindOneBotHTTP(ports BindingPorts, desc pluginmanager.V2AdapterDescriptor) 
 				listen = net.JoinHostPort(host, strconv.Itoa(int(port.(float64))))
 			}
 			history := forward || desc.Wire == oneBotHTTPHistoryWire
-			p := httpProfile{scope: scope{adapter: desc.AdapterID, account: account, onebot: true},
+			p := httpProfile{scope: scope{adapter: desc.AdapterID, account: account, onebot: true, redBags: forward && redBags == true},
 				botID: account, listen: listen, action: text(cfg, "url"),
 				onebotHTTP: &oneBotHTTP{eventPath: route, websocket: websocket, token: token, eventKey: []byte(eventToken),
 					media: desc.Wire != oneBotHTTPWire, publicMedia: forward, outbound: history || desc.Wire == oneBotHTTPOutboundWire, history: history,
@@ -142,7 +143,7 @@ func bindOneBotHTTP(ports BindingPorts, desc pluginmanager.V2AdapterDescriptor) 
 					privateNames: forward && privateNames == true && ports.SceneName != nil,
 					senderNames:  forward && senderNames == true && ports.SenderName != nil}}
 
-			session, err := openHTTP(ctx, in.Life, owner, p, call, sourcePorts{ingest: ports.Ingest, recall: ports.Recall, stopped: ports.Stopped, original: ports.Original, sceneName: ports.SceneName, senderName: ports.SenderName})
+			session, err := openHTTP(ctx, in.Life, owner, p, call, sourcePorts{ingest: ports.Ingest, recall: ports.Recall, stopped: ports.Stopped, original: ports.Original, sceneName: ports.SceneName, senderName: ports.SenderName, registerExtension: ports.Runtime.AddExtension})
 			if err != nil {
 				var wire *onebotwire.Error
 				if errors.As(err, &wire) {

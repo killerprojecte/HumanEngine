@@ -51,6 +51,8 @@ const scenarios=[
  {name:'sticker-label',event:{message:[{type:'sticker',data:{file_id:'abc',name:'x'.repeat(199)+'😀'}}]}},
  {name:'faces',event:{message:[{type:'face',data:{id:12,name:'Smile'}},{type:'face',data:{id:['13']}},{type:'face',data:{id:'123456789'}}]}},
  {name:'audio-video',event:{message:[{type:'record',data:{url:'record-url',file_id:''}},{type:'video',data:{base64:''}}]}},
+ {name:'redbag-display-only',event:{message:[{type:'redbag',data:{title:'Synthetic wish',authkey:'synthetic-wallet-auth',pc_body:'synthetic-wallet-body',pb_reserve:'synthetic-wallet-reserve'}}]}},
+ {name:'redbag-cq-notice',event:{message:'[CQ:redbag,notice=Synthetic notice,authkey=synthetic-wallet-auth]'}},
  {name:'unknown-segments',event:{message:[{type:'text',data:{text:12}},{type:['image'],data:{file:'asset'}},{data:{}},{type:{},data:{}}]}},
  {name:'minimum-date',event:{time:-8640000000000}},
  {name:'maximum-date',event:{time:8640000000000}},

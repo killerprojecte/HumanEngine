@@ -6807,7 +6807,8 @@
                     "text",
                     "mention",
                     "media",
-                    "unsupported"
+                    "unsupported",
+                    "redbag"
                   ]
                 },
                 "text": {

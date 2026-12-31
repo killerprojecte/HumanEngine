@@ -71,7 +71,7 @@ func PlannerActionTools(tools []*Object) []*Object {
 	out := make([]*Object, 0)
 	for _, t := range tools {
 		name := str(get(t, "name"))
-		if name != "messages.send" && get(t, "effect") != "send" && (includes(effectNames, name) || get(t, "effect") == "learningCandidate") {
+		if name != "messages.send" && get(t, "effect") != "send" && (includes(effectNames, name) || get(t, "effect") == "learningCandidate" || name == "redbag.claim" && get(t, "effect") == "action") {
 			out = append(out, t)
 		}
 	}
@@ -286,7 +286,7 @@ func (p *Policy) ValidateReplyPlan(value any, input ValidationInput) (*Object, e
 			return nil, errCode("planner_invalid_no_reply")
 		}
 		for _, action := range actions {
-			if !oneOf(get(action, "toolName"), "learning.propose", "experience.propose") {
+			if !oneOf(get(action, "toolName"), "learning.propose", "experience.propose", "redbag.claim") {
 				return nil, errCode("planner_invalid_no_reply")
 			}
 		}

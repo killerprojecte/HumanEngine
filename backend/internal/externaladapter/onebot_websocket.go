@@ -15,6 +15,9 @@ import (
 func (s *httpSession) oneBotSocket(token string, published <-chan struct{}) *onebotwire.WS {
 	return onebotwire.NewWS(onebotwire.WSConfig{URL: s.profile.action, Token: token}, onebotwire.WSCallbacks{
 		Login: func(ctx context.Context, response any) error {
+			if s.redBags != nil {
+				s.redBags.reset()
+			}
 			raw, err := jsjson.Marshal(response)
 			if err != nil {
 				return err

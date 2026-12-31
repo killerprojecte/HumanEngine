@@ -7513,7 +7513,7 @@ export interface components {
             origin: "live" | "history" | "simulation";
             parts: {
                 /** @enum {string} */
-                type: "text" | "mention" | "media" | "unsupported";
+                type: "text" | "mention" | "media" | "unsupported" | "redbag";
                 text?: string;
                 userId?: string;
                 assetId?: string;

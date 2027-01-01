@@ -112,8 +112,8 @@ func compactRedBagContextMessage(m *Object) *Object {
 	if replyTo := str(get(m, "replyToId")); replyTo != "" {
 		_ = row.Set("replyToId", replyTo)
 	}
+	parts := []any{}
 	texts := []string{}
-	redBags := []any{}
 	for _, part := range array(get(m, "parts")) {
 		switch get(part, "type") {
 		case "text":
@@ -131,6 +131,12 @@ func compactRedBagContextMessage(m *Object) *Object {
 			if claimable, ok := get(part, "claimable").(bool); ok {
 				_ = rb.Set("claimable", claimable)
 			}
+			if desc := strings.TrimSpace(str(get(part, "description"))); desc != "" {
+				_ = rb.Set("description", truncateRedBagContextText(desc, 120))
+			}
+			if recipients := get(part, "recipientIds"); recipients != nil {
+				_ = rb.Set("recipientIds", cloneJSON(recipients))
+			}
 			if title := strings.TrimSpace(str(get(part, "title"))); title != "" {
 				_ = rb.Set("title", truncateRedBagContextText(title, 80))
 			}
@@ -140,17 +146,17 @@ func compactRedBagContextMessage(m *Object) *Object {
 			if label := strings.TrimSpace(str(get(part, "label"))); label != "" {
 				_ = rb.Set("label", truncateRedBagContextText(label, 80))
 			}
-			redBags = append(redBags, rb)
+			parts = append(parts, rb)
 		case "media":
 			texts = append(texts, "[media]")
 		}
 	}
 	if joined := strings.Join(texts, " "); joined != "" {
-		_ = row.Set("text", truncateRedBagContextText(joined, 160))
+		parts = append([]any{obj("type", "text", "text", truncateRedBagContextText(joined, 160))}, parts...)
 	}
-	if len(redBags) > 0 {
-		_ = row.Set("redBags", redBags)
-	}
+	// Keep "parts" alongside "senderId" so replyplan.ContextProjection registers
+	// message IDs under the "m" namespace instead of falling back to "e".
+	_ = row.Set("parts", parts)
 	return row
 }
 

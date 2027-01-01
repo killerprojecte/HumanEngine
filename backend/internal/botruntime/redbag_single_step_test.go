@@ -256,7 +256,7 @@ func TestRedBagFastDecisionMessagesStayMinimal(t *testing.T) {
 		"status", "available",
 		"senderId", "u2",
 		"senderDisplayName", "Bob",
-		"parts", []any{obj("type", "redbag", "claimable", true, "title", "恭喜发财")},
+		"parts", []any{obj("type", "redbag", "claimable", true, "description", "恭喜发财")},
 	)
 	recent = append(recent, bag)
 	projection := replyplan.NewContextProjection("scene")
@@ -307,11 +307,23 @@ func TestRedBagFastDecisionMessagesStayMinimal(t *testing.T) {
 		t.Fatalf("expected at most 8 context messages, got %d", len(ctxRows))
 	}
 	for _, row := range ctxRows {
-		if tx := str(get(row, "text")); len([]rune(tx)) > 175 {
-			t.Fatalf("context text not truncated: len=%d", len([]rune(tx)))
+		for _, part := range array(get(row, "parts")) {
+			if get(part, "type") == "text" {
+				if tx := str(get(part, "text")); len([]rune(tx)) > 175 {
+					t.Fatalf("context text not truncated: len=%d", len([]rune(tx)))
+				}
+			}
 		}
 	}
-	projectedBagID := str(get(array(get(payload, "redBags"))[0], "id"))
+	bagRow := array(get(payload, "redBags"))[0]
+	bagParts := array(get(bagRow, "parts"))
+	if len(bagParts) != 1 || str(get(bagParts[0], "description")) != "恭喜发财" {
+		t.Fatalf("redbag part description lost in compact payload: %+v", bagParts)
+	}
+	projectedBagID := str(get(bagRow, "id"))
+	if !strings.HasPrefix(projectedBagID, "m") {
+		t.Fatalf("projected bag id got %q, want m-prefixed message alias", projectedBagID)
+	}
 	restored, err := projection.RestoreArguments(obj("action", "claim", "redBagClaims", []any{obj("messageId", projectedBagID)}))
 	if err != nil {
 		t.Fatalf("restore projected bag id failed: %v", err)
@@ -439,6 +451,7 @@ func TestRedBagUrgentWakeSkipsDebounceAndGroupCooldown(t *testing.T) {
 	cfg := r.config()
 	cfg.DebounceMS = 5000
 	cfg.MaxWaitMS = 10000
+	cfg.DirectCooldownMS = 30000
 	cfg.GroupCooldownMS = 30000
 	if err := r.Configure(cfg); err != nil {
 		t.Fatal(err)

@@ -14,7 +14,7 @@ import (
 
 const redBagTool = "redbag.claim"
 
-var redBagDefinition, _ = jsjson.Parse(`{"name":"redbag.claim","effect":"action","description":"Attempt to claim a real incoming red bag from the current conversation. Use its message ID from a redbag message part. Never invent IDs, modify wallet agreements, claim your own packet or claim the same packet twice. A claim is confirmed only by a claimed receipt; amountFen is in fen. No chat reply is required.","inputSchema":{"type":"object","properties":{"messageId":{"type":"string","minLength":1}},"required":["messageId"],"additionalProperties":false}}`)
+var redBagDefinition, _ = jsjson.Parse(`{"name":"redbag.claim","effect":"action","description":"Attempt to claim a real incoming red bag from the current conversation. Use its message ID from a redbag message part. Never invent IDs, modify wallet agreements, claim your own packet or claim the same packet twice. A claim is confirmed only by a claimed receipt; amountFen is in fen. A confirmed claim triggers a natural thank-you through Replyer by default; set replyOnSuccess to false only for an intentionally silent claim. An unsuccessful claim alone does not send a chat message.","inputSchema":{"type":"object","properties":{"messageId":{"type":"string","minLength":1},"replyOnSuccess":{"type":"boolean","default":true,"description":"Whether to thank the sender after confirmed receipt. Defaults to true; false means intentionally silent."}},"required":["messageId"],"additionalProperties":false}}`)
 
 type redBagSession struct {
 	mu                 sync.Mutex
@@ -196,8 +196,17 @@ func (s *httpSession) redBagExtension() *botruntime.Extension {
 
 func (s *httpSession) claimRedBag(ctx context.Context, turn *botruntime.TurnContext, args any) (*jsjson.Object, error) {
 	input, ok := args.(*jsjson.Object)
-	if !ok || input.Len() != 1 {
+	if !ok || input.Len() < 1 || input.Len() > 2 {
 		return redBagStatus("rejected"), nil
+	}
+	replyOnSuccess := true
+	if input.Len() == 2 {
+		raw, _ := input.Get("replyOnSuccess")
+		flag, valid := raw.(bool)
+		if !valid {
+			return redBagStatus("rejected"), nil
+		}
+		replyOnSuccess = flag
 	}
 	id := text(input, "messageId")
 	if id == "" || !s.redBagAvailable(turn) {
@@ -324,6 +333,7 @@ func (s *httpSession) claimRedBag(ctx context.Context, turn *botruntime.TurnCont
 			return redBagStatus("unknown"), nil
 		}
 		_ = result.Set("amountFen", amount)
+		_ = result.Set("replyOnSuccess", replyOnSuccess)
 	}
 	return result, nil
 }

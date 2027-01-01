@@ -39,6 +39,7 @@ type turnFrame struct {
 	replyerStableRows                        *int
 	participationCompacted, plannerCompacted olderContext
 	providerWebEvidence                      bool
+	redBagClaimed                            bool
 }
 
 func (r *Runtime) execute(t *turn) {

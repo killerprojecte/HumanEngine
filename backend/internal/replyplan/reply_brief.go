@@ -574,7 +574,7 @@ func (p *Policy) BuildReplyBrief(plan *Object, evidence, actionReceipts []*Objec
 		out := briefMerge(obj(member("id", briefProperty(receipt, "id")), member("toolName", briefProperty(receipt, "toolName"))), briefPick(value, "ok", "actionTaken", "scope", "assetId", "sourceMessageId", "positive", "disabled", "reason"))
 		set(out, "status", status)
 		if get(receipt, "toolName") == "redbag.claim" {
-			for _, key := range []string{"resultCode", "retcode", "amountFen"} {
+			for _, key := range []string{"resultCode", "retcode", "amountFen", "replyOnSuccess"} {
 				if defined(value, key) {
 					set(out, key, get(value, key))
 				}

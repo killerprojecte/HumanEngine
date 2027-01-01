@@ -237,7 +237,7 @@ func (r *Runtime) decisionMessages(t *turn, p *replyplan.ContextProjection, rece
 	if hasIncomingRedBag {
 		for _, e := range r.exts() {
 			if toolNamed(extensionTools(e, t.context), "redbag.claim") != nil {
-				instructions += "\nA real incoming redbag part can be considered for redbag.claim during planning. If you want to consider claiming it, choose reply to proceed to the plan; the plan may still choose noReply and claim without sending chat text."
+				instructions += "\nA real incoming redbag part can be considered for redbag.claim during planning. If you want to consider claiming it, choose reply to proceed to the plan; the plan may select noReply to claim first and proceed to Replyer for thanks only if the claim succeeds."
 				break
 			}
 		}

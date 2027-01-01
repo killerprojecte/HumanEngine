@@ -28,6 +28,9 @@ func (r *Runtime) replyTurn(t *turn, f *turnFrame, issues *int) error {
 		deliveryName = "messages.send"
 	}
 	instructions := prompt("replyer")
+	if f.redBagClaimed {
+		instructions += "\nThank the sender naturally for confirmed redbag.claim receipts where replyOnSuccess is not false. The amountFen field is in fen (100 fen = 1 CNY); only mention amounts from claimed receipts. Do not add an @ or quote merely because a red bag was claimed."
+	}
 	if deliveryName == "messages.send" {
 		instructions += replyerMultiSendInstruction
 	}

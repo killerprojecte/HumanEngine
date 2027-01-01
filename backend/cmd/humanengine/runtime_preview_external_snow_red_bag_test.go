@@ -34,19 +34,27 @@ func TestRuntimePreviewExternalSnowRedBag(t *testing.T) {
 		t.Fatalf("build actual runtime: %v %s", err, out)
 	}
 	for _, tc := range []struct {
-		transport        string
-		supported, reply bool
+		name, transport, outcome, thank   string
+		supported, planReply, omitContext bool
 	}{
-		{"http", true, true}, {"websocket", true, false},
-		{"http", false, false}, {"websocket", false, false},
+		{"http_supported_true", "http", "claimed", "", true, true, false},
+		{"websocket_supported_true", "websocket", "claimed", "", true, false, false},
+		{"http_supported_false", "http", "", "", false, false, false},
+		{"websocket_supported_false", "websocket", "", "", false, false, false},
+		{"http_claim_only_success", "http", "claimed", "yes", true, false, true},
+		{"http_claim_failed", "http", "failed", "yes", true, false, false},
+		{"websocket_claim_unconfirmed", "websocket", "not_confirmed", "yes", true, false, false},
+		{"websocket_claim_unknown", "websocket", "unknown", "yes", true, false, false},
+		{"http_claim_silent", "http", "claimed", "no", true, false, false},
 	} {
-		t.Run(fmt.Sprintf("%s_supported_%t", tc.transport, tc.supported), func(t *testing.T) {
-			testExternalSnowRedBag(t, binary, tc.transport, tc.supported, tc.reply)
+		t.Run(tc.name, func(t *testing.T) {
+			testExternalSnowRedBag(t, binary, tc.transport, tc.outcome, tc.thank, tc.supported, tc.planReply, tc.omitContext)
 		})
 	}
 }
 
-func testExternalSnowRedBag(t *testing.T, binary, transport string, supported, reply bool) {
+func testExternalSnowRedBag(t *testing.T, binary, transport, outcome, thank string, supported, planReply, omitContext bool) {
+	reply := outcome == "claimed" && thank != "no"
 	ctx, cancel := context.WithTimeout(t.Context(), 2*time.Minute)
 	defer cancel()
 	args := launcherArgs(t)
@@ -94,9 +102,19 @@ func testExternalSnowRedBag(t *testing.T, binary, transport string, supported, r
 				t.Errorf("unexpected or unsafe wallet claim: %+v", params)
 				return map[string]any{"status": "failed", "retcode": 1400}
 			}
+			if outcome == "failed" {
+				return map[string]any{"status": "failed", "retcode": 1400, "data": nil}
+			}
+			if outcome == "unknown" {
+				return result
+			}
 			data["result"] = 0
-			data["received"] = map[string]any{"recv_uin": "42", "amount": "12", "uid": "private-wallet-receipt"}
-			accepted.Store(true)
+			amount := "12"
+			if outcome == "not_confirmed" {
+				amount = "0"
+			}
+			data["received"] = map[string]any{"recv_uin": "42", "amount": amount, "uid": "private-wallet-receipt"}
+			accepted.Store(outcome == "claimed")
 		case "send_group_msg":
 			sends.Add(1)
 			if !reply || !accepted.Load() {
@@ -175,7 +193,10 @@ func testExternalSnowRedBag(t *testing.T, binary, transport string, supported, r
 			}
 			PlanContract   struct{ TargetMessageIDs, ContextMessageIDs []string }
 			ActionTools    []struct{ Name string }
-			ActionReceipts []struct{ ToolName, Status, AmountFen string }
+			ActionReceipts []struct {
+				ToolName, Status, AmountFen string
+				ReplyOnSuccess              bool
+			}
 		}
 		var payload string
 		for _, m := range req.Messages {
@@ -242,23 +263,45 @@ func testExternalSnowRedBag(t *testing.T, binary, transport string, supported, r
 			name = "reply__plan"
 			actions := []any{}
 			if supported {
-				actions = append(actions, map[string]any{"toolName": "redbag.claim", "arguments": map[string]any{"messageId": user.PlanContract.TargetMessageIDs[0]}})
+				claimArgs := map[string]any{"messageId": user.PlanContract.TargetMessageIDs[0]}
+				if thank != "" {
+					claimArgs["replyOnSuccess"] = thank == "yes"
+				}
+				actions = append(actions, map[string]any{"toolName": "redbag.claim", "arguments": claimArgs})
 			}
 			choice := "noReply"
-			if reply {
+			if planReply {
 				choice = "reply"
 			}
-			arguments = map[string]any{"action": choice, "deliveryTool": "messages.send", "targetMessageIds": user.PlanContract.TargetMessageIDs, "contextMessageIds": user.PlanContract.ContextMessageIDs, "strategy": "Claim the synthetic red bag when capability is available.", "constraints": []any{}, "facts": []any{}, "assets": []any{}, "emoji": []any{}, "actions": actions}
+			targets, contexts := user.PlanContract.TargetMessageIDs, user.PlanContract.ContextMessageIDs
+			if omitContext {
+				targets, contexts = []string{}, []string{}
+			}
+			arguments = map[string]any{"action": choice, "deliveryTool": "messages.send", "targetMessageIds": targets, "contextMessageIds": contexts, "strategy": "Claim the synthetic red bag and thank the sender if confirmed.", "constraints": []any{}, "facts": []any{}, "assets": []any{}, "emoji": []any{}, "actions": actions}
 		case offered("messages__send"):
 			dialogues.Add(1)
 			ok := false
 			for _, receipt := range user.ActionReceipts {
-				if receipt.ToolName == "redbag.claim" && receipt.Status == "claimed" && receipt.AmountFen == "12" {
+				if receipt.ToolName == "redbag.claim" && receipt.Status == "claimed" && receipt.AmountFen == "12" && receipt.ReplyOnSuccess {
 					ok = true
 				}
 			}
-			if !reply || !ok {
-				t.Errorf("incorrect claim receipt: %s", payload)
+			seenRedBag := false
+			for _, m := range user.Messages {
+				for _, p := range m.Parts {
+					if p.Type == "redbag" && p.Description == wish {
+						seenRedBag = true
+					}
+				}
+			}
+			hint := false
+			for _, m := range req.Messages {
+				if m.Role == "system" && strings.Contains(m.Content, "Thank the sender naturally for confirmed redbag.claim receipts") {
+					hint = true
+				}
+			}
+			if !reply || !ok || !hint || !seenRedBag {
+				t.Errorf("incorrect claim receipt or thank-you context: %s", payload)
 				http.Error(w, "missing receipt", 400)
 				return
 			}
@@ -360,11 +403,16 @@ func testExternalSnowRedBag(t *testing.T, binary, transport string, supported, r
 			t.Fatalf("wrong redbag progress decisions/plans/probes/claims/sends %d/%d/%d/%d/%d", decisions.Load(), plans.Load(), probes.Load(), claims.Load(), sends.Load())
 		}
 	}
+	turnStatus := "skipped"
+	if reply {
+		turnStatus = "completed"
+	}
+	waitRuntimeLog(t, logs, fmt.Sprintf(`"code":"runtime.turn.%s","sceneId":%q`, turnStatus, scene), done)
 	history := commandRequest(t, addr, "GET", scenePath+"/history?source=local", nil, 200)
 	if !bytes.Contains(history, []byte(wish)) || !bytes.Contains(history, []byte(`"type":"redbag"`)) || bytes.Contains(history, []byte("private-wallet-")) {
 		t.Fatalf("bad history: %s", history)
 	}
-	if probes.Load() != 1 || claims.Load() != wantClaims || sends.Load() != wantSends || dialogues.Load() != wantSends {
-		t.Fatalf("unexpected probe/claim/send/dialogue count: %d %d %d %d", probes.Load(), claims.Load(), sends.Load(), dialogues.Load())
+	if probes.Load() != 1 || claims.Load() != wantClaims || sends.Load() != wantSends || dialogues.Load() != wantSends || decisions.Load() != 1 || plans.Load() != 1 {
+		t.Fatalf("unexpected decision/plan/probe/claim/send/dialogue count: %d %d %d %d %d %d", decisions.Load(), plans.Load(), probes.Load(), claims.Load(), sends.Load(), dialogues.Load())
 	}
 }

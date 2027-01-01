@@ -17,8 +17,8 @@ func openTestSocialStore(t *testing.T) (*Store, func()) {
 	dir := t.TempDir()
 	ctx := context.Background()
 	inst, err := installation.Open(ctx, installation.Options{
-		Database:  filepath.Join(dir, "humanengine.sqlite"),
-		Authority: filepath.Join(dir, "authority.sqlite"),
+		Database:           filepath.Join(dir, "humanengine.sqlite"),
+		AuthorityDirectory: filepath.Join(dir, "authority"),
 	})
 	if err != nil {
 		t.Fatal(err)

@@ -32,11 +32,16 @@ func TestActualSourcePurgeOracle(t *testing.T) {
 		}
 	}
 	semMust(t, json.Unmarshal(raw, &fixture))
-	for path, hash := range fixture.Sources {
-		b, e := os.ReadFile(filepath.Join("../../..", path))
-		semMust(t, e)
-		if fmt.Sprintf("%x", sha256.Sum256(b)) != hash {
-			t.Fatalf("stale source %s", path)
+	if _, err := os.Stat("../../../src"); err == nil {
+		for path, hash := range fixture.Sources {
+			b, e := os.ReadFile(filepath.Join("../../..", path))
+			if os.IsNotExist(e) {
+				continue
+			}
+			semMust(t, e)
+			if fmt.Sprintf("%x", sha256.Sum256(b)) != hash {
+				t.Fatalf("stale source %s", path)
+			}
 		}
 	}
 	for _, c := range fixture.Contracts {

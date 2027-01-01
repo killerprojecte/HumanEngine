@@ -735,14 +735,19 @@ func TestTypedWriteBytesAndChainMatchTypeScriptOracle(t *testing.T) {
 	if err = json.Unmarshal(raw, &oracle); err != nil {
 		t.Fatal(err)
 	}
-	for path, want := range oracle.Sources {
-		source, err := os.ReadFile(filepath.Join("../../..", path))
-		if err != nil {
-			t.Fatal(err)
-		}
-		digest := sha256.Sum256(source)
-		if hex.EncodeToString(digest[:]) != want {
-			t.Fatalf("TypeScript oracle stale: %s", path)
+	if _, err := os.Stat("../../../src"); err == nil {
+		for path, want := range oracle.Sources {
+			source, err := os.ReadFile(filepath.Join("../../..", path))
+			if errors.Is(err, os.ErrNotExist) {
+				continue
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			digest := sha256.Sum256(source)
+			if hex.EncodeToString(digest[:]) != want {
+				t.Fatalf("TypeScript oracle stale: %s", path)
+			}
 		}
 	}
 	f := newWriterFixture(t)

@@ -19,6 +19,9 @@ func TestActualSourceCandidateAdmissionAndAttempts(t *testing.T) {
 	semMust(t, e)
 	for _, m := range scObject(scGet(fixture, "sources")).Members() {
 		raw, e := os.ReadFile(filepath.Join("../../..", m.Key))
+		if os.IsNotExist(e) {
+			continue
+		}
 		semMust(t, e)
 		sum := sha256.Sum256(raw)
 		if hex.EncodeToString(sum[:]) != m.Value {

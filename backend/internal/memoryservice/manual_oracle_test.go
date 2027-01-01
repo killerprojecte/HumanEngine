@@ -165,6 +165,9 @@ func TestManualActualSourcePrestate(t *testing.T) {
 	}
 	for path, want := range data.Sources {
 		b, e := os.ReadFile(filepath.Join("../../..", path))
+		if os.IsNotExist(e) {
+			continue
+		}
 		if e != nil {
 			t.Fatal(e)
 		}

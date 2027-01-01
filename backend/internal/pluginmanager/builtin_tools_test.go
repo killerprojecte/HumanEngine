@@ -30,7 +30,7 @@ func (*builtinTestAuthority) ValidateSources(botruntime.Scene, []*jsjson.Object,
 
 func builtinToolManager(t *testing.T) (*Manager, *item, context.Context, *botruntime.TurnContext) {
 	t.Helper()
-	m, host, _ := queueManager(t)
+	m, _ := queueManager(t)
 	dates, err := jsdate.New("UTC")
 	if err != nil {
 		t.Fatal(err)
@@ -67,9 +67,6 @@ func builtinToolManager(t *testing.T) (*Manager, *item, context.Context, *botrun
 	}
 	m.items["web-read"] = i
 	m.order = append(m.order, "web-read")
-	if host.PID() != 0 {
-		t.Fatal("builtin bridge started Node")
-	}
 	turn := &botruntime.TurnContext{Mode: "live", Scene: botruntime.Scene{SceneRef: dispatch.SceneRef{ID: "scene", AdapterID: "adapter", AccountID: "account", PlatformSceneID: "room"}}}
 	return m, i, life, turn
 }

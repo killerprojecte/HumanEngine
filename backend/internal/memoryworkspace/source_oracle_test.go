@@ -67,14 +67,19 @@ func TestActualSourceWorkspaceResolve(t *testing.T) {
 	if e != nil {
 		t.Fatal(e)
 	}
-	for _, m := range object(get(root, "sources")).Members() {
-		b, e := os.ReadFile(filepath.Join("../../..", m.Key))
-		if e != nil {
-			t.Fatal(e)
-		}
-		h := sha256.Sum256(b)
-		if hex.EncodeToString(h[:]) != m.Value {
-			t.Fatalf("stale source %s", m.Key)
+	if _, err := os.Stat("../../../src"); err == nil {
+		for _, m := range object(get(root, "sources")).Members() {
+			b, e := os.ReadFile(filepath.Join("../../..", m.Key))
+			if os.IsNotExist(e) {
+				continue
+			}
+			if e != nil {
+				t.Fatal(e)
+			}
+			h := sha256.Sum256(b)
+			if hex.EncodeToString(h[:]) != m.Value {
+				t.Fatalf("stale source %s", m.Key)
+			}
 		}
 	}
 	dates, e := jsdate.New("UTC")

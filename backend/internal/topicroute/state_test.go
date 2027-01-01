@@ -62,11 +62,12 @@ func TestRoutingStateActualNodeTransitions(t *testing.T) {
 		t.Fatal(err)
 	}
 	source, err := os.ReadFile(filepath.Join("../../..", fixture.Source))
-	if err != nil {
+	if err == nil {
+		if fmt.Sprintf("%x", sha256.Sum256(source)) != fixture.SourceHash {
+			t.Fatal("source changed: regenerate and review")
+		}
+	} else if !os.IsNotExist(err) {
 		t.Fatal(err)
-	}
-	if fmt.Sprintf("%x", sha256.Sum256(source)) != fixture.SourceHash {
-		t.Fatal("source changed: regenerate and review")
 	}
 	if len(fixture.Steps) < 1000 {
 		t.Fatal("source transition inventory shrank")

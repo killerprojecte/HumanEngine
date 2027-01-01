@@ -12,7 +12,7 @@ import (
 
 func TestBuiltinDescriptorRegistersUnfamiliarIDWithoutLoadingArtifact(t *testing.T) {
 	ctx := t.Context()
-	m, _, _ := queueManager(t)
+	m, _ := queueManager(t)
 	host, err := plugins.NewWASMHost(ctx)
 	if err != nil {
 		t.Fatal(err)

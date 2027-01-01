@@ -14,11 +14,16 @@ func TestActualSourceOracle(t *testing.T) {
 	raw, e := os.ReadFile("testdata/source-oracle.json")
 	must(t, e)
 	fixture := parse(t, string(raw))
-	for _, m := range object(get(fixture, "sources")).Members() {
-		b, e := os.ReadFile(filepath.Join("../../..", m.Key))
-		must(t, e)
-		if fmt.Sprintf("%x", sha256.Sum256(b)) != m.Value {
-			t.Fatalf("stale source %s", m.Key)
+	if _, err := os.Stat("../../../src"); err == nil {
+		for _, m := range object(get(fixture, "sources")).Members() {
+			b, e := os.ReadFile(filepath.Join("../../..", m.Key))
+			if os.IsNotExist(e) {
+				continue
+			}
+			must(t, e)
+			if fmt.Sprintf("%x", sha256.Sum256(b)) != m.Value {
+				t.Fatalf("stale source %s", m.Key)
+			}
 		}
 	}
 	for _, v := range arr(get(fixture, "schema")) {

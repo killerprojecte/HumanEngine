@@ -23,7 +23,7 @@ func (c enableLogCapture) Emit(event observability.Event) error {
 }
 
 func TestEnableDiagnosticsLocateWaitingAndArtifactFailure(t *testing.T) {
-	m, _, _ := queueManager(t)
+	m, _ := queueManager(t)
 	ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 	defer cancel()
 	wasm, err := plugins.NewWASMHost(ctx)
@@ -99,7 +99,7 @@ func TestEnableDiagnosticsLocateWaitingAndArtifactFailure(t *testing.T) {
 
 // A real WASM initializer traps before any plugin factory may run.
 func TestEnableDiagnosticsRetainWASMTrap(t *testing.T) {
-	m, _, _ := queueManager(t)
+	m, _ := queueManager(t)
 	ctx := t.Context()
 	host, err := plugins.NewWASMHost(ctx)
 	if err != nil {
@@ -146,7 +146,7 @@ func TestEnableDiagnosticsRetainWASMTrap(t *testing.T) {
 }
 
 func TestEnableDiagnosticsRetainTransportCauseWithoutURL(t *testing.T) {
-	m, _, _ := queueManager(t)
+	m, _ := queueManager(t)
 	ctx := t.Context()
 	host, err := plugins.NewWASMHost(ctx)
 	if err != nil {

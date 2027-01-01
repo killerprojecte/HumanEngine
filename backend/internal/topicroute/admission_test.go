@@ -124,11 +124,12 @@ func TestAdmissionActualNodeOracle(t *testing.T) {
 		t.Fatal(err)
 	}
 	source, err := os.ReadFile(filepath.Join("../../..", f.Source))
-	if err != nil {
+	if err == nil {
+		if fmt.Sprintf("%x", sha256.Sum256(source)) != f.SourceHash {
+			t.Fatal("source changed: regenerate and review oracle")
+		}
+	} else if !os.IsNotExist(err) {
 		t.Fatal(err)
-	}
-	if fmt.Sprintf("%x", sha256.Sum256(source)) != f.SourceHash {
-		t.Fatal("source changed: regenerate and review oracle")
 	}
 	if norm.Version != "17.0.0" {
 		t.Fatal("normalization Unicode version changed")

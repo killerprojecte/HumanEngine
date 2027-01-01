@@ -151,7 +151,7 @@ func TestProviderReadsCancellationDoesNotHoldPublication(t *testing.T) {
 	}
 }
 func TestProviderReadsUncomposedAndUnavailable(t *testing.T) {
-	s, _, _ := providerReadFixture(t, "http://127.0.0.1:1", "openai-chat")
+	s, _ := providerReadFixture(t, "http://127.0.0.1:1", "openai-chat")
 	w := httptest.NewRecorder()
 	r := httptest.NewRequest("GET", "/api/model-protocols", nil)
 	r.Header.Set("Authorization", "Bearer synthetic-token")

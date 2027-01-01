@@ -10,7 +10,7 @@ import (
 
 func TestBuiltinCredentialPlanUsesPluginNamespace(t *testing.T) {
 	ctx := t.Context()
-	m, _, _ := queueManager(t)
+	m, _ := queueManager(t)
 	store, err := credentials.NewStore(ctx, m.main, m.authority, "")
 	if err != nil {
 		t.Fatal(err)

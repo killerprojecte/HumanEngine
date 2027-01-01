@@ -57,6 +57,9 @@ func TestActualSourceExtractionRequestsAndModelResponseOrder(t *testing.T) {
 	}
 	for p, h := range fixture.Sources {
 		b, e := os.ReadFile(filepath.Join("../../..", p))
+		if os.IsNotExist(e) {
+			continue
+		}
 		if e != nil {
 			t.Fatal(e)
 		}

@@ -48,6 +48,9 @@ func load(t *testing.T) fixture {
 	}
 	for path, hash := range f.Sources {
 		b, err := os.ReadFile(filepath.Join("../../..", path))
+		if os.IsNotExist(err) {
+			continue
+		}
 		if err != nil {
 			t.Fatal(err)
 		}

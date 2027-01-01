@@ -68,6 +68,9 @@ func TestActualSourceTransitions(t *testing.T) {
 	}
 	for path, want := range fixture.SourceHashes {
 		data, err := os.ReadFile("../../../" + path)
+		if os.IsNotExist(err) {
+			continue
+		}
 		if err != nil {
 			t.Fatal(err)
 		}

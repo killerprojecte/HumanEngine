@@ -177,12 +177,13 @@ func TestNodeDifferentialTraces(t *testing.T) {
 		t.Fatal("unexpected oracle identity")
 	}
 	source, err := os.ReadFile("../../../" + fixture.Source)
-	if err != nil {
+	if err == nil {
+		hash := sha256.Sum256(source)
+		if hex.EncodeToString(hash[:]) != fixture.SourceSHA256 || fixture.SourceSHA256 != "3340a98e5545c146a2332dc335931efeb8c577806d08cb2d05f1c92d30b52d36" {
+			t.Fatal("scheduler source changed without baseline review")
+		}
+	} else if !errors.Is(err, os.ErrNotExist) {
 		t.Fatal(err)
-	}
-	hash := sha256.Sum256(source)
-	if hex.EncodeToString(hash[:]) != fixture.SourceSHA256 || fixture.SourceSHA256 != "3340a98e5545c146a2332dc335931efeb8c577806d08cb2d05f1c92d30b52d36" {
-		t.Fatal("scheduler source changed without baseline review")
 	}
 	if len(fixture.Traces) != 41 || len(fixture.InvalidOptions) != 12 || len(fixture.Scopes) != 64 {
 		t.Fatal("fixture coverage changed")

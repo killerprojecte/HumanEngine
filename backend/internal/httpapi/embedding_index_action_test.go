@@ -39,10 +39,12 @@ func TestEmbeddingActionRawActualSource(t *testing.T) {
 	if err := json.Unmarshal(raw, &fixture); err != nil || fixture.Node != "v24.22.1" || len(fixture.Cases) != 54 || fixture.ProviderCalls != 0 {
 		t.Fatalf("fixture: %+v %v", fixture.Node, err)
 	}
-	for path, want := range fixture.SourceHashes {
-		raw, err := os.ReadFile(filepath.Join("../../..", path))
-		if err != nil || fmt.Sprintf("%x", sha256.Sum256(raw)) != want {
-			t.Fatalf("source drift %s %v", path, err)
+	if _, err := os.Stat("../../../src"); err == nil {
+		for path, want := range fixture.SourceHashes {
+			raw, err := os.ReadFile(filepath.Join("../../..", path))
+			if err != nil || fmt.Sprintf("%x", sha256.Sum256(raw)) != want {
+				t.Fatalf("source drift %s %v", path, err)
+			}
 		}
 	}
 	s, db, a, _, _ := configurationFixture(t)

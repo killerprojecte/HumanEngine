@@ -149,9 +149,11 @@ and port without creating a parallel `main.sqlite`.
 
 Pull requests build and rehearse the image without publishing it. Every push to
 `master` automatically publishes the tested `sha-<commit>` image and moves
-`latest` to the same digest once the Container rehearsal and the Check workflow
-pass for that exact commit. Failed checks leave `latest` unchanged; older runs
-cannot replace the current verified image after a newer master commit. A manual
+`latest` to the same digest once the Container build and its own rehearsal
+pass. The Check workflow runs independently in parallel and reports failures
+without blocking image publication. A failed image build or rehearsal still
+leaves `latest` unchanged; older runs cannot replace the current verified image
+after a newer master commit. A manual
 Container dispatch from `master` with `publish=true` is optional and publishes
 only the tested revision tag, not `latest`. The pinned TypeScript rollback
 reference is preserved.

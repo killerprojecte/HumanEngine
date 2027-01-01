@@ -4,6 +4,7 @@ import (
 	"context"
 	"math"
 
+	"github.com/killerprojecte/HumanEngine/backend/internal/jsjson"
 	"github.com/killerprojecte/HumanEngine/backend/internal/modelservice"
 	"github.com/killerprojecte/HumanEngine/backend/internal/providerwire"
 )
@@ -126,37 +127,7 @@ func (m *NativeModels) Embeddings(ctx context.Context, model EmbeddingModel, inp
 				return
 			}
 			if !modelservice.IsBuiltin(provider.Protocol) {
-				raw, e := m.customOperation(ctx, a, "embeddings", batch)
-				if e != nil {
-					done(nil, e)
-					return
-				}
-				value, ok := raw.(map[string]any)
-				if !ok {
-					done(nil, safe("invalid_embedding_response"))
-					return
-				}
-				rows, ok := value["vectors"].([]any)
-				if !ok {
-					done(nil, safe("invalid_provider_response"))
-					return
-				}
-				data := make([]any, len(rows))
-				for i, v := range rows {
-					data[i] = map[string]any{"index": float64(i), "embedding": v}
-				}
-				vectors, _, e := providerwire.ParseEmbeddings(map[string]any{"data": data}, len(batch))
-				if e != nil {
-					done(nil, safe(e.Error()))
-					return
-				}
-				usage, e := providerwire.NormalizedUsage(value["usage"])
-				if e != nil {
-					done(nil, safe(e.Error()))
-					return
-				}
-				observeCallUsage(ctx, usage)
-				done(&EmbeddingResult{vectors, usage, model.ID}, nil)
+				done(nil, safe("protocol_operation_unsupported"))
 				return
 			}
 			body := map[string]any{"model": model.APIModelName, "input": batch, "encoding_format": "float"}

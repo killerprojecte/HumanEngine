@@ -1,15 +1,14 @@
 package recovery
 
 import (
+	"encoding/json"
 	"context"
 	"crypto/sha256"
 	"database/sql"
 	"encoding/hex"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -210,109 +209,6 @@ func TestMaintenanceAdmissionRejectsMismatch(t *testing.T) {
 	}
 	if e := independentMaintenancePath(m.database, link); e == nil {
 		t.Fatal("symlink admitted")
-	}
-}
-
-func TestMaintenanceActualSourceAdmission(t *testing.T) {
-	cmd := exec.Command("node", "--import", "tsx", "backend/internal/recovery/testdata/maintenance.mjs", t.TempDir())
-	cmd.Dir = "../../.."
-	output, e := cmd.CombinedOutput()
-	if e != nil {
-		t.Fatalf("actual source oracle: %v\n%s", e, output)
-	}
-	var oracle struct {
-		Database, Authority               string
-		ExtensionRaw, ExtensionUpgraded   string
-		Cases                             []struct{ Name, Raw, SourceGate, Combined string }
-		MetadataCases                     []struct{ Name, Raw, Error, State string }
-		Paths                             map[string]string
-		RolledBackReader, CommittedReader int
-	}
-	if e = json.Unmarshal(output, &oracle); e != nil {
-		t.Fatal(e, string(output))
-	}
-	if oracle.RolledBackReader != 1 || oracle.CommittedReader != 10 {
-		t.Fatal("source reader behavior", oracle)
-	}
-	a, e := Open(context.Background(), oracle.Authority)
-	if e != nil {
-		t.Fatal(e)
-	}
-	defer a.Close()
-	db, e := sql.Open("sqlite3", oracle.Database)
-	if e != nil {
-		t.Fatal(e)
-	}
-	defer db.Close()
-	c, e := db.Conn(context.Background())
-	if e != nil {
-		t.Fatal(e)
-	}
-	defer c.Close()
-	for _, tc := range oracle.Cases {
-		t.Run(tc.Name, func(t *testing.T) {
-			if _, e := c.ExecContext(context.Background(), "UPDATE recovery_gate SET value=?", tc.Raw); e != nil {
-				t.Fatal(e)
-			}
-			_, e := AdmitMaintenance(context.Background(), c, oracle.Database, a)
-			got := ""
-			if e != nil {
-				got = e.Error()
-			}
-			if got != tc.Combined {
-				t.Fatalf("source gate=%q, source gate+reconcile prefix=%q, Go=%q", tc.SourceGate, tc.Combined, got)
-			}
-		})
-	}
-	for _, tc := range oracle.MetadataCases {
-		t.Run("metadata/"+tc.Name, func(t *testing.T) {
-			if _, e := c.ExecContext(context.Background(), "UPDATE recovery_gate SET value=?", tc.Raw); e != nil {
-				t.Fatal(e)
-			}
-			g, _, e := maintenanceMetadata(context.Background(), c)
-			got := ""
-			if e != nil {
-				got = e.Error()
-			}
-			if got != tc.Error {
-				t.Fatalf("source metadata=%q Go=%q", tc.Error, got)
-			}
-			live, e := ReadGate(context.Background(), c)
-			wantLive := tc.Error == "" && tc.State == "ready" && g.MinimumReader <= ReaderCapability
-			if (e == nil) != wantLive {
-				t.Fatalf("live ready acceptance=%v error=%v", wantLive, e)
-			}
-			if wantLive && live != g {
-				t.Fatalf("live/maintenance metadata differ: %+v %+v", live, g)
-			}
-		})
-	}
-	if _, e := c.ExecContext(context.Background(), "UPDATE recovery_gate SET value=?", oracle.ExtensionRaw); e != nil {
-		t.Fatal(e)
-	}
-	m, e := AdmitMaintenance(context.Background(), c, oracle.Database, a)
-	if e != nil {
-		t.Fatal(e)
-	}
-	if e = m.Apply(context.Background(), 10, func(*MaintenanceTx) error { return nil }); e != nil {
-		t.Fatal(e)
-	}
-	var upgraded string
-	if e = c.QueryRowContext(context.Background(), "SELECT value FROM recovery_gate WHERE id=1").Scan(&upgraded); e != nil {
-		t.Fatal(e)
-	}
-	if upgraded != oracle.ExtensionUpgraded {
-		t.Fatalf("UTF-16 extension upgrade differs from actual source:\nGo: %s\nTS: %s", upgraded, oracle.ExtensionUpgraded)
-	}
-	for name, path := range map[string]string{"contained": filepath.Join(filepath.Dir(oracle.Database), "authority"), "lexicalDots": filepath.Join(filepath.Dir(oracle.Database), "..authority"), "independent": oracle.Authority, "symlink": filepath.Join(filepath.Dir(oracle.Authority), "linked")} {
-		e := independentMaintenancePath(oracle.Database, path)
-		got := ""
-		if e != nil {
-			got = e.Error()
-		}
-		if got != oracle.Paths[name] {
-			t.Fatalf("path %s: Go %q source %q", name, got, oracle.Paths[name])
-		}
 	}
 }
 

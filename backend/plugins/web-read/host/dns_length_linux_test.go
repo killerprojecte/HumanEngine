@@ -27,7 +27,7 @@ func TestOSDNSLengthNativeBoundary(t *testing.T) {
 	if output, err := exec.Command(cc, "-std=c11", "-shared", "-fPIC", "-o", shim, "testdata/dns-native-shim.c", "-ldl").CombinedOutput(); err != nil {
 		t.Fatalf("fixture: %v %s", err, output)
 	}
-	for _, kind := range []string{"Go", "NodeSource"} {
+	for _, kind := range []string{"Go"} {
 		t.Run(kind, func(t *testing.T) {
 			ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 			defer cancel()

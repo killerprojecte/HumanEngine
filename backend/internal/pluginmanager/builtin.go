@@ -65,7 +65,7 @@ func (m *Manager) registerWASM(descriptor BuiltinDescriptor, builtin bool) error
 	tail := make(chan struct{})
 	close(tail)
 	life, cancel := context.WithCancel(context.Background())
-	m.items[id] = &item{builtin: builtin, manifest: manifest, artifact: descriptor.LoadArtifact, factory: descriptor.Start, policy: policy, tail: tail, ctx: life, cancel: cancel, pages: []any{}, actions: map[string]string{}}
+	m.items[id] = &item{builtin: builtin, manifest: manifest, artifact: descriptor.LoadArtifact, factory: descriptor.Start, policy: policy, tail: tail, ctx: life, cancel: cancel, pages: []any{}, actions: map[string]func(context.Context, *jsjson.Object) (any, error){}}
 	m.order = append(m.order, id)
 	return nil
 }

@@ -623,6 +623,9 @@ export interface paths {
                     role?: "planner" | "priority-planner" | "replyer" | "learning" | "vision" | "embedding";
                     modelId?: string;
                     status?: "completed" | "failed";
+                    sceneId?: string;
+                    turnId?: string;
+                    batchId?: string;
                 };
                 header?: never;
                 path?: never;
@@ -660,6 +663,11 @@ export interface paths {
                                 /** @enum {string|null} */
                                 failureReason: "cancelled" | "first_content_timeout" | "request_timeout" | "stream_idle_timeout" | "stream_interrupted" | "request_failed" | null;
                                 tokensPerSecond: number | null;
+                                sceneId?: string;
+                                turnId?: string;
+                                batchId?: string;
+                                traceId?: string;
+                                stage?: string;
                             }[];
                             nextCursor: number | null;
                             retentionDays: number;
@@ -5956,6 +5964,440 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/settings/reranker": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                200: {
+                    headers: { [name: string]: unknown };
+                    content: { "application/json": components["schemas"]["RerankerConfig"] };
+                };
+                401: {
+                    headers: { [name: string]: unknown };
+                    content: { "application/json": components["schemas"]["Error"] };
+                };
+                503: {
+                    headers: { [name: string]: unknown };
+                    content: { "application/json": components["schemas"]["Error"] };
+                };
+            };
+        };
+        put: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody: {
+                content: { "application/json": components["schemas"]["RerankerConfigWrite"] };
+            };
+            responses: {
+                200: {
+                    headers: { [name: string]: unknown };
+                    content: { "application/json": components["schemas"]["RerankerConfig"] };
+                };
+                400: {
+                    headers: { [name: string]: unknown };
+                    content: { "application/json": components["schemas"]["Error"] };
+                };
+                401: {
+                    headers: { [name: string]: unknown };
+                    content: { "application/json": components["schemas"]["Error"] };
+                };
+                503: {
+                    headers: { [name: string]: unknown };
+                    content: { "application/json": components["schemas"]["Error"] };
+                };
+            };
+        };
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/settings/reranker/probe": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody: {
+                content: { "application/json": components["schemas"]["RerankerProbeRequest"] };
+            };
+            responses: {
+                200: {
+                    headers: { [name: string]: unknown };
+                    content: { "application/json": components["schemas"]["RerankerProbeReport"] };
+                };
+                400: {
+                    headers: { [name: string]: unknown };
+                    content: { "application/json": components["schemas"]["Error"] };
+                };
+                401: {
+                    headers: { [name: string]: unknown };
+                    content: { "application/json": components["schemas"]["Error"] };
+                };
+                503: {
+                    headers: { [name: string]: unknown };
+                    content: { "application/json": components["schemas"]["Error"] };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/social-state": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: {
+            parameters: {
+                query: {
+                    sceneId: string;
+                };
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                200: {
+                    headers: { [name: string]: unknown };
+                    content: { "application/json": components["schemas"]["SocialSceneState"] };
+                };
+                400: {
+                    headers: { [name: string]: unknown };
+                    content: { "application/json": components["schemas"]["Error"] };
+                };
+                401: {
+                    headers: { [name: string]: unknown };
+                    content: { "application/json": components["schemas"]["Error"] };
+                };
+                503: {
+                    headers: { [name: string]: unknown };
+                    content: { "application/json": components["schemas"]["Error"] };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/social-state/person": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody: {
+                content: { "application/json": components["schemas"]["SocialPersonPatch"] };
+            };
+            responses: {
+                200: {
+                    headers: { [name: string]: unknown };
+                    content: { "application/json": components["schemas"]["SocialSceneState"] };
+                };
+                400: {
+                    headers: { [name: string]: unknown };
+                    content: { "application/json": components["schemas"]["Error"] };
+                };
+                401: {
+                    headers: { [name: string]: unknown };
+                    content: { "application/json": components["schemas"]["Error"] };
+                };
+                503: {
+                    headers: { [name: string]: unknown };
+                    content: { "application/json": components["schemas"]["Error"] };
+                };
+            };
+        };
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/social-state/anchor": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete: {
+            parameters: {
+                query: {
+                    sceneId: string;
+                    loopId?: string;
+                };
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                200: {
+                    headers: { [name: string]: unknown };
+                    content: { "application/json": components["schemas"]["SocialSceneState"] };
+                };
+                400: {
+                    headers: { [name: string]: unknown };
+                    content: { "application/json": components["schemas"]["Error"] };
+                };
+                401: {
+                    headers: { [name: string]: unknown };
+                    content: { "application/json": components["schemas"]["Error"] };
+                };
+                503: {
+                    headers: { [name: string]: unknown };
+                    content: { "application/json": components["schemas"]["Error"] };
+                };
+            };
+        };
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/logs/events": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: {
+            parameters: {
+                query?: {
+                    afterSeq?: number;
+                    beforeSeq?: number;
+                    sceneId?: string;
+                    turnId?: string;
+                    batchId?: string;
+                    level?: string;
+                    module?: string;
+                    q?: string;
+                    limit?: number;
+                };
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                200: {
+                    headers: { [name: string]: unknown };
+                    content: { "application/json": components["schemas"]["ObservabilityEventPage"] };
+                };
+                400: {
+                    headers: { [name: string]: unknown };
+                    content: { "application/json": components["schemas"]["Error"] };
+                };
+                401: {
+                    headers: { [name: string]: unknown };
+                    content: { "application/json": components["schemas"]["Error"] };
+                };
+                503: {
+                    headers: { [name: string]: unknown };
+                    content: { "application/json": components["schemas"]["Error"] };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/messages/relations": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: {
+            parameters: {
+                query: {
+                    sceneId: string;
+                    messageId: string;
+                };
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                200: {
+                    headers: { [name: string]: unknown };
+                    content: { "application/json": components["schemas"]["MessageRelationsNeighborhood"] };
+                };
+                400: {
+                    headers: { [name: string]: unknown };
+                    content: { "application/json": components["schemas"]["Error"] };
+                };
+                401: {
+                    headers: { [name: string]: unknown };
+                    content: { "application/json": components["schemas"]["Error"] };
+                };
+                503: {
+                    headers: { [name: string]: unknown };
+                    content: { "application/json": components["schemas"]["Error"] };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/turn-inspector": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get: {
+            parameters: {
+                query?: {
+                    turnId?: string;
+                    sceneId?: string;
+                    messageId?: string;
+                };
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody?: never;
+            responses: {
+                200: {
+                    headers: { [name: string]: unknown };
+                    content: { "application/json": components["schemas"]["TurnInspectorResponse"] };
+                };
+                400: {
+                    headers: { [name: string]: unknown };
+                    content: { "application/json": components["schemas"]["Error"] };
+                };
+                401: {
+                    headers: { [name: string]: unknown };
+                    content: { "application/json": components["schemas"]["Error"] };
+                };
+                404: {
+                    headers: { [name: string]: unknown };
+                    content: { "application/json": components["schemas"]["Error"] };
+                };
+                503: {
+                    headers: { [name: string]: unknown };
+                    content: { "application/json": components["schemas"]["Error"] };
+                };
+            };
+        };
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/entities/resolve": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post: {
+            parameters: {
+                query?: never;
+                header?: never;
+                path?: never;
+                cookie?: never;
+            };
+            requestBody: {
+                content: { "application/json": components["schemas"]["EntitiesResolveRequest"] };
+            };
+            responses: {
+                200: {
+                    headers: { [name: string]: unknown };
+                    content: { "application/json": components["schemas"]["EntitiesResolveResponse"] };
+                };
+                400: {
+                    headers: { [name: string]: unknown };
+                    content: { "application/json": components["schemas"]["Error"] };
+                };
+                401: {
+                    headers: { [name: string]: unknown };
+                    content: { "application/json": components["schemas"]["Error"] };
+                };
+                503: {
+                    headers: { [name: string]: unknown };
+                    content: { "application/json": components["schemas"]["Error"] };
+                };
+            };
+        };
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
@@ -7950,6 +8392,228 @@ export interface components {
                 /** @enum {string} */
                 completionBasis: "participant_self_report_not_observed_event";
             })[];
+        };
+        RerankerConfig: {
+            enabled: boolean;
+            endpoint: string;
+            model: string;
+            topN: number;
+            timeoutMs: number;
+            scoreWeight: number;
+            apiKeyConfigured: boolean;
+        };
+        RerankerConfigWrite: {
+            enabled: boolean;
+            endpoint: string;
+            model: string;
+            topN: number;
+            timeoutMs: number;
+            scoreWeight: number;
+            apiKey?: string;
+            clearApiKey?: boolean;
+        };
+        RerankerProbeRequest: {
+            endpoint?: string;
+            model?: string;
+            apiKey?: string;
+            timeoutMs?: number;
+        };
+        RerankerProbeReport: {
+            ok: boolean;
+            latencyMs: number;
+            topScore?: number;
+            errorCode?: string;
+        };
+        SocialPersonBond: {
+            personId: string;
+            displayName?: string;
+            familiarity: number;
+            warmth: number;
+            interactionCount: number;
+            lastInteractionAt: string;
+            recentTone: string;
+            lastTurnId?: string;
+        };
+        SocialOpenLoop: {
+            id: string;
+            speakerId?: string;
+            summary: string;
+            sourceMessageId?: string;
+            status?: string;
+            createdAt: string;
+        };
+        SocialEpisodeAnchor: {
+            anchorSeq?: number;
+            summary: string;
+            keyTopics: string[];
+            activeSpeakers: string[];
+            sourceMessageIds?: string[];
+            coveredThroughMessageId?: string;
+            updatedAt: string;
+        };
+        SocialSceneState: {
+            sceneId: string;
+            people: components["schemas"]["SocialPersonBond"][];
+            openLoops: components["schemas"]["SocialOpenLoop"][];
+            episodeAnchor: components["schemas"]["SocialEpisodeAnchor"] | null;
+            episodeHistory?: components["schemas"]["SocialEpisodeAnchor"][];
+        };
+        SocialPersonPatch: {
+            sceneId: string;
+            personId: string;
+            displayName?: string;
+            familiarity?: number;
+            warmth?: number;
+            recentTone?: string;
+        };
+        ObservabilityEventRecord: {
+            seq: number;
+            id: string;
+            at: string;
+            atMs: number;
+            level: string;
+            module: string;
+            code: string;
+            stage?: string;
+            status?: string;
+            sceneId?: string;
+            turnId?: string;
+            batchId?: string;
+            traceId?: string;
+            requestId?: string;
+            durationMs?: number;
+            summary?: string;
+            log: Record<string, unknown>;
+        };
+        ObservabilityEventPage: {
+            items: components["schemas"]["ObservabilityEventRecord"][];
+            latestSeq: number;
+            hasMore: boolean;
+        };
+        MessageRelationRow: {
+            sceneId: string;
+            messageId: string;
+            senderId: string;
+            senderDisplayName?: string;
+            replyToMessageId?: string;
+            turnId?: string;
+            direction: string;
+            status: string;
+            sentAtMs: number;
+        };
+        MessageRelationsNeighborhood: {
+            sceneId: string;
+            messageId: string;
+            item: components["schemas"]["MessageRelationRow"] | null;
+            quotedParent?: components["schemas"]["MessageRelationRow"];
+            replies: components["schemas"]["MessageRelationRow"][];
+            turnId?: string;
+            hasTrace: boolean;
+        };
+        ResolvedSceneSummary: {
+            id: string;
+            name: string;
+            kind: string;
+            adapterId: string;
+            platformSceneId: string;
+        };
+        ResolvedPersonSummary: {
+            sceneId: string;
+            personId: string;
+            displayName: string;
+            platformUserId?: string;
+            avatarUrl?: string;
+            familiarity?: number;
+            warmth?: number;
+            recentTone?: string;
+        };
+        EntitiesResolveRequest: {
+            sceneIds?: string[];
+            people?: {
+                sceneId: string;
+                personId: string;
+            }[];
+            messages?: {
+                sceneId: string;
+                messageId: string;
+            }[];
+        };
+        EntitiesResolveResponse: {
+            scenes: { [key: string]: components["schemas"]["ResolvedSceneSummary"] };
+            people: { [key: string]: components["schemas"]["ResolvedPersonSummary"] };
+            messages: { [key: string]: components["schemas"]["MessageRelationRow"] };
+        };
+        ReplyTraceView: {
+            sceneId: string;
+            turnId: string;
+            status: string;
+            reason: string;
+            action?: string;
+            counts?: { [key: string]: number };
+            failureCode?: string;
+            deliveryTool?: string;
+            targetMessageIds?: string[];
+            contextMessageIds?: string[];
+            participation?: {
+                action: string;
+                reasonCode: string;
+            };
+            plan?: {
+                strategy: string;
+                constraints?: string[];
+                facts?: {
+                    text: string;
+                    evidenceIds: string[];
+                }[];
+                expressionGoals?: string[];
+            };
+            steps: {
+                stage: string;
+                status: string;
+                durationMs: number;
+                modelId?: string;
+                tools?: string[];
+                reason?: string;
+                results?: number;
+            }[] | null;
+            deliveries: {
+                messageId: string;
+                sentAtMs: number;
+            }[];
+        };
+        TurnInspectorResponse: {
+            turnId: string;
+            sceneId: string;
+            scene?: components["schemas"]["ResolvedSceneSummary"];
+            trace?: components["schemas"]["ReplyTraceView"];
+            messages: components["schemas"]["MessageRelationRow"][];
+            modelCalls: {
+                id: number;
+                at: string;
+                modelId: string;
+                providerId: string;
+                apiModelName: string;
+                role: string;
+                status: "completed" | "failed";
+                attempt: number;
+                inputTokens: number | null;
+                outputTokens: number | null;
+                cacheReadInputTokens: number | null;
+                cacheWriteInputTokens: number | null;
+                durationMs: number;
+                firstTokenMs: number | null;
+                firstTokenKind: "text" | "reasoning" | "tool" | null;
+                transportMode: "stream" | "non_stream" | "custom" | "unknown";
+                failureReason: "cancelled" | "first_content_timeout" | "request_timeout" | "stream_idle_timeout" | "stream_interrupted" | "request_failed" | null;
+                tokensPerSecond: number | null;
+                sceneId?: string;
+                turnId?: string;
+                batchId?: string;
+                traceId?: string;
+                stage?: string;
+            }[];
+            events: components["schemas"]["ObservabilityEventRecord"][];
+            bonds?: components["schemas"]["SocialPersonBond"][];
         };
     };
     responses: never;

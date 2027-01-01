@@ -68,3 +68,18 @@ The learning queue uses a short disclosure for source admission. Its log link
 prefills the existing local search instead of adding a second status panel or
 exposing message bodies. Keep the default view focused on queue counts, and
 retain a textual explanation and full-sized touch target on mobile.
+
+## Reranker and interpersonal social state
+
+Pinned Nuxt UI and UX guidance for **Submit Feedback**, **Loading Buttons**,
+**Empty States**, **Visible Keyboard Focus**, and **Touch Targets** informs
+`RerankerSettings.vue` (under model routes) and `MemorySocialState.vue` (under
+memory activity):
+
+- Keep save feedback and sanitized connectivity probe diagnostics adjacent to
+  the action buttons, disable duplicate submissions while writes or probes are
+  in flight, and never echo raw secret values or upstream error bodies.
+- Distinguish loading (`USkeleton`), transport failure (`UAlert` with retry),
+  and empty interpersonal state (`people`, `openLoops`, `episodeAnchor`), using
+  `tabular-nums`, keyboard-focusable horizontal table wrappers, and `min-h-11`
+  mobile touch targets.

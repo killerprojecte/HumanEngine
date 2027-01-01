@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { budgetPreset, type BudgetPresetName } from '../../src/budget/presets'
+import { budgetPreset, type BudgetPresetName } from '~/utils/budget-presets'
 import type { components } from '~/types/api'
 type Settings = components['schemas']['Settings']
 const settings = defineModel<Settings>({ required: true })

@@ -2,12 +2,8 @@ package providertransport
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
-	"github.com/killerprojecte/HumanEngine/backend/internal/modelservice"
 	"net/http"
-	"os"
-	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -64,65 +60,3 @@ func TestOperationRouterNewConfigurationDoesNotRetireAcceptedCall(t *testing.T) 
 	}
 }
 
-func TestCapturedRouterContinuationDoesNotCrossRouters(t *testing.T) {
-	initial, host, _ := v1Models(t)
-	defer host.Close(context.Background())
-	// One source turn retains one Router; a different Router must not adopt its
-	// opaque assistant even when both share the exact host and model identifier.
-	parent := &NativeModels{Host: host}
-	parent.Router = func(context.Context) (*NativeModels, error) {
-		zero, timeout := float64(0), float64(1000)
-		policy, err := modelservice.New(modelservice.Config{Providers: []modelservice.Provider{{ID: "p", Protocol: "fixture:custom", RetryCount: &zero, TimeoutMS: &timeout}}, Models: []modelservice.Model{{ID: "m", ProviderID: "p", APIModelName: "synthetic", Capabilities: []string{"text"}}}, Routes: []modelservice.Route{{Role: "replyer", OrderedModelIDs: []string{"m"}}}}, modelservice.Options{})
-		if err != nil {
-			return nil, err
-		}
-		return &NativeModels{Host: host, Policy: policy, Client: initial.Client, Providers: initial.Providers, ProviderSnapshots: initial.ProviderSnapshots, ModelSnapshots: initial.ModelSnapshots}, nil
-	}
-	captured, release, err := parent.AcquireRouter(context.Background())
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer release()
-	first, err := captured.Complete(context.Background(), diagnosticRequest())
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer first.Release()
-	next, err := captured.Complete(context.Background(), CompletionRequest{Role: "replyer", Messages: []*Message{first.Assistant}})
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer next.Release()
-	if next.Text != "continued" {
-		t.Fatal("same-router continuation lost", next.Text)
-	}
-	other, err := parent.Complete(context.Background(), CompletionRequest{Role: "replyer", Messages: []*Message{first.Assistant}})
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer other.Release()
-	if other.Text != "fresh" {
-		t.Fatal("different router adopted opaque continuation", other.Text)
-	}
-	raw, err := os.ReadFile("testdata/router-lifetime-source.json")
-	if err != nil {
-		t.Fatal(err)
-	}
-	var source struct {
-		Cases []string `json:"cases"`
-	}
-	if err = json.Unmarshal(raw, &source); err != nil {
-		t.Fatal(err)
-	}
-	for i, actual := range []string{first.Text, next.Text, other.Text} {
-		want := strings.SplitN(source.Cases[i], ":", 2)[1]
-		if actual != want {
-			t.Fatalf("source router case%d: got%s want%s", i, actual, want)
-		}
-	}
-
-	release()
-	if err = parent.CloseAndWait(context.Background()); err != nil {
-		t.Fatal(err)
-	}
-}

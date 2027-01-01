@@ -22,7 +22,6 @@ import (
 	"github.com/killerprojecte/HumanEngine/backend/internal/memoryservice"
 	"github.com/killerprojecte/HumanEngine/backend/internal/observability"
 	"github.com/killerprojecte/HumanEngine/backend/internal/observability/logdelivery"
-	"github.com/killerprojecte/HumanEngine/backend/internal/plugins"
 	"github.com/killerprojecte/HumanEngine/backend/internal/proactiveowner"
 	"github.com/killerprojecte/HumanEngine/backend/internal/providertransport"
 	"github.com/killerprojecte/HumanEngine/backend/internal/recovery"
@@ -58,7 +57,6 @@ type Options struct {
 	Entries     []string
 	Builtins    []string
 	Diagnostics io.Writer
-	Host        plugins.V1HostOptions
 	HTTP        *http.Client
 	Counter     providertransport.CounterRegistry
 	LookupEnv   func(string) (string, bool)
@@ -113,7 +111,7 @@ func (o Options) mediaDirectory() (string, error) {
 // lifetimes. No fixture schema, fake provider, synthetic authority or media fetch
 // implementation is selected here.
 func Open(ctx context.Context, o Options) (_ *Application, err error) {
-	if o.Node == "" || o.PluginRoot == "" {
+	if o.PluginRoot == "" {
 		return nil, errors.New("application_dependencies_required")
 	}
 	var installationOwner *installation.Store

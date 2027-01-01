@@ -79,7 +79,7 @@ func runWebReadColdPhase(t *testing.T, phase, root, page, request, entry string)
 			Database: filepath.Join(root, "live/main.sqlite"), AuthorityDirectory: filepath.Join(root, "authority"),
 			VectorExtension: filepath.Join(os.Getenv("HE_SOURCE_ROOT"), "node_modules/sqlite-vec-linux-x64/vec0.so"), SourceTimezone: "UTC",
 		},
-		PluginRoot: pkg, ImageLibrary: os.Getenv("HE_IMAGE_LIBRARY"), Node: "node", AdminToken: "synthetic-token", Locale: "en-US",
+		PluginRoot: pkg, ImageLibrary: os.Getenv("HE_IMAGE_LIBRARY"), AdminToken: "synthetic-token", Locale: "en-US",
 		Entries: []string{entry}, Builtins: []string{},
 	})
 	if err != nil {
@@ -103,7 +103,7 @@ func runWebReadColdPhase(t *testing.T, phase, root, page, request, entry string)
 	if field(cfg, "maxChars") != float64(256) || field(cfg, "timeoutMs") != float64(5400) {
 		t.Fatal("package settings changed", cfg)
 	}
-	if !a.WASM.Loaded(id) || a.Bridge.Host.PID() != 0 {
+	if !a.WASM.Loaded(id) {
 		t.Fatal("expected restored WASM without Node")
 	}
 	run(t, ctx, a, "web-"+phase, origin)

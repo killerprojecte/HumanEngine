@@ -127,18 +127,14 @@ func TestRuntimePreviewNativePreflightFailureDoesNotEnroll(t *testing.T) {
 	if source == "" || images == "" {
 		t.Fatal("real native dependency paths required")
 	}
-	node, err := exec.LookPath("node")
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, dependency := range []string{"image", "node", "vector"} {
+	for _, dependency := range []string{"image", "vector"} {
 		t.Run(dependency, func(t *testing.T) {
 			root := t.TempDir()
 			pluginRoot := filepath.Join(root, "plugins")
 			if err := os.Mkdir(pluginRoot, 0700); err != nil {
 				t.Fatal(err)
 			}
-			config := runtimeConfig{authority: filepath.Join(root, "authority"), vector: filepath.Join(source, "node_modules/sqlite-vec-linux-x64/vec0.so"), images: images, node: node, pluginRoot: pluginRoot, timezone: "UTC", locale: "en-US"}
+			config := runtimeConfig{authority: filepath.Join(root, "authority"), vector: filepath.Join(source, "node_modules/sqlite-vec-linux-x64/vec0.so"), images: images, pluginRoot: pluginRoot, timezone: "UTC", locale: "en-US"}
 			var want string
 			switch dependency {
 			case "image":
@@ -147,9 +143,6 @@ func TestRuntimePreviewNativePreflightFailureDoesNotEnroll(t *testing.T) {
 					t.Fatal(err)
 				}
 				want = "runtime_preview_image_library_invalid"
-			case "node":
-				config.node = filepath.Join(root, "missing-node")
-				want = "runtime_preview_node_required"
 			case "vector":
 				config.vector = filepath.Join(root, "missing-vector.so")
 				want = "runtime_preview_sqlite_vec_invalid"

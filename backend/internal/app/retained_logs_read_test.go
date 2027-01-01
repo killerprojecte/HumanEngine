@@ -35,7 +35,4 @@ func TestApplicationRetainedLogsReadActualOwner(t *testing.T) {
 	if response.Code != http.StatusOK {
 		t.Fatal("source log status route unavailable", response.Code, response.Body.String())
 	}
-	if app.Bridge.Host.PID() != 0 {
-		t.Fatal("logs read spawned Node without V1 plugins")
-	}
 }

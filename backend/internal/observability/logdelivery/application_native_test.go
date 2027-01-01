@@ -7,7 +7,6 @@ import (
 	"errors"
 	"io"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -33,17 +32,13 @@ func TestApplicationActualFileWriteAndCloseRetainInstallation(t *testing.T) {
 	if source == "" || images == "" || os.Getenv("REQUIRE_ICU") == "" {
 		t.Fatal("exact native application profile is required; no silent skip")
 	}
-	node, err := exec.LookPath("node")
-	if err != nil {
-		t.Fatal(err)
-	}
 	root := t.TempDir()
 	writeGate, closeGate := make(chan struct{}), make(chan struct{})
 	var writeOnce, closeOnce sync.Once
 	releaseWrite := func() { writeOnce.Do(func() { close(writeGate) }) }
 	releaseClose := func() { closeOnce.Do(func() { close(closeGate) }) }
 	probe := logdelivery.NewHeldFileOwnerForAppTest(io.Discard, writeGate, closeGate)
-	options := app.Options{Installation: installation.Options{Database: filepath.Join(root, "data/main.sqlite"), AuthorityDirectory: filepath.Join(root, "authority"), VectorExtension: filepath.Join(source, "node_modules/sqlite-vec-linux-x64/vec0.so"), SourceTimezone: "UTC"}, ImageLibrary: images, Locale: "en-US", PluginRoot: t.TempDir(), Node: node, AdminToken: "synthetic-token", Entries: []string{}, Diagnostics: io.Discard, LogRegistry: probe.Registry}
+	options := app.Options{Installation: installation.Options{Database: filepath.Join(root, "data/main.sqlite"), AuthorityDirectory: filepath.Join(root, "authority"), VectorExtension: filepath.Join(source, "node_modules/sqlite-vec-linux-x64/vec0.so"), SourceTimezone: "UTC"}, ImageLibrary: images, Locale: "en-US", PluginRoot: t.TempDir(), AdminToken: "synthetic-token", Entries: []string{}, Diagnostics: io.Discard, LogRegistry: probe.Registry}
 	a, err := app.Open(context.Background(), options)
 	if err != nil {
 		releaseWrite()

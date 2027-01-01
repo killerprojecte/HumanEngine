@@ -17,12 +17,16 @@ import (
 	"github.com/killerprojecte/HumanEngine/backend/internal/learningowner"
 	"github.com/killerprojecte/HumanEngine/backend/internal/memeengine"
 	"github.com/killerprojecte/HumanEngine/backend/internal/memoryservice"
+	"github.com/killerprojecte/HumanEngine/backend/internal/messagerelations"
 	"github.com/killerprojecte/HumanEngine/backend/internal/modelcalls"
+	"github.com/killerprojecte/HumanEngine/backend/internal/observabilitystore"
 	"github.com/killerprojecte/HumanEngine/backend/internal/observability"
 	"github.com/killerprojecte/HumanEngine/backend/internal/pluginmanager"
 	"github.com/killerprojecte/HumanEngine/backend/internal/providertransport"
 	"github.com/killerprojecte/HumanEngine/backend/internal/recovery"
 	"github.com/killerprojecte/HumanEngine/backend/internal/replytrace"
+	"github.com/killerprojecte/HumanEngine/backend/internal/reranker"
+	"github.com/killerprojecte/HumanEngine/backend/internal/socialstate"
 	"github.com/killerprojecte/HumanEngine/backend/internal/storage"
 	"github.com/killerprojecte/HumanEngine/backend/internal/usageview"
 	"net/http"
@@ -58,6 +62,10 @@ type Server struct {
 	modelCalls               *modelcalls.Store
 	modelCallsPublisher      *recovery.ReadPublisher
 	replyTraces              *replytrace.Store
+	rerankerStore            *reranker.Store
+	socialStore              *socialstate.Store
+	eventStore               *observabilitystore.Store
+	messageRelations         *messagerelations.Store
 	diagnostics              DiagnosticReader
 	diagnosticPublisher      *recovery.ReadPublisher
 	configuration            *configurationOwner
@@ -152,13 +160,15 @@ func (s *Server) serveHTTP(w http.ResponseWriter, r *http.Request, available boo
 	commitmentID, commitmentRead := memoryCommitmentRoute(r.Method, path)
 	commitmentRead = commitmentRead && s.commitmentRead != nil
 	simulation := s.runtimeStatus != nil && simulationsPath(path)
+	v2Extension := (s.rerankerStore != nil || s.socialStore != nil) && rerankerOrSocialPath(path)
+	v2ObsRel := (s.eventStore != nil || s.messageRelations != nil || s.replyTraces != nil) && v2ObservabilityOrRelationsPath(path)
 	var mediaRequest sceneMediaRequest
 	var sceneMedia bool
 	if !sceneRead && s.runtimeStatus != nil && s.memes != nil {
 		mediaRequest, sceneMedia = sceneMediaRoute(r.Method, path)
 	}
 	id := r.Header.Get("X-Request-ID")
-	if simulation || embeddingFamily || learningAdmin || budgetAdmin || memoryKnowledge || memoryRelations || reviewRelation || memoryPeople || memoryIdentities || memoryHistory || assertionHistory || workspaceEpisodes || memorySemantics || semanticReview || workspaceWorkingSet || workspacePin || commitmentRead || (s.configuration != nil && (path == "/api/rules" || path == "/api/persona/versions" || r.Method == http.MethodPost && strings.HasPrefix(path, "/api/models/") && strings.HasSuffix(path, "/probe"))) || (s.memoryDelete != nil && memoryDeletePath(path)) || (s.logStatus != nil && logStatusPath(path)) {
+	if v2Extension || v2ObsRel || simulation || embeddingFamily || learningAdmin || budgetAdmin || memoryKnowledge || memoryRelations || reviewRelation || memoryPeople || memoryIdentities || memoryHistory || assertionHistory || workspaceEpisodes || memorySemantics || semanticReview || workspaceWorkingSet || workspacePin || commitmentRead || (s.configuration != nil && (path == "/api/rules" || path == "/api/persona/versions" || r.Method == http.MethodPost && strings.HasPrefix(path, "/api/models/") && strings.HasSuffix(path, "/probe"))) || (s.memoryDelete != nil && memoryDeletePath(path)) || (s.logStatus != nil && logStatusPath(path)) {
 		// Source requestIdFor assigns a fresh UUID, never trusting a caller's ID.
 		b := make([]byte, 16)
 		_, _ = rand.Read(b)
@@ -179,7 +189,7 @@ func (s *Server) serveHTTP(w http.ResponseWriter, r *http.Request, available boo
 		w.Header().Del("Cache-Control")
 		w.Header().Del("X-Content-Type-Options")
 	}
-	if (s.configuration != nil && configurationPath(path)) || (s.sceneConfiguration != nil && sceneConfigurationPath(path)) {
+	if !v2Extension && !v2ObsRel && ((s.configuration != nil && configurationPath(path)) || (s.sceneConfiguration != nil && sceneConfigurationPath(path))) {
 		w.Header().Del("Cache-Control")
 		w.Header().Del("X-Content-Type-Options")
 	}
@@ -188,7 +198,7 @@ func (s *Server) serveHTTP(w http.ResponseWriter, r *http.Request, available boo
 		w.Header().Del("X-Content-Type-Options")
 	}
 	authenticationError := func(status int, message string) {
-		if embeddingFamily || memoryKnowledge || memoryRelations || reviewRelation || memoryPeople || memoryIdentities || memoryHistory || assertionHistory || workspaceEpisodes || memorySemantics || semanticReview || workspaceWorkingSet || workspacePin || commitmentRead || (s.memoryDelete != nil && memoryDeletePath(path)) {
+		if v2Extension || v2ObsRel || embeddingFamily || memoryKnowledge || memoryRelations || reviewRelation || memoryPeople || memoryIdentities || memoryHistory || assertionHistory || workspaceEpisodes || memorySemantics || semanticReview || workspaceWorkingSet || workspacePin || commitmentRead || (s.memoryDelete != nil && memoryDeletePath(path)) {
 			if r.Method == "HEAD" {
 				w.WriteHeader(status)
 			} else {
@@ -241,6 +251,14 @@ func (s *Server) serveHTTP(w http.ResponseWriter, r *http.Request, available boo
 	}
 	if path == replyTracePath && s.replyTraces != nil && (r.Method == http.MethodGet || r.Method == http.MethodHead) {
 		s.serveReplyTrace(w, r, available, id)
+		return
+	}
+	if v2Extension {
+		s.serveRerankerAndSocial(w, r, available, path, id)
+		return
+	}
+	if v2ObsRel {
+		s.serveV2ObservabilityAndRelations(w, r, available, path, id)
 		return
 	}
 	if s.logStatus != nil && logStatusPath(path) {

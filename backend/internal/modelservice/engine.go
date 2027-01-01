@@ -545,7 +545,15 @@ func releaseUnpublished(value any) {
 
 type diagnosticScopeKey struct{}
 
-type DiagnosticScope struct{ Stage, SceneID, TurnID string }
+type DiagnosticScope struct{ Stage, SceneID, TurnID, BatchID, TraceID string }
+
+func CurrentDiagnosticScope(ctx context.Context) DiagnosticScope {
+	if ctx == nil {
+		return DiagnosticScope{}
+	}
+	scope, _ := ctx.Value(diagnosticScopeKey{}).(DiagnosticScope)
+	return scope
+}
 
 func WithDiagnosticScope(ctx context.Context, scope DiagnosticScope) context.Context {
 	return context.WithValue(ctx, diagnosticScopeKey{}, scope)

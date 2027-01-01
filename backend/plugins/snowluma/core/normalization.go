@@ -320,7 +320,7 @@ func Normalize(adapter, account string, event *jsjson.Object, origin, receivedAt
 				return nil, nil, err
 			}
 			_ = message.Set("replyToId", reply)
-		case typeName == "image" || typeName == "mface" || typeName == "sticker" || typeName == "emoji":
+		case typeName == "image" || typeName == "mface" || typeName == "marketface" || typeName == "sticker" || typeName == "emoji":
 			image, err := imageParts(sceneID, typeName, data)
 			if err != nil {
 				return nil, nil, err
@@ -475,9 +475,9 @@ func imageParts(sceneID, kind string, data *jsjson.Object) ([]any, error) {
 		}
 		parts = append(parts, makeObject("type", "media", "mediaType", "image/unknown", "assetId", "ob:media:"+encoded))
 	}
-	summary := label(first(property(data, "summary"), property(data, "name")))
+	summary := label(first(property(data, "summary"), property(data, "name"), property(data, "text")))
 	subtype := ""
-	switch value := property(data, "sub_type").(type) {
+	switch value := first(property(data, "sub_type"), property(data, "subType")).(type) {
 	case string:
 		subtype = label(value)
 	case float64:
@@ -487,10 +487,11 @@ func imageParts(sceneID, kind string, data *jsjson.Object) ([]any, error) {
 		}
 		subtype = label(text)
 	}
-	emoji := truthy(property(data, "emoji_id")) || truthy(property(data, "emoji_package_id"))
+	emoji := truthy(property(data, "emoji_id")) || truthy(property(data, "emoji_package_id")) ||
+		truthy(property(data, "emojiId")) || truthy(property(data, "emojiPackageId"))
 	if kind != "image" || summary != "" || subtype != "" || emoji {
 		actualKind := kind
-		if kind == "image" && emoji {
+		if kind == "marketface" || (kind == "image" && emoji) {
 			actualKind = "mface"
 		}
 		metadata := makeObject("kind", actualKind)
@@ -508,9 +509,175 @@ func imageParts(sceneID, kind string, data *jsjson.Object) ([]any, error) {
 	}
 	return parts, nil
 }
+var defaultQQFaceLabels = map[string]string{
+	"0": "惊讶",
+	"1": "撇嘴",
+	"2": "色",
+	"3": "发呆",
+	"4": "得意",
+	"5": "流泪",
+	"6": "害羞",
+	"7": "闭嘴",
+	"8": "睡",
+	"9": "大哭",
+	"10": "尴尬",
+	"11": "发怒",
+	"12": "调皮",
+	"13": "龇牙",
+	"14": "微笑",
+	"15": "难过",
+	"16": "酷",
+	"18": "抓狂",
+	"19": "吐",
+	"20": "偷笑",
+	"21": "可爱",
+	"22": "白眼",
+	"23": "傲慢",
+	"24": "饥饿",
+	"25": "困",
+	"26": "惊恐",
+	"27": "流汗",
+	"28": "憨笑",
+	"29": "悠闲",
+	"30": "奋斗",
+	"31": "咒骂",
+	"32": "疑问",
+	"33": "嘘",
+	"34": "晕",
+	"35": "折磨",
+	"36": "衰",
+	"37": "骷髅",
+	"38": "敲打",
+	"39": "再见",
+	"41": "发抖",
+	"42": "爱情",
+	"43": "跳跳",
+	"46": "猪头",
+	"49": "拥抱",
+	"53": "蛋糕",
+	"54": "闪电",
+	"55": "炸弹",
+	"56": "刀",
+	"57": "足球",
+	"59": "便便",
+	"60": "咖啡",
+	"61": "饭",
+	"63": "玫瑰",
+	"64": "凋谢",
+	"66": "爱心",
+	"67": "心碎",
+	"69": "礼物",
+	"74": "太阳",
+	"75": "月亮",
+	"76": "赞",
+	"77": "踩",
+	"78": "握手",
+	"79": "胜利",
+	"85": "飞吻",
+	"86": "怄火",
+	"89": "西瓜",
+	"96": "冷汗",
+	"97": "擦汗",
+	"98": "抠鼻",
+	"99": "鼓掌",
+	"100": "糗大了",
+	"101": "坏笑",
+	"102": "左哼哼",
+	"103": "右哼哼",
+	"104": "哈欠",
+	"105": "鄙视",
+	"106": "委屈",
+	"107": "快哭了",
+	"108": "阴险",
+	"109": "亲亲",
+	"110": "吓",
+	"111": "可怜",
+	"112": "菜刀",
+	"113": "啤酒",
+	"114": "篮球",
+	"115": "乒乓",
+	"116": "示爱",
+	"117": "瓢虫",
+	"118": "抱拳",
+	"119": "勾引",
+	"120": "拳头",
+	"121": "差劲",
+	"122": "爱你",
+	"123": "NO",
+	"124": "OK",
+	"125": "转圈",
+	"126": "磕头",
+	"127": "回头",
+	"128": "跳绳",
+	"129": "挥手",
+	"130": "激动",
+	"172": "眨眼睛",
+	"173": "泪奔",
+	"174": "无奈",
+	"175": "卖萌",
+	"176": "小纠结",
+	"177": "喷血",
+	"178": "斜眼笑",
+	"179": "doge",
+	"181": "骚扰",
+	"182": "笑哭",
+	"183": "我最美",
+	"185": "羊驼",
+	"187": "幽灵",
+	"212": "托腮",
+	"262": "脑阔疼",
+	"264": "捂脸",
+	"265": "辣眼睛",
+	"266": "哦哟",
+	"267": "头秃",
+	"268": "问号脸",
+	"269": "暗中观察",
+	"270": "emm",
+	"271": "吃瓜",
+	"272": "呵呵哒",
+	"273": "我酸了",
+	"277": "汪汪",
+	"278": "汗",
+	"281": "无眼笑",
+	"282": "敬礼",
+	"284": "面无表情",
+	"285": "摸鱼",
+	"287": "哦",
+	"293": "锦鲤",
+	"294": "期待",
+	"297": "拜谢",
+	"298": "元宝",
+	"299": "牛啊",
+	"305": "右亲亲",
+	"306": "牛气冲天",
+	"307": "喵喵",
+	"311": "打call",
+	"312": "变形",
+	"314": "仔细分析",
+	"317": "菜汪",
+	"318": "崇拜",
+	"319": "比心",
+	"320": "庆祝",
+	"324": "吃糖",
+	"326": "生气",
+}
+func isScalarFaceID(v any) bool {
+	switch v.(type) {
+	case string, float64:
+		return true
+	default:
+		return false
+	}
+}
+
 func facePart(data *jsjson.Object) (*jsjson.Object, error) {
-	name := label(first(property(data, "text"), property(data, "name"), property(data, "summary")))
-	value := first(property(data, "id"), "")
+	rawName := first(property(data, "text"), property(data, "name"), property(data, "summary"))
+	if resultObj, ok := property(data, "raw").(*jsjson.Object); ok && resultObj != nil && nullish(rawName) {
+		rawName = first(property(resultObj, "faceText"), property(resultObj, "text"))
+	}
+	name := label(rawName)
+	rawID := property(data, "id")
+	value := first(rawID, "")
 	identifier, err := jsString(value)
 	if err != nil {
 		return nil, err
@@ -520,6 +687,9 @@ func facePart(data *jsjson.Object) (*jsjson.Object, error) {
 		if character < '0' || character > '9' {
 			valid = false
 		}
+	}
+	if name == "" && valid && isScalarFaceID(rawID) {
+		name = defaultQQFaceLabels[identifier]
 	}
 	metadata := new(jsjson.Object)
 	if valid {

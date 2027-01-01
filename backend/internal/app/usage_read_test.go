@@ -48,7 +48,4 @@ func TestApplicationUsageReadsDedicatedPublisher(t *testing.T) {
 	if len(values) != 1 || field(values[0], "day") != "2026-11-01T05:00:00.000Z" || field(values[0], "role") != "replyer" {
 		t.Fatal(values)
 	}
-	if app.Bridge.Host.PID() != 0 {
-		t.Fatal("read unexpectedly started Node")
-	}
 }

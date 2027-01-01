@@ -207,9 +207,6 @@ func TestApplicationMemoryDeleteActualSourceHTTP(t *testing.T) {
 					t.Errorf("header %s = %q want %q", name, got, want)
 				}
 			}
-			if a.Bridge.Host.PID() != 0 {
-				t.Fatal("deletion spawned model/Node")
-			}
 		})
 	}
 }

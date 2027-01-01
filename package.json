@@ -8,20 +8,16 @@
   },
   "scripts": {
     "dev": "nuxt dev --host 127.0.0.1",
-    "build": "nuxt build && node scripts/build-recovery-cli.mjs && node scripts/build-runtime-workers.mjs",
-    "start": "node .output/server/index.mjs",
+    "build": "nuxt generate",
     "postinstall": "nuxt prepare",
     "contract": "node --import tsx scripts/contract.ts",
     "contract:check": "node --import tsx scripts/contract.ts --check",
     "test": "node --import tsx --test --test-concurrency=1 tests/*.test.ts",
-    "typecheck": "tsc -p tsconfig.runtime.json && nuxt typecheck",
+    "typecheck": "nuxt typecheck",
     "check": "npm run contract:check && npm test && npm run typecheck",
     "ui:design": "bash scripts/ui-ux-pro-max.sh generate",
     "format": "prettier --write .",
-    "format:check": "prettier --check .",
-    "backup": "node --import tsx scripts/backup.ts",
-    "restore": "node --import tsx scripts/restore.ts",
-    "benchmark:vectors": "node --import tsx scripts/vector-benchmark.ts"
+    "format:check": "prettier --check ."
   },
   "dependencies": {
     "@hono/zod-openapi": "1.6.3",

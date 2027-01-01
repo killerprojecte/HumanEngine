@@ -1,7 +1,18 @@
 <script setup lang="ts">
 const { t, locale, setLocale } = useI18n()
-const { authenticated, authReady, authMessage, restoreSession, loginSession, logoutSession } =
+const { client, authenticated, authReady, authMessage, restoreSession, loginSession, logoutSession } =
   useApi()
+const runtimeHealth = ref<'healthy' | 'warning' | 'idle'>('idle')
+let healthTimer: ReturnType<typeof setInterval> | undefined
+async function checkRuntimeHealth() {
+  if (!authenticated.value || document.hidden) return
+  try {
+    const res = await client.GET('/api/status')
+    runtimeHealth.value = res.data ? 'healthy' : 'warning'
+  } catch {
+    runtimeHealth.value = 'warning'
+  }
+}
 const route = useRoute()
 const sidebarPreference = useCookie<boolean | null>('humanengine-sidebar-collapsed', {
   default: () => null,
@@ -109,9 +120,11 @@ onMounted(() => {
   window.addEventListener('pageshow', revalidate)
   window.addEventListener('focus', revalidate)
   document.addEventListener('visibilitychange', onVisibility)
-  void restoreSession()
+  void restoreSession().then(() => void checkRuntimeHealth())
+  healthTimer = setInterval(() => void checkRuntimeHealth(), 20000)
 })
 onBeforeUnmount(() => {
+  if (healthTimer) clearInterval(healthTimer)
   authChannel?.close()
   window.removeEventListener('pageshow', revalidate)
   window.removeEventListener('focus', revalidate)
@@ -222,6 +235,18 @@ onBeforeUnmount(() => {
                 class="hidden lg:flex"
             /></template>
             <template #right>
+              <NuxtLink
+                v-if="runtimeHealth !== 'idle'"
+                to="/logs"
+                class="hidden sm:inline-flex items-center gap-1.5 rounded-full border border-default px-2.5 py-1 text-xs text-muted hover:text-default transition-colors"
+                :title="t(runtimeHealth === 'healthy' ? 'navRuntimeHealthy' : 'navRuntimeDegraded')"
+              >
+                <span
+                  class="size-2 rounded-full"
+                  :class="runtimeHealth === 'healthy' ? 'bg-emerald-500' : 'bg-amber-500'"
+                />
+                <span>{{ t(runtimeHealth === 'healthy' ? 'navRuntimeHealthy' : 'navRuntimeDegraded') }}</span>
+              </NuxtLink>
               <USelect
                 :model-value="locale"
                 :items="[

@@ -1,7 +1,6 @@
 import {WebSocketServer} from 'ws'
 import {once} from 'node:events'
 import {readFileSync,writeFileSync} from 'node:fs'
-import {OneBotAdapter} from '../../../../../src/plugins/builtin/snowluma/transport.ts'
 const sockets=new Set()
 let closeFrame,physicalClose
 const frameSeen=new Promise(r=>closeFrame=r),closed=new Promise(r=>physicalClose=r)
@@ -18,19 +17,4 @@ server.on('connection',socket=>{
 const url=`ws://127.0.0.1:${server.address().port}`
 if(process.argv.includes('--peer')){
  console.log(JSON.stringify({url}));process.stdin.resume();process.stdin.on('end',()=>{for(const s of sockets)s.terminate();server.close()})
-}else{
- const adapter=new OneBotAdapter({id:'snowluma',accountId:'42',url,timeoutMs:1000,reconnectMs:100},{})
- try{
-  await adapter.connect()
-  const request=adapter.action('invalid-utf8',{}).then(()=>({unexpectedSuccess:true}),e=>({error:e.code,transmitted:e.transmitted}))
-  const frame=await frameSeen
-  const configuredCloseTimeout=adapter.socket._closeTimeout
-  const openBeforeDispose=sockets.size===1
-  adapter.dispose()
-  const action=await request
-  await closed
-  const data={frame,configuredCloseTimeout,openBeforeDispose,closedAfterDispose:sockets.size===0,action}
-  const output=JSON.stringify(data,null,2)+'\n',target=new URL('./testdata/ws-close-source.json',import.meta.url)
-  if(process.argv.includes('--check')){if(readFileSync(target,'utf8')!==output)throw Error('close source changed')}else writeFileSync(target,output)
- }finally{adapter.dispose();for(const s of sockets)s.terminate();await new Promise(r=>server.close(r))}
 }

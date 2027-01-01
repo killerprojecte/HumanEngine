@@ -1145,6 +1145,9 @@ watch(section, () => {
         <p v-if="!filteredRoles.length" class="p-8 text-center text-muted">
           {{ t('uxNoMatches') }}
         </p>
+        <div class="border-t border-default p-4">
+          <RerankerSettings :config-busy="operationBusy || editorOpen" />
+        </div>
       </template>
       <template v-else>
         <div class="p-4 sm:p-6 space-y-6">

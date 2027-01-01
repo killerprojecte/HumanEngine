@@ -2,16 +2,13 @@ package sourceadmission
 
 import (
 	"context"
-	"crypto/sha256"
 	"encoding/json"
-	"fmt"
 	"github.com/killerprojecte/HumanEngine/backend/internal/assertionauthority"
 	"github.com/killerprojecte/HumanEngine/backend/internal/assertions"
 	"github.com/killerprojecte/HumanEngine/backend/internal/jsjson"
 	"github.com/killerprojecte/HumanEngine/backend/internal/recovery"
 	"github.com/killerprojecte/HumanEngine/backend/internal/sourceevents"
 	"os"
-	"path/filepath"
 	"strings"
 	"testing"
 )
@@ -45,32 +42,6 @@ func TestActualSourceOracle(t *testing.T) {
 
 	if data.Node != "v24.22.1" || data.Timezone != "UTC" {
 		t.Fatalf("unexpected source runtime metadata: %q %q", data.Node, data.Timezone)
-	}
-	required := []string{
-		"src/memory/write/source-admission.ts", "src/memory/write/subject-attribution.ts",
-		"src/memory/knowledge/admission.ts", "src/memory/knowledge/facade.ts", "src/memory/knowledge/service.ts", "src/memory/knowledge/qualification.ts", "src/memory/knowledge/contracts.ts",
-		"src/memory/learning/contracts.ts", "src/memory/learning/source-evidence.ts",
-		"src/memory/domain/proofs.ts", "src/memory/domain/events.ts", "src/memory/domain/record-values.ts",
-		"src/memory/read/assertion-authority.ts", "src/memory/read/domain-source-events.ts",
-		"src/memory/read/bound-parents.ts", "src/memory/read/proof-parents.ts", "src/memory/read/provenance.ts", "src/memory/read/applicability.ts",
-		"package-lock.json", "backend/tests/generate-source-admission-fixtures.mjs",
-	}
-	if len(data.Sources) != len(required) {
-		t.Fatalf("oracle requires exactly %d source hashes, got %d", len(required), len(data.Sources))
-	}
-	for _, path := range required {
-		want, present := data.Sources[path]
-		if !present {
-			t.Fatalf("oracle missing required hash: %s", path)
-		}
-		raw, e := os.ReadFile(filepath.Join("..", "..", "..", filepath.FromSlash(path)))
-		if e != nil {
-			t.Fatal(e)
-		}
-		got := fmt.Sprintf("%x", sha256.Sum256(raw))
-		if got != want {
-			t.Fatalf("source drift %s: got %s want %s; regenerate actual-source oracle", path, got, want)
-		}
 	}
 	for _, c := range data.Cases {
 		t.Run(c.Op+"/"+c.Name, func(t *testing.T) {

@@ -1,5 +1,8 @@
 <script setup lang="ts">
+import ChatMemberDrawer from '~/components/ChatMemberDrawer.vue'
 import ChatReplyTrace from '~/components/ChatReplyTrace.vue'
+import ScenePolicyPopover from '~/components/ScenePolicyPopover.vue'
+import TurnInspectorDrawer from '~/components/TurnInspectorDrawer.vue'
 import type { components } from '~/types/api'
 import { humanName, mediaLabelKey } from '~/utils/chatIdentity'
 import { historyReasonKey } from '~/utils/chatMedia'
@@ -57,7 +60,55 @@ const mobileList = ref(true),
   scenesError = ref('')
 const identityMessage = ref<Message>(),
   identityOpen = ref(false)
+const route = useRoute()
 const traceModal = ref<InstanceType<typeof ChatReplyTrace> | null>(null)
+const waterfallDrawer = ref<InstanceType<typeof TurnInspectorDrawer> | null>(null)
+const highlightedMessageId = ref('')
+const autoSync = ref(false)
+const remoteRelationPreview = ref<{ forMessageId: string; sender: string; status: string; turnId?: string } | null>(null)
+let highlightTimer: ReturnType<typeof setTimeout> | undefined
+let autoSyncTimer: ReturnType<typeof setInterval> | undefined
+
+function pulseHighlight(id: string) {
+  highlightedMessageId.value = id
+  clearTimeout(highlightTimer)
+  highlightTimer = setTimeout(() => {
+    if (highlightedMessageId.value === id) highlightedMessageId.value = ''
+  }, 2600)
+}
+
+async function jumpToMessage(targetId: string, sourceMessageId?: string) {
+  if (!targetId) return
+  remoteRelationPreview.value = null
+  const el = transcript.value?.querySelector<HTMLElement>(`[data-message-id="${CSS.escape(targetId)}"]`)
+  if (el) {
+    following.value = false
+    el.scrollIntoView({ behavior: 'smooth', block: 'center' })
+    pulseHighlight(targetId)
+    return
+  }
+  if (mode.value === 'real' && sceneId.value) {
+    try {
+      const res = await client.GET('/api/messages/relations', {
+        params: { query: { sceneId: sceneId.value, messageId: targetId } },
+      })
+      if (res.data?.item && sourceMessageId) {
+        remoteRelationPreview.value = {
+          forMessageId: sourceMessageId,
+          sender: res.data.item.senderDisplayName || (res.data.item.senderId === 'bot' ? t('cfBot') : res.data.item.senderId),
+          status: res.data.item.status,
+          turnId: res.data.turnId,
+        }
+      }
+    } catch {
+      // Ignore best-effort lookup failure
+    }
+  }
+}
+
+function onSceneUpdated(updated: Scene) {
+  scenes.value = scenes.value.map((s) => (s.id === updated.id ? { ...s, ...updated } : s))
+}
 const simulationUnread = ref(0)
 const lastMessages = ref<Record<string, Message | undefined>>({})
 const sceneName = (scene: Scene) =>
@@ -140,6 +191,10 @@ async function loadScenes() {
     if (disposed) return
     if (!result.data || result.error) throw new Error('Unavailable')
     scenes.value = result.data
+    const qScene = typeof route.query.sceneId === 'string' ? route.query.sceneId.trim() : ''
+    if (qScene && result.data.some((s) => s.id === qScene)) {
+      selectScene(qScene)
+    }
   } catch {
     if (!disposed) scenesError.value = t('networkError')
   } finally {
@@ -311,6 +366,17 @@ async function replaceHistory(items: Message[], version: number) {
     : undefined
   const offset = anchor?.getBoundingClientRect().top ?? 0
   history.value = items
+  const qMsg = typeof route.query.messageId === 'string' ? route.query.messageId.trim() : ''
+  if (qMsg && items.some((m) => m.id === qMsg)) {
+    await nextTick()
+    const targetEl = transcript.value?.querySelector<HTMLElement>(`[data-message-id="${CSS.escape(qMsg)}"]`)
+    if (targetEl) {
+      following.value = false
+      targetEl.scrollIntoView({ behavior: 'smooth', block: 'center' })
+      pulseHighlight(qMsg)
+      return
+    }
+  }
   if (!anchor || !pane) return
   await nextTick()
   if (
@@ -502,11 +568,18 @@ function beforeUnload(event: BeforeUnloadEvent) {
 }
 onMounted(() => {
   window.addEventListener('beforeunload', beforeUnload)
+  autoSyncTimer = setInterval(() => {
+    if (autoSync.value && mode.value === 'real' && sceneId.value && !historyLoading.value && !document.hidden) {
+      void preview()
+    }
+  }, 5000)
   void initialize()
   void loadScenes()
 })
 onBeforeUnmount(() => {
   disposed = true
+  clearTimeout(highlightTimer)
+  if (autoSyncTimer) clearInterval(autoSyncTimer)
   ++operationGeneration
   sendController?.abort()
   ++historyGeneration
@@ -665,16 +738,33 @@ onBeforeUnmount(() => {
             @click="resetOpen = true"
             >{{ t('cfNewSession') }}</UButton
           >
-          <UButton
-            v-else
-            class="shrink-0 whitespace-nowrap"
-            color="neutral"
-            variant="outline"
-            :loading="historyLoading"
-            :disabled="!sceneId || historyLoading"
-            @click="preview()"
-            >{{ t('refresh') }}</UButton
-          >
+          <div v-else class="flex items-center gap-1.5 shrink-0">
+            <ScenePolicyPopover
+              v-if="selectedScene"
+              :scene="selectedScene"
+              @updated="onSceneUpdated"
+            />
+            <UButton
+              color="neutral"
+              :variant="autoSync ? 'soft' : 'ghost'"
+              size="sm"
+              :icon="autoSync ? 'i-lucide-radio' : 'i-lucide-pause-circle'"
+              :aria-pressed="autoSync"
+              :disabled="!sceneId"
+              @click="autoSync = !autoSync"
+            >
+              <span class="hidden lg:inline">{{ t(autoSync ? 'cwAutoSyncOn' : 'cwAutoSyncOff') }}</span>
+            </UButton>
+            <UButton
+              class="shrink-0 whitespace-nowrap"
+              color="neutral"
+              variant="outline"
+              :loading="historyLoading"
+              :disabled="!sceneId || historyLoading"
+              @click="preview()"
+              >{{ t('refresh') }}</UButton
+            >
+          </div>
         </header>
         <div v-if="mode === 'simulation'" class="shrink-0 px-4 sm:px-6 pt-3 space-y-2">
           <UAlert v-if="simulationError" color="error" :title="simulationError" />
@@ -800,12 +890,15 @@ onBeforeUnmount(() => {
             >
               <article
                 data-chat-message
+                :data-message-id="message.id"
                 :aria-posinset="messageIndex + 1"
                 :aria-setsize="shown.length"
-                class="flex items-start gap-3"
+                class="group flex items-start gap-3 rounded-2xl transition-colors duration-300"
                 :class="{
                   'flex-row-reverse':
                     mode === 'simulation' && message.senderId === 'simulation-user',
+                  'ring-2 ring-primary/60 bg-primary/5 p-1.5 -m-1.5':
+                    highlightedMessageId === message.id,
                 }"
               >
                 <button
@@ -858,12 +951,32 @@ onBeforeUnmount(() => {
                         : 'bg-default rounded-tl-sm'
                     "
                   >
-                    <p
-                      v-if="message.replyToId"
-                      class="mb-2 border-l-2 border-primary pl-2 text-xs text-muted break-words"
-                    >
-                      {{ t('replyTo') }} {{ replyName(message.replyToId) }}
-                    </p>
+                    <div v-if="message.replyToId" class="mb-2 space-y-1">
+                      <button
+                        type="button"
+                        class="block w-full cursor-pointer border-l-2 border-primary pl-2 text-left text-xs text-muted hover:text-primary break-words transition-colors"
+                        @click="jumpToMessage(message.replyToId, message.id)"
+                      >
+                        {{ t('replyTo') }} {{ replyName(message.replyToId) }}
+                      </button>
+                      <div
+                        v-if="remoteRelationPreview && remoteRelationPreview.forMessageId === message.id"
+                        class="flex flex-wrap items-center justify-between gap-2 rounded bg-muted/70 px-2.5 py-1.5 text-[11px] text-muted"
+                      >
+                        <span>
+                          {{ remoteRelationPreview.sender }} ·
+                          {{ remoteRelationPreview.status === 'recalled' ? t('tiRecalled') : t('cwOutOfWindowQuote') }}
+                        </span>
+                        <button
+                          v-if="remoteRelationPreview.turnId"
+                          type="button"
+                          class="text-primary hover:underline cursor-pointer"
+                          @click="waterfallDrawer?.inspectTurn(remoteRelationPreview.turnId!, sceneId)"
+                        >
+                          {{ t('tiOpenWaterfall') }}
+                        </button>
+                      </div>
+                    </div>
                     <p v-if="message.status !== 'available'" class="italic text-muted">
                       {{ t('unavailableMessage') }}
                     </p>
@@ -959,25 +1072,21 @@ onBeforeUnmount(() => {
         </div>
       </section>
     </div>
-    <ChatReplyTrace ref="traceModal" :active-scene-id="mode === 'real' ? sceneId : ''" />
-    <UModal
+    <ChatReplyTrace
+      ref="traceModal"
+      :active-scene-id="mode === 'real' ? sceneId : ''"
+      @open-waterfall="(tid, sid) => waterfallDrawer?.inspectTurn(tid, sid)"
+    />
+    <TurnInspectorDrawer ref="waterfallDrawer" />
+    <ChatMemberDrawer
       v-model:open="identityOpen"
-      :title="identityMessage ? senderName(identityMessage) : t('cwUnknownMember')"
-      :description="t('cwIdentityHelp')"
-    >
-      <template #body
-        ><dl v-if="identityMessage" class="space-y-4 text-sm">
-          <div v-if="identityMessage.senderPlatformId">
-            <dt class="text-muted">{{ t('cwPlatformAccount') }}</dt>
-            <dd class="mt-1 break-all">{{ identityMessage.senderPlatformId }}</dd>
-          </div>
-          <div>
-            <dt class="text-muted">{{ t('cwInternalIdentity') }}</dt>
-            <dd class="font-mono text-xs mt-1 break-all">{{ identityMessage.senderId }}</dd>
-          </div>
-        </dl></template
-      >
-    </UModal>
+      :scene-id="mode === 'real' ? sceneId : ''"
+      :mode="mode"
+      :sender-id="identityMessage?.senderId ?? ''"
+      :display-name="identityMessage ? senderName(identityMessage) : ''"
+      :avatar-url="identityMessage?.senderAvatarUrl"
+      :platform-id="identityMessage?.senderPlatformId"
+    />
     <UModal
       :open="resetOpen"
       :dismissible="!resetBlocked"

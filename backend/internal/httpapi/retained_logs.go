@@ -12,7 +12,7 @@ import (
 // Delivery status is bound separately, and only to the actual source Store.
 // The raw Logger cannot manufacture its bounded per-sink counters.
 func retainedLogsPath(path string) bool {
-	return (path == "/api/logs" || strings.HasPrefix(path, "/api/logs/")) && path != "/api/logs/status" && !strings.HasPrefix(path, "/api/logs/status/")
+	return (path == "/api/logs" || strings.HasPrefix(path, "/api/logs/")) && path != "/api/logs/status" && !strings.HasPrefix(path, "/api/logs/status/") && path != "/api/logs/events" && !strings.HasPrefix(path, "/api/logs/events/")
 }
 
 // WithRetainedLogs binds the server's actual logger to the same database and

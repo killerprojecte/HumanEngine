@@ -1,7 +1,9 @@
 <script setup lang="ts">
+import EntityChip from '~/components/EntityChip.vue'
+import TurnInspectorDrawer from '~/components/TurnInspectorDrawer.vue'
 import type { components } from '~/types/api'
-import { localizedError, presentationCatalog } from '../../src/diagnostics/flow-catalog'
-import { readableLog, diagnosticLines, type ReadableLog } from '../../src/diagnostics/format'
+import { localizedError, presentationCatalog } from '~/utils/diagnostics/flow-catalog'
+import { readableLog, diagnosticLines, type ReadableLog } from '~/utils/diagnostics/format'
 type Log = components['schemas']['Log']
 type Diagnostic = components['schemas']['Diagnostic'] | components['schemas']['DiagnosticSummary']
 const { t, locale } = useI18n(),
@@ -101,7 +103,14 @@ const search = ref(''),
   level = ref('all'),
   moduleFilter = ref('*'),
   traceFilter = ref('*'),
-  statusFilter = ref('*')
+  statusFilter = ref('*'),
+  sceneFilter = ref('')
+const waterfallDrawer = ref<InstanceType<typeof TurnInspectorDrawer> | null>(null)
+const latestSeq = ref(0),
+  earliestSeq = ref(0),
+  hasOlderArchive = ref(false),
+  loadingOlder = ref(false),
+  eventStreamMode = ref<'unknown' | 'events' | 'legacy'>('unknown')
 const correlationIds = (log: Log) =>
   [
     log.turnId,
@@ -156,6 +165,7 @@ const filtered = computed(() => {
     (log) =>
       (level.value === 'all' || log.level === level.value) &&
       (moduleFilter.value === '*' || log.module === moduleFilter.value) &&
+      (!sceneFilter.value || log.sceneId === sceneFilter.value) &&
       (traceFilter.value === '*' || correlationIds(log).includes(traceFilter.value)) &&
       (statusFilter.value === '*' || log.status === statusFilter.value) &&
       (!query ||
@@ -279,23 +289,71 @@ async function refresh(force = false) {
   }
   try {
     await Promise.all([
-      read(client.GET('/api/logs', { signal }), (items, failure) => {
-        logError.value = failure
-        if (!items) return
-        lastFetched.value = new Date().toISOString()
-        // The API returns newest first. Keep one bounded snapshot, oldest at the top.
-        const previous = new Map(logs.value.map((log) => [log.id, log]))
-        const next = items.reverse().map((log) => {
-          const old = previous.get(log.id)
-          return old && JSON.stringify(old) === JSON.stringify(log) ? old : log
-        })
-        if (next.length !== logs.value.length || next.some((row, i) => row !== logs.value[i])) {
-          logs.value = next
-          const visible = new Set(next.map((log) => log.id))
-          expanded.value = new Set([...expanded.value].filter((id) => visible.has(id)))
+      (async () => {
+        if (eventStreamMode.value !== 'legacy') {
+          const evRes = await client
+            .GET('/api/logs/events', {
+              signal,
+              params: {
+                query:
+                  latestSeq.value > 0 && !force
+                    ? { afterSeq: latestSeq.value, limit: 150 }
+                    : { limit: 150 },
+              },
+            })
+            .catch(() => undefined)
+          if (!active()) return
+          if (evRes?.data) {
+            eventStreamMode.value = 'events'
+            logError.value = ''
+            lastFetched.value = new Date().toISOString()
+            const page = evRes.data
+            if (latestSeq.value > 0 && !force) {
+              if (page.items.length) {
+                const existingIds = new Set(logs.value.map((l) => l.id))
+                const appended = page.items
+                  .map((r) => r.log as unknown as Log)
+                  .filter((l) => !existingIds.has(l.id))
+                if (appended.length) {
+                  const combined = [...logs.value, ...appended]
+                  logs.value = combined.length > 1000 ? combined.slice(combined.length - 1000) : combined
+                  if (live.value) void scrollToLatest()
+                }
+                const maxInPage = page.items[page.items.length - 1]?.seq ?? latestSeq.value
+                latestSeq.value = Math.max(latestSeq.value, maxInPage, page.latestSeq)
+              }
+            } else {
+              // Initial DESC page -> reverse to chronological ASC
+              const asc = [...page.items].reverse()
+              logs.value = asc.map((r) => r.log as unknown as Log)
+              latestSeq.value = page.latestSeq
+              earliestSeq.value = asc[0]?.seq ?? 0
+              hasOlderArchive.value = page.hasMore
+              if (live.value) void scrollToLatest()
+            }
+            return
+          }
+          if (evRes?.response && [404, 501, 503].includes(evRes.response.status)) {
+            eventStreamMode.value = 'legacy'
+          }
         }
-        if (live.value) void scrollToLatest()
-      }),
+        await read(client.GET('/api/logs', { signal }), (items, failure) => {
+          logError.value = failure
+          if (!items) return
+          lastFetched.value = new Date().toISOString()
+          const previous = new Map(logs.value.map((log) => [log.id, log]))
+          const next = items.reverse().map((log) => {
+            const old = previous.get(log.id)
+            return old && JSON.stringify(old) === JSON.stringify(log) ? old : log
+          })
+          if (next.length !== logs.value.length || next.some((row, i) => row !== logs.value[i])) {
+            logs.value = next
+            const visible = new Set(next.map((log) => log.id))
+            expanded.value = new Set([...expanded.value].filter((id) => visible.has(id)))
+          }
+          if (live.value) void scrollToLatest()
+        })
+      })(),
       readDiagnostics(active),
       read(client.GET('/api/logs/status', { signal }), (status, failure) => {
         delivery.value = status
@@ -383,10 +441,39 @@ function timestamp(at: string) {
   const date = new Date(at)
   return Number.isNaN(date.getTime()) ? date.toString() : dateFormat.value.format(date)
 }
+async function loadOlderArchive() {
+  if (loadingOlder.value || !hasOlderArchive.value || earliestSeq.value <= 1) return
+  loadingOlder.value = true
+  pause()
+  try {
+    const res = await client.GET('/api/logs/events', {
+      params: { query: { beforeSeq: earliestSeq.value, limit: 150 } },
+    })
+    if (res.data) {
+      const olderAsc = [...res.data.items].reverse()
+      const existing = new Set(logs.value.map((l) => l.id))
+      const prepended = olderAsc
+        .map((r) => r.log as unknown as Log)
+        .filter((l) => !existing.has(l.id))
+      if (prepended.length) {
+        logs.value = [...prepended, ...logs.value]
+      }
+      earliestSeq.value = olderAsc[0]?.seq ?? earliestSeq.value
+      hasOlderArchive.value = res.data.hasMore
+    }
+  } finally {
+    loadingOlder.value = false
+  }
+}
+
 watch(
-  () => route.query.q,
-  (query) => {
-    search.value = typeof query === 'string' ? query.trim() : ''
+  () => [route.query.q, route.query.turnId, route.query.sceneId] as const,
+  ([qVal, turnVal, sceneVal]) => {
+    search.value = typeof qVal === 'string' ? qVal.trim() : ''
+    sceneFilter.value = typeof sceneVal === 'string' ? sceneVal.trim() : ''
+    if (typeof turnVal === 'string' && turnVal.trim()) {
+      traceFilter.value = turnVal.trim()
+    }
   },
   { immediate: true },
 )
@@ -495,7 +582,24 @@ onBeforeUnmount(() => {
                 ? t('lgUpdated', { time: timestamp(lastFetched) })
                 : t(busy ? 'uxLoading' : 'lgNotFetched')
           }}</span
-          ><span>{{ t('uxLogBounded') }}</span>
+          ><span>{{ t(eventStreamMode === 'events' ? 'lgSqliteStream' : 'uxLogBounded') }}</span>
+          <button
+            v-if="hasOlderArchive && eventStreamMode === 'events'"
+            type="button"
+            class="text-indigo-300 hover:text-indigo-200 underline cursor-pointer"
+            :disabled="loadingOlder"
+            @click="loadOlderArchive"
+          >
+            {{ t(loadingOlder ? 'uxLoading' : 'lgLoadOlderArchive') }}
+          </button>
+          <button
+            v-if="sceneFilter"
+            type="button"
+            class="inline-flex items-center gap-1 rounded bg-slate-800 px-2 py-0.5 text-cyan-200 hover:bg-slate-700 cursor-pointer"
+            @click="sceneFilter = ''"
+          >
+            {{ t('scConversation') }}: {{ sceneFilter.slice(0, 12) }} ×
+          </button>
         </div>
         <button
           v-if="!live"
@@ -588,8 +692,35 @@ onBeforeUnmount(() => {
               >{{ log.durationMs }} ms</span
             >
           </button>
-          <div v-if="expanded.has(log.id) && correlationIds(log)[0]" class="ml-6 my-2">
+          <div
+            v-if="expanded.has(log.id) && (correlationIds(log)[0] || log.sceneId)"
+            class="ml-6 my-2 flex flex-wrap items-center gap-2 font-sans"
+          >
+            <EntityChip
+              v-if="log.sceneId"
+              kind="scene"
+              :id="log.sceneId"
+              :to="`/chat?sceneId=${encodeURIComponent(log.sceneId)}`"
+            />
+            <EntityChip
+              v-if="log.turnId"
+              kind="turn"
+              :id="log.turnId"
+              clickable
+              @select="waterfallDrawer?.inspectTurn(log.turnId!, log.sceneId)"
+            />
             <UButton
+              v-if="log.turnId"
+              type="button"
+              variant="soft"
+              color="primary"
+              size="sm"
+              icon="i-lucide-git-branch"
+              @click="waterfallDrawer?.inspectTurn(log.turnId!, log.sceneId)"
+              >{{ t('tiOpenWaterfall') }}</UButton
+            >
+            <UButton
+              v-if="correlationIds(log)[0]"
               type="button"
               variant="soft"
               color="neutral"
@@ -669,6 +800,7 @@ onBeforeUnmount(() => {
         />
       </details>
     </section>
+    <TurnInspectorDrawer ref="waterfallDrawer" />
   </div>
 </template>
 

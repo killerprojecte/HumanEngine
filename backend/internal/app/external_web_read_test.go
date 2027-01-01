@@ -33,7 +33,7 @@ func TestInstalledPublicPagePreviewAndByteRange(t *testing.T) {
 			Database: filepath.Join(root, "live/main.sqlite"), AuthorityDirectory: filepath.Join(root, "authority"),
 			VectorExtension: filepath.Join(os.Getenv("HE_SOURCE_ROOT"), "node_modules/sqlite-vec-linux-x64/vec0.so"), SourceTimezone: "UTC",
 		},
-		PluginRoot: pkg, ImageLibrary: os.Getenv("HE_IMAGE_LIBRARY"), Node: "node", AdminToken: "synthetic-token", Locale: "en-US",
+		PluginRoot: pkg, ImageLibrary: os.Getenv("HE_IMAGE_LIBRARY"), AdminToken: "synthetic-token", Locale: "en-US",
 		Entries: []string{"web-read.v2.json"}, Builtins: []string{},
 	})
 	if err != nil {
@@ -50,7 +50,7 @@ func TestInstalledPublicPagePreviewAndByteRange(t *testing.T) {
 	}
 	appRequest(t, a, http.MethodPut, "/api/plugins/web-read/config", map[string]any{"maxChars": 256})
 	appRequest(t, a, http.MethodPut, "/api/plugins/web-read/enabled", map[string]any{"enabled": true})
-	if !a.WASM.Loaded(id) || a.Bridge.Host.PID() != 0 {
+	if !a.WASM.Loaded(id) {
 		t.Fatal("expected actual WASM without Node")
 	}
 

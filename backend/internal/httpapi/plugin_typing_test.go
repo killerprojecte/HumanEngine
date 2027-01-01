@@ -35,8 +35,6 @@ func testTypingWASM(t *testing.T, external bool) {
 		t.Fatal(err)
 	}
 	defer authority.Close()
-	host := plugins.NewV1Host("node", io.Discard)
-	defer host.Close(context.Background())
 	wasm, err := plugins.NewWASMHost(context.Background())
 	if err != nil {
 		t.Fatal(err)
@@ -44,7 +42,7 @@ func testTypingWASM(t *testing.T, external bool) {
 	defer wasm.Close(context.Background())
 	runtime := new(botruntime.Runtime)
 	root := t.TempDir()
-	manager, err := pluginmanager.New(main, authority, host, runtime, "node", root, io.Discard)
+	manager, err := pluginmanager.New(main, authority, runtime, root, io.Discard)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -105,7 +103,7 @@ func testTypingWASM(t *testing.T, external bool) {
 	if err = manager.Enable(context.Background(), "typing-delay", "enable"); err != nil {
 		t.Fatal(err)
 	}
-	if !wasm.Loaded("typing-delay") || host.PID() != 0 {
+	if !wasm.Loaded("typing-delay") {
 		t.Fatal("guest was not loaded without Node")
 	}
 	started := time.Now()
@@ -141,7 +139,7 @@ func testTypingWASM(t *testing.T, external bool) {
 	case <-time.After(5 * time.Second):
 		t.Fatal("pending delay not cancelled")
 	}
-	if wasm.Loaded("typing-delay") || host.PID() != 0 {
+	if wasm.Loaded("typing-delay") {
 		t.Fatal("guest retained or Node started")
 	}
 	_, failure = dispatch.AwaitSendStage(func() *dispatch.Future[struct{}] {

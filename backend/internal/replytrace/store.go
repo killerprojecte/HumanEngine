@@ -1,4 +1,4 @@
-// Package replytrace retains accepted decisions and delivery for confirmed bot replies.
+// Package replytrace retains accepted decisions, turn waterfalls, and delivery for bot turns.
 package replytrace
 
 import (
@@ -8,7 +8,8 @@ import (
 	"time"
 )
 
-const retention = 24 * time.Hour
+const defaultRetention = 24 * time.Hour
+const TurnRetention = 7 * 24 * time.Hour
 
 const schema = `
 CREATE TABLE IF NOT EXISTS reply_traces (
@@ -18,7 +19,18 @@ CREATE TABLE IF NOT EXISTS reply_traces (
   decision_json TEXT NOT NULL,
   PRIMARY KEY(scene_id, message_id)
 ) WITHOUT ROWID;
-CREATE INDEX IF NOT EXISTS reply_traces_expiry ON reply_traces(sent_at_ms);`
+CREATE INDEX IF NOT EXISTS reply_traces_expiry ON reply_traces(sent_at_ms);
+
+CREATE TABLE IF NOT EXISTS reply_trace_turns (
+  turn_id TEXT PRIMARY KEY,
+  scene_id TEXT NOT NULL,
+  status TEXT NOT NULL DEFAULT '',
+  latest_message_id TEXT NOT NULL DEFAULT '',
+  sent_at_ms INTEGER NOT NULL,
+  decision_json TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_reply_trace_turns_scene ON reply_trace_turns(scene_id, sent_at_ms DESC);
+CREATE INDEX IF NOT EXISTS idx_reply_trace_turns_expiry ON reply_trace_turns(sent_at_ms);`
 
 type Step struct {
 	Stage      string   `json:"stage"`
@@ -70,20 +82,25 @@ type Trace struct {
 }
 
 type Store struct {
-	db   *sql.DB
-	now  func() time.Time
-	wake func()
+	db            *sql.DB
+	now           func() time.Time
+	wake          func()
+	retention     time.Duration
+	turnRetention time.Duration
 }
 
 func Open(ctx context.Context, db *sql.DB) (*Store, error) {
 	return OpenManaged(ctx, db, nil)
 }
 
-// OpenManaged is paired with the application's existing retention worker,
-// which requests an initial sweep on startup. A non-nil wake must enqueue
-// without blocking. Standalone callers retain synchronous expiry.
 func OpenManaged(ctx context.Context, db *sql.DB, wake func()) (*Store, error) {
-	store := &Store{db: db, now: time.Now, wake: wake}
+	store := &Store{
+		db:            db,
+		now:           time.Now,
+		wake:          wake,
+		retention:     defaultRetention,
+		turnRetention: TurnRetention,
+	}
 	if _, err := db.ExecContext(ctx, schema); err != nil {
 		return nil, err
 	}
@@ -91,13 +108,14 @@ func OpenManaged(ctx context.Context, db *sql.DB, wake func()) (*Store, error) {
 		if _, err := db.ExecContext(ctx, "DELETE FROM reply_traces WHERE sent_at_ms <= ?", store.cutoff()); err != nil {
 			return nil, err
 		}
+		_, _ = db.ExecContext(ctx, "DELETE FROM reply_trace_turns WHERE sent_at_ms <= ?", store.turnCutoff())
 	}
 	return store, nil
 }
 
-func (s *Store) cutoff() int64 { return s.now().Add(-retention).UnixMilli() }
-
-func (s *Store) OwnedBy(db *sql.DB) bool { return s.db == db }
+func (s *Store) cutoff() int64          { return s.now().Add(-s.retention).UnixMilli() }
+func (s *Store) turnCutoff() int64      { return s.now().Add(-s.turnRetention).UnixMilli() }
+func (s *Store) OwnedBy(db *sql.DB) bool { return s != nil && s.db == db }
 
 func (s *Store) Record(ctx context.Context, trace Trace) error {
 	raw, err := json.Marshal(trace)
@@ -110,7 +128,13 @@ func (s *Store) Record(ctx context.Context, trace Trace) error {
 	}
 	defer tx.Rollback()
 	cutoff := s.cutoff()
+	latestMsgID := ""
+	latestAt := s.now().UnixMilli()
 	for _, delivery := range trace.Deliveries {
+		latestMsgID = delivery.MessageID
+		if delivery.SentAtMS > 0 {
+			latestAt = delivery.SentAtMS
+		}
 		if delivery.SentAtMS <= cutoff {
 			continue
 		}
@@ -121,11 +145,18 @@ func (s *Store) Record(ctx context.Context, trace Trace) error {
 			return err
 		}
 	}
+	if trace.TurnID != "" && latestAt > s.turnCutoff() {
+		_, _ = tx.ExecContext(ctx, `INSERT INTO reply_trace_turns(turn_id, scene_id, status, latest_message_id, sent_at_ms, decision_json)
+			VALUES(?, ?, ?, ?, ?, ?)
+			ON CONFLICT(turn_id) DO UPDATE SET status=excluded.status, latest_message_id=CASE WHEN excluded.latest_message_id != '' THEN excluded.latest_message_id ELSE reply_trace_turns.latest_message_id END, sent_at_ms=excluded.sent_at_ms, decision_json=excluded.decision_json`,
+			trace.TurnID, trace.SceneID, trace.Status, latestMsgID, latestAt, string(raw))
+	}
 	var more bool
 	if s.wake == nil {
 		_, err = tx.ExecContext(ctx, "DELETE FROM reply_traces WHERE sent_at_ms <= ?", cutoff)
+		_, _ = tx.ExecContext(ctx, "DELETE FROM reply_trace_turns WHERE sent_at_ms <= ?", s.turnCutoff())
 	} else {
-		more, err = prune(ctx, tx, cutoff, 16)
+		more, err = prune(ctx, tx, cutoff, s.turnCutoff(), 16)
 	}
 	if err != nil {
 		return err
@@ -136,10 +167,7 @@ func (s *Store) Record(ctx context.Context, trace Trace) error {
 	return err
 }
 
-// The primary key is a pair on a WITHOUT ROWID table. The existing expiry
-// index orders candidates by time and includes both columns. Releasing W
-// between batches keeps an idle day's cleanup off the next reply.
-func prune(ctx context.Context, tx *sql.Tx, cutoff, batch int64) (bool, error) {
+func prune(ctx context.Context, tx *sql.Tx, cutoff, turnCutoff, batch int64) (bool, error) {
 	result, err := tx.ExecContext(ctx, `DELETE FROM reply_traces WHERE (scene_id,message_id) IN (
   SELECT scene_id,message_id FROM reply_traces WHERE sent_at_ms <= ? ORDER BY sent_at_ms LIMIT ?
  )`, cutoff, batch)
@@ -147,27 +175,36 @@ func prune(ctx context.Context, tx *sql.Tx, cutoff, batch int64) (bool, error) {
 		return false, err
 	}
 	n, err := result.RowsAffected()
-	return n == batch, err
+	if err != nil {
+		return false, err
+	}
+	_, _ = tx.ExecContext(ctx, `DELETE FROM reply_trace_turns WHERE turn_id IN (
+  SELECT turn_id FROM reply_trace_turns WHERE sent_at_ms <= ? ORDER BY sent_at_ms LIMIT ?
+ )`, turnCutoff, batch)
+	return n == batch, nil
 }
 
-// PruneBatch only deletes already-invisible rows. ReadOn applies the exact
-// 24-hour cutoff independently, including during shutdown and restart.
 func (s *Store) PruneBatch(ctx context.Context) (bool, error) {
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return false, err
 	}
 	defer tx.Rollback()
-	more, err := prune(ctx, tx, s.cutoff(), 128)
+	more, err := prune(ctx, tx, s.cutoff(), s.turnCutoff(), 128)
 	if err != nil {
 		return false, err
 	}
 	return more, tx.Commit()
 }
 
-// ReadOn uses the application's already-pinned publication connection.
 func (s *Store) ReadOn(ctx context.Context, conn *sql.Conn, sceneID, messageID string) ([]byte, error) {
 	var raw []byte
 	err := conn.QueryRowContext(ctx, "SELECT decision_json FROM reply_traces WHERE scene_id=? AND message_id=? AND sent_at_ms>?", sceneID, messageID, s.cutoff()).Scan(&raw)
+	return raw, err
+}
+
+func (s *Store) ReadTurnOn(ctx context.Context, conn *sql.Conn, turnID string) ([]byte, error) {
+	var raw []byte
+	err := conn.QueryRowContext(ctx, "SELECT decision_json FROM reply_trace_turns WHERE turn_id=? AND sent_at_ms>?", turnID, s.turnCutoff()).Scan(&raw)
 	return raw, err
 }

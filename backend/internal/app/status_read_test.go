@@ -30,7 +30,4 @@ func TestApplicationStatusReadsActualOwners(t *testing.T) {
 	if field(after, "recentErrors") != initial+1 {
 		t.Fatal(after)
 	}
-	if app.Bridge.Host.PID() != 0 {
-		t.Fatal("status spawned Node without V1 plugins")
-	}
 }

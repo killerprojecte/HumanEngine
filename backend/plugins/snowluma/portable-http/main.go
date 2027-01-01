@@ -97,6 +97,16 @@ func invoke(raw []byte) any {
 			if source == "" {
 				source = str(data, "file")
 			}
+			if source == "" {
+				if b64 := str(data, "base64"); b64 != "" {
+					lower := strings.ToLower(b64)
+					if strings.HasPrefix(lower, "base64://") || strings.HasPrefix(lower, "data:") {
+						source = b64
+					} else {
+						source = "base64://" + b64
+					}
+				}
+			}
 			return map[string]string{"source": source}
 		}
 	case "adapterHistoryAction":

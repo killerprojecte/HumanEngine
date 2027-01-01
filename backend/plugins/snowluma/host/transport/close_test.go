@@ -58,7 +58,7 @@ func TestNonCooperatingCloseDisposalAndReplacement(t *testing.T) {
 	if err = host.Enable(context.Background(), "snowluma", artifact); err != nil {
 		t.Fatal(err)
 	}
-	peer := exec.Command("node", "--import", "tsx", "generate-close-source.mjs", "--peer")
+	peer := exec.Command("node", "generate-close-source.mjs", "--peer")
 	var diagnostics bytes.Buffer
 	peer.Stderr = &diagnostics
 	out, err := peer.StdoutPipe()

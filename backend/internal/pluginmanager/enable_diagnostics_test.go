@@ -1,10 +1,10 @@
 package pluginmanager
 
 import (
+	"net"
 	"context"
 	"encoding/json"
 	"errors"
-	"net"
 	"net/url"
 	"strings"
 	"syscall"

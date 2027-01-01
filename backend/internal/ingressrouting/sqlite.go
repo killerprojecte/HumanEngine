@@ -4,6 +4,8 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"strings"
+	"time"
 
 	"github.com/killerprojecte/HumanEngine/backend/internal/jsjson"
 	"github.com/killerprojecte/HumanEngine/backend/internal/recovery"
@@ -107,7 +109,33 @@ func (r *SQLiteRepository) SaveIdentity(ctx context.Context, scene, sender strin
 		if e = errors.Join(e, rows.Err(), rows.Close()); e != nil {
 			return e
 		}
-		_, e = session.Exec("INSERT INTO config(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value", key, raw)
-		return e
+		if _, e = session.Exec("INSERT INTO config(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value", key, raw); e != nil {
+			return e
+		}
+		var hasProfiles bool
+		pRows, pe := session.Query("SELECT 1 FROM sqlite_master WHERE type='table' AND name='scene_member_profiles'")
+		if pe == nil {
+			hasProfiles = pRows.Next()
+			_ = pRows.Close()
+		}
+		if hasProfiles && value != nil {
+			strField := func(k string) string {
+				v, _ := value.Get(k)
+				s, _ := v.(string)
+				return strings.TrimSpace(s)
+			}
+			nowISO := time.Now().UTC().Format("2006-01-02T15:04:05.000Z")
+			_, _ = session.Exec(`
+				INSERT INTO scene_member_profiles(scene_id, person_id, platform_user_id, display_name, avatar_url, raw_json, updated_at)
+				VALUES(?, ?, ?, ?, ?, ?, ?)
+				ON CONFLICT(scene_id, person_id) DO UPDATE SET
+					platform_user_id = CASE WHEN excluded.platform_user_id != '' THEN excluded.platform_user_id ELSE scene_member_profiles.platform_user_id END,
+					display_name = CASE WHEN excluded.display_name != '' THEN excluded.display_name ELSE scene_member_profiles.display_name END,
+					avatar_url = CASE WHEN excluded.avatar_url != '' THEN excluded.avatar_url ELSE scene_member_profiles.avatar_url END,
+					raw_json = excluded.raw_json,
+					updated_at = excluded.updated_at
+			`, scene, sender, strField("senderPlatformId"), strField("senderDisplayName"), strField("senderAvatarUrl"), raw, nowISO)
+		}
+		return nil
 	})
 }

@@ -20,7 +20,9 @@ import (
 	"github.com/killerprojecte/HumanEngine/backend/internal/learningruntime"
 	"github.com/killerprojecte/HumanEngine/backend/internal/memeengine"
 	"github.com/killerprojecte/HumanEngine/backend/internal/memoryservice"
+	"github.com/killerprojecte/HumanEngine/backend/internal/messagerelations"
 	"github.com/killerprojecte/HumanEngine/backend/internal/modelcalls"
+	"github.com/killerprojecte/HumanEngine/backend/internal/observabilitystore"
 	"github.com/killerprojecte/HumanEngine/backend/internal/modelservice"
 	"github.com/killerprojecte/HumanEngine/backend/internal/observability"
 	"github.com/killerprojecte/HumanEngine/backend/internal/pluginmanager"
@@ -30,12 +32,13 @@ import (
 	"github.com/killerprojecte/HumanEngine/backend/internal/quiescence"
 	"github.com/killerprojecte/HumanEngine/backend/internal/recovery"
 	"github.com/killerprojecte/HumanEngine/backend/internal/replytrace"
+	"github.com/killerprojecte/HumanEngine/backend/internal/reranker"
 	"github.com/killerprojecte/HumanEngine/backend/internal/scenestore"
+	"github.com/killerprojecte/HumanEngine/backend/internal/socialstate"
 	"github.com/killerprojecte/HumanEngine/backend/internal/scheduler"
 	"github.com/killerprojecte/HumanEngine/backend/internal/settingsstore"
 	"github.com/killerprojecte/HumanEngine/backend/internal/topiccollation"
 	"github.com/killerprojecte/HumanEngine/backend/internal/usageview"
-	"github.com/killerprojecte/HumanEngine/backend/internal/v1adapterruntime"
 	"github.com/killerprojecte/HumanEngine/backend/internal/workingset"
 )
 
@@ -57,10 +60,14 @@ type Application struct {
 	ExperienceHints     *experienceservice.RuntimeHints
 	ExperienceBinding   *experienceservice.RuntimeBinding
 	experienceHTTPList  *experienceservice.HTTPListLifecycle
+	Reranker            *reranker.Store
+	Social              *socialstate.Store
+	EventStore          *observabilitystore.Store
+	MessageRelations    *messagerelations.Store
+	SocialBinding       *socialRuntimeBinding
 	Engine              *memeengine.Service
 	HTTP                *httpapi.Server
 	Plugins             *pluginmanager.Manager
-	Bridge              *v1adapterruntime.Bridge
 	WASM                *plugins.WASMHost
 	Diagnostics         *Diagnostics
 	SemanticExposure    *memoryservice.SemanticExposure
@@ -134,7 +141,6 @@ func assemble(ctx context.Context, owners Owners, options Options, collator *top
 		}
 		next.Client.Credentials = providertransport.StoredCredentials{Store: owners.Credentials, LookupEnv: options.LookupEnv, Reader: app.readPublisher}
 		next.Client.Budgets = modelBudgetRead{owners.Budgets, owners.Authority, app.readPublisher}
-		next.Host = app.models.Host
 		next.Diagnostics = app.models.Diagnostics
 		next.Calls = app.models.Calls
 		next.Usage = app.models.Usage
@@ -167,13 +173,21 @@ func assemble(ctx context.Context, owners Owners, options Options, collator *top
 	app.models.Calls = calls
 	usage := usageview.NewWriter(owners.Main)
 	app.models.Usage = usage
+	app.EventStore, err = observabilitystore.Open(ctx, owners.Main)
+	if err != nil {
+		return app, err
+	}
+	app.MessageRelations, err = messagerelations.Open(ctx, owners.Main)
+	if err != nil {
+		return app, err
+	}
 	app.replyTraces, err = replytrace.OpenManaged(ctx, owners.Main, func() { app.usageRetention.Request() })
 	if err != nil {
 		return app, err
 	}
 	app.usageRetention = usage.StartRetention(calls.PruneBatch, func(err error) {
-		emit(options.Logs, observability.Event{Level: "warn", Module: "models", Code: "usage.maintenance_failed", Diagnostic: observability.Failed("Usage maintenance failed", "usage.maintenance", "usage.maintenance_failed", err)})
-	}, app.replyTraces.PruneBatch)
+		app.emitEvent(observability.Event{Level: "warn", Module: "models", Code: "usage.maintenance_failed", Diagnostic: observability.Failed("Usage maintenance failed", "usage.maintenance", "usage.maintenance_failed", err)})
+	}, app.replyTraces.PruneBatch, app.EventStore.PruneBatch, app.MessageRelations.PruneBatch)
 	// The concrete recall owners are installed below before ingress starts.
 	// Apply Experience, then memory, in the existing root writer. NewRuntime
 	// appends Meme, then habits; memory flushes its projection only after commit.
@@ -182,7 +196,7 @@ func assemble(ctx context.Context, owners Owners, options Options, collator *top
 			return nil, errors.New("experience_owner_not_installed")
 		}
 		return app.Experience.RuntimeRecallPreparation()(ctx, ws, reads, scene, id)
-	}).AppendRecallPreparation(func(ctx context.Context, ws *recovery.WriteSession, reads botruntime.ReadAuthority, scene botruntime.Scene, id string) (func() error, error) {
+	}).AppendRecallPreparation(app.socialRecallPreparation()).AppendRecallPreparation(func(ctx context.Context, ws *recovery.WriteSession, reads botruntime.ReadAuthority, scene botruntime.Scene, id string) (func() error, error) {
 		return app.Semantic.Memory.RuntimeRecallPreparation()(ctx, ws, reads, scene, id)
 	}).WithRecallCompletion(func(ctx context.Context) error {
 		return app.Semantic.Memory.CompleteRuntimeRecall(ctx)
@@ -205,6 +219,16 @@ func assemble(ctx context.Context, owners Owners, options Options, collator *top
 	if err != nil {
 		return app, err
 	}
+	app.Reranker, err = reranker.NewStore(owners.Main, owners.Authority, owners.Credentials, app.readPublisher, nil)
+	if err != nil {
+		return app, err
+	}
+	app.Semantic.Memory.SetReranker(app.Reranker)
+	app.Social, err = socialstate.NewStore(owners.Main, owners.Authority, app.readPublisher)
+	if err != nil {
+		return app, err
+	}
+	app.SocialBinding = newSocialRuntimeBinding(app.Social, options.Logs)
 	// Experience administration and its exact retained-message writer ports are
 	// real owners. Model-facing tools still require the full exposure gate suite.
 	experiencePorts, e := experienceservice.NativeRuntimePorts(app.Engine.Runtime, owners.Sources, owners.Compare)
@@ -233,6 +257,7 @@ func assemble(ctx context.Context, owners Owners, options Options, collator *top
 	// Scene pause is coordinated explicitly before RegisterScene, not twice.
 	experienceExtension.SceneChanged = nil
 	app.Engine.Runtime.AddExtension(experienceExtension)
+	app.Engine.Runtime.AddExtension(app.socialExtension())
 	app.MediaTasks = mediatasks.New()
 	app.Engine.Runtime.AddExtension(app.mediaTaskExtension())
 	app.Learning, err = learningowner.New(learningowner.Dependencies{ManagedSceneChanges: true, Main: owners.Main, ReadPublisher: app.readPublisher, Authority: owners.Authority, Assertions: owners.Assertions, Sources: owners.Sources, Memory: app.Semantic.Memory, Habits: owners.Habits, Models: app.models, Read: app.Engine.Read, Foreground: app.Engine.Runtime, Logs: options.Logs, Options: learningruntime.Options{Collator: collator}})
@@ -244,6 +269,7 @@ func assemble(ctx context.Context, owners Owners, options Options, collator *top
 		return app, err
 	}
 	app.Engine.Runtime.AddExtension(app.contextualExtension())
+	app.SocialBinding.SetSettings(memory.snapshot)
 	if err = app.composeModelMemory(owners, memory); err != nil {
 		return app, err
 	}
@@ -281,12 +307,7 @@ func assemble(ctx context.Context, owners Owners, options Options, collator *top
 	if err != nil {
 		return app, err
 	}
-	app.Bridge, err = v1adapterruntime.New(app.Engine, options.Node, options.Diagnostics, options.Host)
-	if err != nil {
-		return app, err
-	}
-	app.models.Host = app.Bridge.Host
-	app.Plugins, err = pluginmanager.New(owners.Main, owners.Authority, app.Bridge.Host, app.Engine.Runtime, options.Node, options.PluginRoot, options.Diagnostics, options.Logs)
+	app.Plugins, err = pluginmanager.New(owners.Main, owners.Authority, app.Engine.Runtime, options.PluginRoot, options.Diagnostics, options.Logs)
 	if err != nil {
 		return app, err
 	}
@@ -336,6 +357,9 @@ func assemble(ctx context.Context, owners Owners, options Options, collator *top
 		func() error { return app.HTTP.WithDiagnostics(app.Diagnostics, app.readPublisher) },
 		func() error { return app.HTTP.WithModelCalls(calls, app.readPublisher) },
 		func() error { return app.HTTP.WithReplyTraces(app.replyTraces) },
+		func() error { return app.HTTP.WithV2ObservabilityAndRelations(app.EventStore, app.MessageRelations) },
+		func() error { return app.HTTP.WithReranker(app.Reranker) },
+		func() error { return app.HTTP.WithSocialState(app.Social) },
 		func() error { return app.HTTP.WithProviderReads(app.models, app.readPublisher) },
 		func() error {
 			return app.HTTP.WithRuntimeStatus(app.Engine.Runtime, sched, app.readPublisher, owners.VectorVersion, time.Now())
@@ -368,7 +392,7 @@ func assemble(ctx context.Context, owners Owners, options Options, collator *top
 		if strings.HasSuffix(entry, ".v2.json") {
 			err = app.Plugins.RegisterExternalV2(entry, resolveAdapter)
 		} else {
-			err = app.Plugins.RegisterV1(ctx, entry)
+			err = errors.New("v1_plugin_unsupported_in_v2")
 		}
 		if err != nil {
 			if ctx.Err() != nil {
@@ -385,7 +409,7 @@ func assemble(ctx context.Context, owners Owners, options Options, collator *top
 		return app, err
 	}
 	app.Maintenance.Start()
-	emit(options.Logs, observability.Event{Level: "info", Module: "app", Code: "app.safe_graph_started", Diagnostic: &observability.Diagnostic{Summary: "Application started", Operation: "app.start", Status: "completed"}})
+	app.emitEvent(observability.Event{Level: "info", Module: "app", Code: "app.safe_graph_started", Diagnostic: &observability.Diagnostic{Summary: "Application started", Operation: "app.start", Status: "completed"}})
 	return app, nil
 }
 func (a *Application) LearningSettingsChanged(ctx context.Context) error {
@@ -425,12 +449,6 @@ func (a *Application) drainProducers(ctx context.Context) error {
 			close func(context.Context) error
 		}{"wasm", a.WASM.Close})
 	}
-	if a.Bridge != nil {
-		stages = append(stages, struct {
-			name  string
-			close func(context.Context) error
-		}{"bridge", a.Bridge.CloseAndWait})
-	}
 	stages = append(stages, struct {
 		name  string
 		close func(context.Context) error
@@ -458,6 +476,12 @@ func (a *Application) drainProducers(ctx context.Context) error {
 			name  string
 			close func(context.Context) error
 		}{"experience", a.ExperienceBinding.CloseAndWait})
+	}
+	if a.SocialBinding != nil {
+		stages = append(stages, struct {
+			name  string
+			close func(context.Context) error
+		}{"social_state", a.SocialBinding.CloseAndWait})
 	}
 	if a.Contextual != nil {
 		stages = append(stages, struct {
@@ -495,6 +519,12 @@ func (a *Application) drainProducers(ctx context.Context) error {
 			close func(context.Context) error
 		}{"models", a.models.CloseAndWait})
 	}
+	if a.EventStore != nil {
+		stages = append(stages, struct {
+			name  string
+			close func(context.Context) error
+		}{"observability_events", a.EventStore.CloseAndWait})
+	}
 	if a.usageRetention != nil {
 		stages = append(stages, struct {
 			name  string
@@ -526,6 +556,15 @@ func (a *Application) drainProducers(ctx context.Context) error {
 func emit(logs observability.Emitter, event observability.Event) {
 	if logs != nil {
 		_ = logs.Emit(event)
+	}
+}
+
+func (a *Application) emitEvent(event observability.Event) {
+	if a != nil && a.EventStore != nil {
+		a.EventStore.Enqueue(event)
+	}
+	if a != nil {
+		emit(a.options.Logs, event)
 	}
 }
 
@@ -636,10 +675,13 @@ func (a *Application) observeModel(e modelservice.Event) {
 			failure.Detail = strings.Join(extra, "; ")
 		}
 	}
-	emit(a.options.Logs, observability.Event{Level: level, Module: "model", Code: "model." + e.Kind, Diagnostic: d, Fields: fields, SceneID: e.SceneID, TurnID: e.TurnID, Stage: e.Stage, DurationMS: e.DurationMS})
+	a.emitEvent(observability.Event{Level: level, Module: "model", Code: "model." + e.Kind, Diagnostic: d, Fields: fields, SceneID: e.SceneID, TurnID: e.TurnID, Stage: e.Stage, DurationMS: e.DurationMS})
 }
 
 func (a *Application) observeRuntime(e botruntime.Event) {
+	if e.ReplyTrace != nil {
+		a.recordTurnMessageRelations(*e.ReplyTrace)
+	}
 	if e.ReplyTrace != nil && a.replyTraces != nil {
 		if err := a.replyTraces.Record(context.Background(), *e.ReplyTrace); err != nil {
 			emit(a.options.Logs, observability.Event{Level: "error", Module: "runtime", Code: "reply_trace.write_failed", Diagnostic: observability.Failed("Could not retain reply trace", "reply_trace.write", "reply_trace_write_failed", err), SceneID: e.SceneID, TurnID: e.TurnID})
@@ -698,5 +740,5 @@ func (a *Application) observeRuntime(e botruntime.Event) {
 		}
 		d.Failure = observability.Classify(cause, e.Cause)
 	}
-	emit(a.options.Logs, observability.Event{Level: level, Module: module, Code: code, Diagnostic: d, SceneID: e.SceneID, TurnID: e.TurnID, Stage: e.Stage, Fields: fields})
+	a.emitEvent(observability.Event{Level: level, Module: module, Code: code, Diagnostic: d, SceneID: e.SceneID, TurnID: e.TurnID, Stage: e.Stage, Fields: fields})
 }

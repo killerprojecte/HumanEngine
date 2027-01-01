@@ -8,7 +8,6 @@ import (
 	"fmt"
 	_ "github.com/mattn/go-sqlite3"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -80,20 +79,6 @@ func must(t *testing.T, err error) {
 	t.Helper()
 	if err != nil {
 		t.Fatal(err)
-	}
-}
-func TestSourceFixtureLive(t *testing.T) {
-	load(t)
-	cmd := exec.Command("node", "--import", "tsx", "backend/internal/externalcost/testdata/source.mjs")
-	cmd.Dir = "../../.."
-	out, err := cmd.CombinedOutput()
-	if err != nil {
-		t.Fatalf("Node fixture: %v %s", err, out)
-	}
-	saved, err := os.ReadFile("testdata/source.json")
-	must(t, err)
-	if strings.TrimSpace(string(out)) != strings.TrimSpace(string(saved)) {
-		t.Fatal("actual Node source fixture changed")
 	}
 }
 func TestStorageMaterialAndCanonicalOrder(t *testing.T) {

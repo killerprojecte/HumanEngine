@@ -1,10 +1,16 @@
 <script setup lang="ts">
+import EntityChip from '~/components/EntityChip.vue'
+import TurnInspectorDrawer from '~/components/TurnInspectorDrawer.vue'
 import { createModelCallPager, type CallFilters } from '../utils/model-call-pager'
 const { t, te, locale } = useI18n()
 const { client } = useApi()
+const route = useRoute()
+const waterfallDrawer = ref<InstanceType<typeof TurnInspectorDrawer> | null>(null)
 const role = ref('*'),
   status = ref('*'),
-  modelId = ref('')
+  modelId = ref(''),
+  turnFilter = ref(''),
+  sceneFilter = ref('')
 const timezone = ref('')
 const pager = createModelCallPager(async (query, signal) => {
   const result = await client.GET('/api/model-calls', { params: { query }, signal })
@@ -36,12 +42,16 @@ function apply() {
   if (modelId.value.trim()) filters.modelId = modelId.value.trim()
   if (role.value !== '*') filters.role = role.value as CallFilters['role']
   if (status.value === 'completed' || status.value === 'failed') filters.status = status.value
+  if (turnFilter.value.trim()) filters.turnId = turnFilter.value.trim()
+  if (sceneFilter.value.trim()) filters.sceneId = sceneFilter.value.trim()
   void pager.reset(filters)
 }
 function reset() {
   modelId.value = ''
   role.value = '*'
   status.value = '*'
+  turnFilter.value = ''
+  sceneFilter.value = ''
   void pager.reset({})
 }
 const number = (value: number | null, digits = 0) =>
@@ -60,7 +70,9 @@ const timestamp = (at: string) =>
   })
 onMounted(() => {
   timezone.value = Intl.DateTimeFormat().resolvedOptions().timeZone
-  void pager.reset()
+  if (typeof route.query.turnId === 'string') turnFilter.value = route.query.turnId.trim()
+  if (typeof route.query.sceneId === 'string') sceneFilter.value = route.query.sceneId.trim()
+  apply()
 })
 onBeforeUnmount(() => pager.dispose())
 </script>
@@ -89,6 +101,12 @@ onBeforeUnmount(() => pager.dispose())
       /></UFormField>
       <UFormField :label="t('mcallsStatus')"
         ><USelect v-model="status" :items="statusOptions" class="w-40"
+      /></UFormField>
+      <UFormField :label="t('flowTurn')"
+        ><UInput
+          v-model="turnFilter"
+          :placeholder="t('mcallsTurnPlaceholder')"
+          class="w-full sm:w-48"
       /></UFormField>
       <UButton type="submit">{{ t('mcallsApply') }}</UButton
       ><UButton type="button" color="neutral" variant="outline" @click="reset">{{
@@ -145,6 +163,7 @@ onBeforeUnmount(() => pager.dispose())
                   'Time',
                   'Model',
                   'Role',
+                  'Context',
                   'Status',
                   'Transport',
                   'Attempt',
@@ -178,6 +197,24 @@ onBeforeUnmount(() => pager.dispose())
                 >
               </td>
               <td class="px-4 py-3">{{ roleLabel(call.role) }}</td>
+              <td class="px-4 py-3">
+                <div v-if="call.sceneId || call.turnId" class="flex flex-wrap items-center gap-1.5">
+                  <EntityChip
+                    v-if="call.sceneId"
+                    kind="scene"
+                    :id="call.sceneId"
+                    :to="`/chat?sceneId=${encodeURIComponent(call.sceneId)}`"
+                  />
+                  <EntityChip
+                    v-if="call.turnId"
+                    kind="turn"
+                    :id="call.turnId"
+                    clickable
+                    @select="waterfallDrawer?.inspectTurn(call.turnId!, call.sceneId)"
+                  />
+                </div>
+                <span v-else class="text-xs text-muted">—</span>
+              </td>
               <td class="px-4 py-3">
                 <UBadge
                   :color="call.status === 'completed' ? 'success' : 'error'"
@@ -254,5 +291,6 @@ onBeforeUnmount(() => pager.dispose())
       class="inline-flex items-center gap-1 text-sm text-primary hover:underline"
       >{{ t('mcallsModelsLink') }}<UIcon name="i-lucide-arrow-up-right" class="size-4"
     /></NuxtLink>
+    <TurnInspectorDrawer ref="waterfallDrawer" />
   </div>
 </template>

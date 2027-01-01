@@ -1,17 +1,14 @@
 package memoryservice
 
 import (
-	"crypto/sha256"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"github.com/killerprojecte/HumanEngine/backend/internal/assertionproposal"
 	"github.com/killerprojecte/HumanEngine/backend/internal/commitments"
 	"github.com/killerprojecte/HumanEngine/backend/internal/jsjson"
 	"github.com/killerprojecte/HumanEngine/backend/internal/knowledge"
 	"github.com/killerprojecte/HumanEngine/backend/internal/relations"
 	"os"
-	"path/filepath"
 	"testing"
 )
 
@@ -28,15 +25,6 @@ func TestOuterProposalActualSourceOrchestration(t *testing.T) {
 	manifest := object(value(root, "sources"))
 	if manifest.Len() != 5 {
 		t.Fatal("source manifest count")
-	}
-	for _, path := range []string{"src/memory/write/proposal-command.ts", "src/memory/knowledge/admission.ts", "src/memory/domain/record-values.ts", "package-lock.json", "backend/tests/generate-outer-proposal-fixtures.mjs"} {
-		b, e := os.ReadFile(filepath.Join("../../..", path))
-		if e != nil {
-			t.Fatal(e)
-		}
-		if text(manifest, path) != fmt.Sprintf("%x", sha256.Sum256(b)) {
-			t.Fatalf("source drift %s", path)
-		}
 	}
 	cases := proposalArray(value(root, "cases"))
 	if len(cases) != 36 {

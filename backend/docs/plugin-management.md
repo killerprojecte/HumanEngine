@@ -6,7 +6,7 @@ all four bundled plugins are complete.
 
 ## Ownership and behavior
 
-The application supplies the existing V1 Bridge host, native Runtime, database
+The application supplies the V2 WASI/WASM host, native Runtime, database
 and recovery authority. The manager does not create a second runtime host.
 Configuration validates before the writer transaction; preparation and secret
 mutations are committed with the configuration. Each explicit operation retains
@@ -67,7 +67,7 @@ On the final production implementation:
   rejection, old cancellation not closing the replacement, successful replacement
   invocation returning the actual delay, and final unload.
 - Vet passed for pluginconfig, pluginmanager, plugins, botruntime, toolresults,
-  credentials, httpapi, v1adapterruntime and memeengine. The CLI built successfully.
+  credentials, httpapi, memeengine and wasm plugin hosts. The CLI built successfully.
   These checks used the recovered Go 1.27.3 toolchain and native ICU build tags.
 
 Earlier checkpoints separately passed configuration retirement/promotion traces,

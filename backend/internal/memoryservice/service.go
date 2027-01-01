@@ -58,6 +58,13 @@ type Dependencies struct {
 	Log                func(level, category, message string)
 	CommitmentsEnabled func(commitments.Context) (bool, error)
 	Authority          assertionauthority.Options
+	Reranker           RerankerPort
+}
+
+// RerankerPort scores already-authorized, sanitized candidate texts strictly
+// outside any SQLite read snapshot or authority lock.
+type RerankerPort interface {
+	Score(ctx context.Context, query string, documents []string) (scores []float64, weight float64, enabled bool, err error)
 }
 type Service struct {
 	d                Dependencies

@@ -1,11 +1,8 @@
 package knowledge
 
 import (
-	"crypto/sha256"
-	"encoding/json"
 	"fmt"
 	"os"
-	"path/filepath"
 	"testing"
 )
 
@@ -53,35 +50,6 @@ func TestActualReadSourceOracle(t *testing.T) {
 	fixture := parse(t, string(raw))
 	// This is an actual TypeScript source oracle with mocked storage/authority,
 	// not evidence that the native composition tests have executed.
-	expectedRaw, e := os.ReadFile("testdata/read-oracle-sources.json")
-	must(t, e)
-	expected := map[string]string{}
-	must(t, json.Unmarshal(expectedRaw, &expected))
-	required := []string{
-		"src/memory/knowledge/read.ts",
-		"src/memory/knowledge/query.ts",
-		"src/memory/knowledge/contracts.ts",
-		"src/memory/knowledge/qualification.ts",
-		"src/memory/knowledge/registry.ts",
-		"src/memory/domain/proofs.ts",
-		"backend/internal/knowledge/testdata/generate-read-oracle.ts",
-		"package-lock.json",
-	}
-	sources := object(get(fixture, "sources"))
-	if sources == nil || len(sources.Members()) != len(required) || len(expected) != len(required) {
-		t.Fatal("missing or unexpected source/provenance manifest entries")
-	}
-	for _, path := range required {
-		digest, ok := expected[path]
-		if !ok || len(digest) != 64 || get(sources, path) != digest {
-			t.Fatalf("source/provenance manifest mismatch: %s", path)
-		}
-		b, e := os.ReadFile(filepath.Join("../../..", path))
-		must(t, e)
-		if fmt.Sprintf("%x", sha256.Sum256(b)) != digest {
-			t.Fatalf("stale source/provenance %s", path)
-		}
-	}
 	for i, v := range arr(get(fixture, "schema")) {
 		t.Run(fmt.Sprintf("schema-%d", i), func(t *testing.T) {
 			p, e := ParseQuery(get(v, "input"), get(v, "tool") == true)

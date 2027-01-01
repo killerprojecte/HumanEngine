@@ -1,11 +1,15 @@
 <script setup lang="ts">
+import EntityChip from '~/components/EntityChip.vue'
+import MemorySocialState from '~/components/MemorySocialState.vue'
 import MemoryRelations from '~/components/memory/MemoryRelations.vue'
 import type { components } from '~/types/api'
 import { memoryViewRequest } from '~/utils/memoryViewRequest'
 type Memory = components['schemas']['Memory']
 type Scene = components['schemas']['Scene']
 const { t, locale } = useI18n()
+const route = useRoute()
 const { client, authenticatedFetch } = useApi()
+const { ensureScenes, ensurePeople, ensureMessages, messageSummary } = useEntityResolver()
 const memories = ref<Memory[]>([]),
   scenes = ref<Scene[]>([])
 const error = ref(''),
@@ -448,6 +452,11 @@ function openDetails(memory: Memory) {
   error.value = ''
   saved.value = false
   confirmation.value = undefined
+  if (memory.sources.length) {
+    ensureScenes(memory.sources.map((s) => s.sceneId))
+    ensurePeople(memory.sources.map((s) => ({ sceneId: s.sceneId, personId: s.senderId })))
+    ensureMessages(memory.sources.map((s) => ({ sceneId: s.sceneId, messageId: s.messageId })))
+  }
   modalOpen.value = true
 }
 function begin(memory?: Memory) {
@@ -546,6 +555,15 @@ function warnBeforeUnload(event: BeforeUnloadEvent) {
   event.returnValue = ''
 }
 onMounted(() => {
+  if (typeof route.query.tab === 'string' && ['records', 'evidence', 'learning', 'people', 'knowledge', 'relations', 'activity'].includes(route.query.tab)) {
+    section.value = route.query.tab
+  }
+  if (typeof route.query.sceneId === 'string' && route.query.sceneId.trim()) {
+    sceneFilter.value = `scene:${route.query.sceneId.trim()}`
+  }
+  if (typeof route.query.personId === 'string' && route.query.personId.trim()) {
+    personFilter.value = route.query.personId.trim()
+  }
   void load()
   window.addEventListener('beforeunload', warnBeforeUnload)
 })
@@ -1141,6 +1159,7 @@ function date(value: string) {
             :items="[
               { label: t('cmTitle'), value: 'commitments', slot: 'commitments' },
               { label: t('exTitle'), value: 'experience', slot: 'experience' },
+              { label: t('ssTitle'), value: 'social', slot: 'social' },
             ]"
             :ui="{
               list: 'memory-tabs-list overflow-x-auto overflow-y-hidden flex-nowrap',
@@ -1150,6 +1169,7 @@ function date(value: string) {
           >
             <template #commitments><MemoryCommitments :scenes="scenes" /></template>
             <template #experience><MemoryExperience :scenes="scenes" /></template>
+            <template #social><MemorySocialState :scenes="scenes" /></template>
           </UTabs>
         </div>
       </template>
@@ -1276,16 +1296,37 @@ function date(value: string) {
               {{ t('memorySources') }} · {{ selected.sources.length }}
             </summary>
             <p class="text-xs text-muted mt-3 leading-5">{{ t('memorySourceWarning') }}</p>
-            <ul class="mt-3 space-y-3 text-xs">
+            <ul class="mt-3 space-y-2.5 text-xs">
               <li
                 v-for="source in selected.sources"
                 :key="`${source.sceneId}:${source.messageId}`"
-                class="break-all"
+                class="rounded-lg border border-default bg-muted/30 p-3 space-y-2"
               >
-                <span class="text-muted">{{ t('scSceneId') }}:</span> {{ source.sceneId
-                }}<br /><span class="text-muted">{{ t('mmMessageId') }}:</span> {{ source.messageId
-                }}<br /><span class="text-muted">{{ t('memoryPerson') }}:</span>
-                {{ source.senderId }}
+                <div class="flex flex-wrap items-center justify-between gap-2">
+                  <div class="flex flex-wrap items-center gap-1.5">
+                    <EntityChip kind="scene" :id="source.sceneId" />
+                    <EntityChip kind="person" :scene-id="source.sceneId" :id="source.senderId" />
+                    <UBadge
+                      v-if="messageSummary(source.sceneId, source.messageId)?.status === 'recalled'"
+                      size="sm"
+                      color="warning"
+                      variant="subtle"
+                    >
+                      {{ t('tiRecalled') }}
+                    </UBadge>
+                  </div>
+                  <NuxtLink
+                    :to="`/chat?sceneId=${encodeURIComponent(source.sceneId)}&messageId=${encodeURIComponent(source.messageId)}`"
+                    class="inline-flex items-center gap-1 text-primary hover:underline font-medium"
+                    @click="closeModal()"
+                  >
+                    {{ t('tiLocateInChat') }}
+                    <UIcon name="i-lucide-arrow-up-right" class="size-3.5" />
+                  </NuxtLink>
+                </div>
+                <p class="font-mono text-[11px] text-muted break-all">
+                  {{ t('mmMessageId') }}: {{ source.messageId }}
+                </p>
               </li>
             </ul>
             <p v-if="!selected.sources.length" class="mt-3 text-xs text-muted">

@@ -11,7 +11,6 @@ import (
 	"net"
 	"net/http"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"runtime"
 
@@ -186,16 +185,6 @@ func (c runtimeConfig) preflight(ctx context.Context, database string) (app.Opti
 	if err != nil {
 		return fail("runtime_preview_image_library_invalid")
 	}
-	node, err := exec.LookPath(c.node)
-	if err != nil {
-		return fail("runtime_preview_node_required")
-	}
-	node, err = filepath.Abs(node)
-	if err != nil {
-		return fail("runtime_preview_node_invalid")
-	}
-	// Do not spawn Node to probe it. With no enabled V1 plugin there must be no
-	// Node process. The concrete V1 owner validates the worker when enabled.
 	if c.pluginRoot == "" {
 		return fail("runtime_preview_plugin_root_required")
 	}
@@ -215,7 +204,7 @@ func (c runtimeConfig) preflight(ctx context.Context, database string) (app.Opti
 		return app.Options{}, err
 	}
 	options.Installation = installation.Options{Database: db, AuthorityDirectory: authority, VectorExtension: c.vector, SourceTimezone: c.timezone}
-	options.Locale, options.Node, options.PluginRoot = c.locale, node, root
+	options.Locale, options.Node, options.PluginRoot = c.locale, c.node, root
 	options.PackagedPluginRoot = c.packagedPluginRoot
 	return options, nil
 }

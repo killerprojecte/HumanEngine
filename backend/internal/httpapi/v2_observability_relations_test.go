@@ -1,0 +1,131 @@
+package httpapi
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"path/filepath"
+	"testing"
+
+	"github.com/killerprojecte/HumanEngine/backend/internal/installation"
+	"github.com/killerprojecte/HumanEngine/backend/internal/messagerelations"
+	"github.com/killerprojecte/HumanEngine/backend/internal/modelcalls"
+	"github.com/killerprojecte/HumanEngine/backend/internal/observability"
+	"github.com/killerprojecte/HumanEngine/backend/internal/observabilitystore"
+	"github.com/killerprojecte/HumanEngine/backend/internal/replytrace"
+	"github.com/killerprojecte/HumanEngine/backend/internal/socialstate"
+)
+
+func TestV2ObservabilityTurnInspectorAndEntityResolverHTTP(t *testing.T) {
+	ctx := context.Background()
+	dir := t.TempDir()
+	inst, err := installation.Open(ctx, installation.Options{
+		Database:  filepath.Join(dir, "humanengine.sqlite"),
+		Authority: filepath.Join(dir, "authority.sqlite"),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer inst.Close()
+
+	_, err = inst.DB.ExecContext(ctx, `
+		INSERT INTO scenes(id, value) VALUES('scene-alpha', '{"id":"scene-alpha","name":"研发讨论群","kind":"group","adapterId":"snowluma","platformSceneId":"9001"}');
+		INSERT INTO scene_member_profiles(scene_id, person_id, platform_user_id, display_name, avatar_url, raw_json, updated_at)
+		VALUES('scene-alpha', 'ob:u:alice', '10086', 'Alice', '', '{}', '2026-12-30T00:00:00.000Z');
+	`)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	events, err := observabilitystore.Open(ctx, inst.DB)
+	if err != nil {
+		t.Fatal(err)
+	}
+	relations, err := messagerelations.Open(ctx, inst.DB)
+	if err != nil {
+		t.Fatal(err)
+	}
+	traces, err := replytrace.Open(ctx, inst.DB)
+	if err != nil {
+		t.Fatal(err)
+	}
+	calls := modelcalls.New(inst.DB)
+	social, err := socialstate.NewStore(inst.DB, inst.Authority, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	_ = relations.RecordInbound(ctx, messagerelations.Row{SceneID: "scene-alpha", MessageID: "msg-in-1", SenderID: "ob:u:alice", SentAtMS: 1700000000000})
+	_ = relations.BindTurnAndDeliveries(ctx, "scene-alpha", "turn-77", []string{"msg-in-1"}, []messagerelations.DeliveryBinding{{MessageID: "msg-out-1", SentAtMS: 1700000001000}})
+	_ = traces.Record(ctx, replytrace.Trace{
+		SceneID:    "scene-alpha",
+		TurnID:     "turn-77",
+		Status:     "replied",
+		Reason:     "direct_reply",
+		TargetIDs:  []string{"msg-in-1"},
+		Steps:      []replytrace.Step{{Stage: "replyer", Status: "completed", ModelID: "gpt-test", DurationMS: 420}},
+		Deliveries: []replytrace.Delivery{{MessageID: "msg-out-1", SentAtMS: 1700000001000}},
+	})
+	inTok, outTok := 120.0, 45.0
+	_ = calls.Record(ctx, modelcalls.Observation{
+		At: "2026-12-30T00:00:01.000Z", ModelID: "gpt-test", ProviderID: "openai", APIModel: "gpt-4o",
+		Role: "replyer", Event: "model.completed", Attempt: 1, DurationMS: 420, TransportMode: "stream",
+		Usage: &modelcalls.Usage{Known: true, Input: &inTok, Output: &outTok},
+		SceneID: "scene-alpha", TurnID: "turn-77", Stage: "replyer",
+	})
+	events.Enqueue(observability.Event{Level: "info", Module: "runtime", Code: "runtime.turn.completed", SceneID: "scene-alpha", TurnID: "turn-77", Stage: "turn", Message: "Turn completed"})
+	_ = events.CloseAndWait(ctx)
+
+	srv, err := New(inst.DB, inst.Authority, "secret-token", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = srv.WithReplyTraces(traces); err != nil {
+		t.Fatal(err)
+	}
+	if err = srv.WithModelCalls(calls, nil); err != nil {
+		t.Fatal(err)
+	}
+	if err = srv.WithSocialState(social); err != nil {
+		t.Fatal(err)
+	}
+	if err = srv.WithV2ObservabilityAndRelations(events, relations); err != nil {
+		t.Fatal(err)
+	}
+
+	// 1. POST /api/entities/resolve
+	body, _ := json.Marshal(map[string]any{
+		"sceneIds": []string{"scene-alpha"},
+		"people":   []map[string]string{{"sceneId": "scene-alpha", "personId": "ob:u:alice"}},
+		"messages": []map[string]string{{"sceneId": "scene-alpha", "messageId": "msg-out-1"}},
+	})
+	req := httptest.NewRequest(http.MethodPost, "/api/entities/resolve", bytes.NewReader(body))
+	req.Header.Set("Authorization", "Bearer secret-token")
+	req.Header.Set("Content-Type", "application/json")
+	rec := httptest.NewRecorder()
+	srv.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("entities/resolve failed: %d %s", rec.Code, rec.Body.String())
+	}
+	if !bytes.Contains(rec.Body.Bytes(), []byte("研发讨论群")) || !bytes.Contains(rec.Body.Bytes(), []byte("Alice")) {
+		t.Fatalf("entities/resolve missing resolved names: %s", rec.Body.String())
+	}
+
+	// 2. GET /api/turn-inspector?turnId=turn-77
+	req2 := httptest.NewRequest(http.MethodGet, "/api/turn-inspector?turnId=turn-77", nil)
+	req2.Header.Set("Authorization", "Bearer secret-token")
+	rec2 := httptest.NewRecorder()
+	srv.ServeHTTP(rec2, req2)
+	if rec2.Code != http.StatusOK {
+		t.Fatalf("turn-inspector failed: %d %s", rec2.Code, rec2.Body.String())
+	}
+	var waterfall turnInspectorResponse
+	if err := json.Unmarshal(rec2.Body.Bytes(), &waterfall); err != nil {
+		t.Fatal(err)
+	}
+	if waterfall.Trace == nil || len(waterfall.Messages) != 2 || len(waterfall.ModelCalls) != 1 || len(waterfall.Events) != 1 {
+		t.Fatalf("unexpected waterfall payload: %+v", waterfall)
+	}
+}

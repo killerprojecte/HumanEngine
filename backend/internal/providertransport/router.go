@@ -31,7 +31,7 @@ func (m *NativeModels) ownOperationRouter(ctx context.Context, factory RouterFac
 	if err != nil {
 		return nil, nil, err
 	}
-	if child == nil || child == m || child.Router != nil || child.Policy == nil || child.Client == nil || child.Host != m.Host {
+	if child == nil || child == m || child.Router != nil || child.Policy == nil || child.Client == nil {
 		return nil, nil, errors.New("native_router_owner_invalid")
 	}
 	// Caller already owns parent requests admission. Close waits that group before

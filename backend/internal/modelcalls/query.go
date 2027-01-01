@@ -54,6 +54,15 @@ func ParseQuery(values url.Values) (Query, error) {
 	if q.Status, err = single("status"); err != nil {
 		return q, err
 	}
+	if q.SceneID, err = single("sceneId"); err != nil {
+		return q, err
+	}
+	if q.TurnID, err = single("turnId"); err != nil {
+		return q, err
+	}
+	if q.BatchID, err = single("batchId"); err != nil {
+		return q, err
+	}
 	return q, q.Validate()
 }
 func coerceQueryNumber(value string) (float64, error) {

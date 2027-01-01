@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"github.com/killerprojecte/HumanEngine/backend/internal/memoryservice"
 	"github.com/killerprojecte/HumanEngine/backend/internal/modelread"
+	"github.com/killerprojecte/HumanEngine/backend/internal/modelservice"
 	"github.com/killerprojecte/HumanEngine/backend/internal/providertransport"
 	"github.com/killerprojecte/HumanEngine/backend/internal/replyplan"
 	"github.com/killerprojecte/HumanEngine/backend/internal/scheduler"
@@ -59,7 +60,8 @@ func (b *batch) complete(system string, payload *Object, tools []map[string]any,
 	if e != nil {
 		return nil, e
 	}
-	ctx := providertransport.WithModelReadGuard(b.ctx, func(ctx context.Context) error {
+	ctx := modelservice.WithDiagnosticScope(b.ctx, modelservice.DiagnosticScope{Stage: "learning", SceneID: b.scene})
+	ctx = providertransport.WithModelReadGuard(ctx, func(ctx context.Context) error {
 		if b.ticket != nil {
 			return b.r.d.Policy.Assert(context.WithoutCancel(ctx), b.ticket)
 		}
@@ -207,6 +209,7 @@ func (r *Runner) Run(ctx context.Context, scene string, messages []*Object, prog
 	if e != nil {
 		return false, e
 	}
+	calls = consolidateBatchCalls(calls)
 	if e = b.assert(); e != nil {
 		return false, e
 	}

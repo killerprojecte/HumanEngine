@@ -10,7 +10,6 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"sync"
 	"testing"
@@ -29,17 +28,13 @@ func TestApplicationLogStatusTCPTracksPhysicalFileTail(t *testing.T) {
 	if source == "" || images == "" || os.Getenv("REQUIRE_ICU") == "" {
 		t.Fatal("native profile required; no skip")
 	}
-	node, e := exec.LookPath("node")
-	if e != nil {
-		t.Fatal(e)
-	}
 	writeGate, closeGate := make(chan struct{}), make(chan struct{})
 	var writeOnce, closeOnce sync.Once
 	releaseWrite := func() { writeOnce.Do(func() { close(writeGate) }) }
 	releaseClose := func() { closeOnce.Do(func() { close(closeGate) }) }
 	probe := logdelivery.NewHeldFileOwnerForAppTest(io.Discard, writeGate, closeGate)
 	root := t.TempDir()
-	options := app.Options{Installation: installation.Options{Database: filepath.Join(root, "data/main.sqlite"), AuthorityDirectory: filepath.Join(root, "authority"), VectorExtension: filepath.Join(source, "node_modules/sqlite-vec-linux-x64/vec0.so"), SourceTimezone: "UTC"}, ImageLibrary: images, Locale: "en-US", PluginRoot: t.TempDir(), Node: node, AdminToken: "synthetic-token", Entries: []string{}, Diagnostics: io.Discard, LogRegistry: probe.Registry}
+	options := app.Options{Installation: installation.Options{Database: filepath.Join(root, "data/main.sqlite"), AuthorityDirectory: filepath.Join(root, "authority"), VectorExtension: filepath.Join(source, "node_modules/sqlite-vec-linux-x64/vec0.so"), SourceTimezone: "UTC"}, ImageLibrary: images, Locale: "en-US", PluginRoot: t.TempDir(), AdminToken: "synthetic-token", Entries: []string{}, Diagnostics: io.Discard, LogRegistry: probe.Registry}
 	a, e := app.Open(context.Background(), options)
 	if e != nil {
 		releaseWrite()
@@ -152,8 +147,5 @@ func TestApplicationLogStatusTCPTracksPhysicalFileTail(t *testing.T) {
 	}
 	if e = other.Close(); e != nil {
 		t.Fatal(e)
-	}
-	if a.Bridge.Host.PID() != 0 {
-		t.Fatal("status launched Node")
 	}
 }

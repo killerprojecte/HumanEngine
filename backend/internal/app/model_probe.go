@@ -102,7 +102,7 @@ func (a *Application) modelProbe(owners Owners, client *providertransport.Client
 			if err != nil {
 				return nil, err
 			}
-			next.Host, next.Diagnostics, next.Calls, next.Usage = a.models.Host, a.models.Diagnostics, a.models.Calls, a.models.Usage
+			next.Diagnostics, next.Calls, next.Usage = a.models.Diagnostics, a.models.Calls, a.models.Usage
 			return next, nil
 		})
 		if err != nil {

@@ -11,7 +11,6 @@ import (
 	"github.com/killerprojecte/HumanEngine/backend/internal/jsjson"
 	"github.com/killerprojecte/HumanEngine/backend/internal/recovery"
 	"os"
-	"path/filepath"
 	"reflect"
 	"sort"
 	"strings"
@@ -56,19 +55,6 @@ func loadPinnedSource(t *testing.T) sourceOracle {
 	}
 	if data.RuntimeHash != runtimeHash || fmt.Sprintf("%x", sha256.Sum256(compact.Bytes())) != runtimeHash {
 		t.Fatal("source runtime pin mismatch")
-	}
-	required := []string{"src/memory/write/proposal-command.ts", "src/memory/write/source-admission.ts", "src/memory/write/reconciliation-policy.ts", "src/memory/domain/record-values.ts", "src/memory/storage/assertion-repository.ts", "src/memory/write/revision-coordinator.ts", "src/memory.ts", "src/store.ts", "src/memory/read/assertion-authority.ts", "src/memory/lifecycle/proof-invalidation.ts", "src/memory/storage/event-revisions.ts", "src/memory/domain/proofs.ts", "src/memory/storage/assertion-history.ts", "src/memory/projections/coordinator.ts", "src/memory/projections/processor.ts", "src/memory/projections/people.ts", "src/memory/storage/projection-outbox.ts", "src/memory/lifecycle/assertion-lifecycle.ts", "src/memory/lifecycle/knowledge-privacy.ts", "src/memory/lifecycle/semantic-privacy.ts", "src/memory/lifecycle/commitment-privacy.ts", "package-lock.json", "backend/tests/generate-assertion-proposal-fixtures.mjs"}
-	if len(data.Sources) != len(required) {
-		t.Fatal("source provenance set differs")
-	}
-	for _, p := range required {
-		b, e := os.ReadFile(filepath.Join("..", "..", "..", filepath.FromSlash(p)))
-		if e != nil {
-			t.Fatal(e)
-		}
-		if fmt.Sprintf("%x", sha256.Sum256(b)) != data.Sources[p] {
-			t.Fatalf("source/generator/lock drift: %s", p)
-		}
 	}
 	if len(data.Cases) != 9 {
 		t.Fatalf("source scenarios: %d", len(data.Cases))

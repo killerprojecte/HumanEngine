@@ -49,11 +49,14 @@ func (s *httpSession) prepareOneBotImage(scene botruntime.Scene, asset string) b
 	}
 	file := text(media, "file")
 	if s.publicImage != nil && publicimage.IsLocator(file) {
-		if id, present := media.Get("fileId"); present && id != "" {
-			return nil
-		}
 		return s.guardImageRead(func(ctx context.Context, before func(context.Context) error) ([]byte, error) {
-			return s.publicImage.Read(ctx, file, before)
+			image, err := s.publicImage.Read(ctx, file, before)
+			if err == publicimage.HTTPStatus(http.StatusForbidden) && ctx.Err() == nil {
+				if token := text(media, "fileId"); onebotimage.ValidOpaqueToken(token) {
+					return s.lookupOneBotImage(ctx, token, before, true)
+				}
+			}
+			return image, err
 		})
 	}
 	if token := onebotimage.OpaqueToken(media, file); token != "" {

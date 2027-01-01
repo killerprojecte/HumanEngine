@@ -3,13 +3,11 @@ import {
   getSnowLumaIssues,
   isSnowLumaIssue,
   type SnowLumaIssue,
-} from '../../src/plugins/builtin/snowluma/validation'
-import {
   getWebSearchIssues,
   isWebSearchIssue,
   type WebSearchIssue,
-} from '../../src/plugins/builtin/web-search/validation'
-import { isPluginStartupErrorCode } from '../../src/plugin-errors'
+  isPluginStartupErrorCode,
+} from '~/utils/plugin-validation'
 import type { components } from '~/types/api'
 type Plugin = components['schemas']['Plugin']
 type Field = {

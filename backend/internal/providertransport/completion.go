@@ -3,7 +3,6 @@ package providertransport
 import (
 	"context"
 	"errors"
-	"github.com/killerprojecte/HumanEngine/backend/internal/plugins"
 	"github.com/killerprojecte/HumanEngine/backend/internal/quiescence"
 	"maps"
 	"reflect"
@@ -17,7 +16,6 @@ import (
 // visible fields or copying this struct does not grant continuation ownership.
 // V1 opaque continuations remain owned by the plugin host, not this struct.
 type Message struct {
-	continuation *plugins.ContinuationRef
 	router       *NativeModels
 
 	Visible map[string]any
@@ -51,7 +49,6 @@ type NativeModels struct {
 	Usage             ModelUsageSink
 	requests          quiescence.Group
 	attempts          quiescence.Group
-	Host              *plugins.V1Host
 	ProviderSnapshots map[string]map[string]any
 	ModelSnapshots    map[string]map[string]any
 
@@ -127,15 +124,7 @@ func (m *NativeModels) Complete(ctx context.Context, request CompletionRequest) 
 			return
 		}
 		if !modelservice.IsBuiltin(attempt.Candidate.Provider.Protocol) {
-			if request.NativeOnly {
-				complete(nil, safe("protocol_operation_unsupported"))
-				return
-			}
-			value, err := m.completeV1(ctx, attempt, request, expanded)
-			if err == nil && value != nil {
-				observeCallUsage(ctx, value.Usage)
-			}
-			complete(value, err)
+			complete(nil, safe("protocol_operation_unsupported"))
 			return
 		}
 		model := attempt.Candidate.Model
@@ -228,12 +217,6 @@ func (m *NativeModels) Complete(ctx context.Context, request CompletionRequest) 
 
 // Release is explicit when the assistant leaves its owning conversation.
 func (m *Message) Release() error {
-	if m == nil || m.owner != m {
-		return nil
-	}
-	if m.continuation != nil {
-		return m.continuation.Release()
-	}
 	return nil
 }
 

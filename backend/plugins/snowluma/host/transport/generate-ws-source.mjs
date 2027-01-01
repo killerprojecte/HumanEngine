@@ -2,7 +2,6 @@ import {WebSocketServer} from 'ws'
 import {readFileSync,writeFileSync} from 'node:fs'
 import {once} from 'node:events'
 import {createHash} from 'node:crypto'
-import {OneBotAdapter} from '../../../../../src/plugins/builtin/snowluma/transport.ts'
 const requests=[],connections=[],closes=[],sockets=new Set()
 const server=new WebSocketServer({host:'127.0.0.1',port:0,perMessageDeflate:process.argv.includes("--window9")?{clientMaxWindowBits:9}:true})
 await once(server,'listening')
@@ -35,36 +34,4 @@ const url=`ws://127.0.0.1:${server.address().port}`
 if(process.argv.includes('--peer')){
  console.log(JSON.stringify({url}))
  process.stdin.resume();process.stdin.on('end',()=>{for(const socket of sockets)socket.terminate();server.close()})
-}else{
- const statuses=[],errors=[],messages=[]
- const adapter=new OneBotAdapter({id:'snowluma',accountId:'42',url,token:'synthetic-token',timeoutMs:1000,reconnectMs:100},{onStatus:s=>statuses.push(s),onError:code=>errors.push(code),onMessage:m=>messages.push(m.parts)})
- const actions=[]
- try{
-  await adapter.connect()
-  for(const action of ['ok','large-request','failed','unsupported','invalid','string-code','compressed','compressed','hold']){
-   try {const data=await adapter.action(action,action==='large-request'?{text:'0123456789abcdef'.repeat(4096)}:{});actions.push({action,value:action==='compressed'?{length:data.text.length}:data})}
-   catch(error){actions.push({action,error:error.code,transmitted:error.transmitted})}
-  }
-  const abort=new AbortController();abort.abort()
-  try{await adapter.action('ok',{},abort.signal)}catch(error){actions.push({action:'cancel-before',error:error.code,transmitted:error.transmitted})}
-  await adapter.action('binary-event',{})
-  try{await adapter.action('disconnect',{})}catch(error){actions.push({action:'disconnect',error:error.code,transmitted:error.transmitted})}
-  const deadline=Date.now()+3000
-  while(statuses.filter(s=>s==='connected').length<2){if(Date.now()>deadline)throw Error('reconnect did not finish');await new Promise(r=>setTimeout(r,5))}
-  const inspected=await adapter.action('inspect',{})
-  const mainStatuses=statuses.slice(),wireCases=[]
-  for(const action of ['invalid-utf8','over-limit']){
-   const before=statuses.filter(s=>s==='connected').length,errorStart=errors.length
-   let outcome
-   try{await adapter.action(action,action==='large-request'?{text:'0123456789abcdef'.repeat(4096)}:{})}catch(error){outcome={error:error.code,transmitted:error.transmitted}}
-   const until=Date.now()+3000
-   while(statuses.filter(s=>s==='connected').length===before){if(Date.now()>until)throw Error('wire rejection reconnect missing');await new Promise(r=>setTimeout(r,5))}
-   const closed=(await adapter.action('inspect',{})).closes.findLast(c=>c.action===action)
-   if(!closed)throw Error('physical close frame missing')
-   wireCases.push({action,...outcome,errors:errors.slice(errorStart),closeCode:closed.code,closeReason:closed.reason})
-  }
-  const output=JSON.stringify({actions,statuses:mainStatuses,messages,connections:inspected.connections,requests:inspected.requests,wireCases},null,2)+'\n'
-  const target=new URL(process.argv.includes('--window9')?'./testdata/ws-window9-source.json':'./testdata/ws-source.json',import.meta.url)
-  if(process.argv.includes('--check')){if(readFileSync(target,'utf8')!==output)throw Error('WS source changed')}else writeFileSync(target,output)
- }finally{adapter.dispose();for(const socket of sockets)socket.terminate();await new Promise(r=>server.close(r))}
 }

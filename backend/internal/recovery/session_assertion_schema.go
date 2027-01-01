@@ -149,11 +149,19 @@ CREATE TABLE IF NOT EXISTS memory_sources (
 CREATE INDEX IF NOT EXISTS memory_source_lookup ON memory_sources(scene_id,message_id);
 CREATE TABLE IF NOT EXISTS memory_deleted (fingerprint TEXT PRIMARY KEY, deleted_at TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS vector_spaces (id TEXT PRIMARY KEY, value TEXT NOT NULL);
+CREATE INDEX IF NOT EXISTS memories_active_search ON memories(
+ scope_key, person_id, json_extract(value,'$.kind')
+) WHERE CASE WHEN json_valid(value) THEN COALESCE((
+ json_extract(value,'$.internalUse') IS NULL
+ AND COALESCE(json_extract(value,'$.lineageStatus'),'') != 'quarantined'
+ AND json_extract(value,'$.status') IN ('active','disputed')
+),0) ELSE 0 END = 1;
 CREATE TABLE IF NOT EXISTS memory_vectors (
  memory_id TEXT NOT NULL REFERENCES memories(id) ON DELETE CASCADE,
  space_id TEXT NOT NULL REFERENCES vector_spaces(id) ON DELETE CASCADE,
  embedding BLOB NOT NULL, PRIMARY KEY(memory_id,space_id)
-);`
+);
+CREATE INDEX IF NOT EXISTS memory_vectors_space_memory ON memory_vectors(space_id,memory_id);`
 
 const memorySupportsDDL = `CREATE TABLE IF NOT EXISTS memory_supports (
  memory_id TEXT PRIMARY KEY REFERENCES memories(id) ON DELETE CASCADE,

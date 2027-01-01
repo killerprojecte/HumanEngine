@@ -104,9 +104,6 @@ func TestApplicationLogStatusTCPUsesDefaultOwner(t *testing.T) {
 	if code != 200 || strings.Count(string(body), `"code":"log_delivery_degraded"`) != 1 {
 		t.Fatal("retained notice absent/duplicated", code, string(body))
 	}
-	if a.Bridge.Host.PID() != 0 {
-		t.Fatal("status route spawned Node")
-	}
 }
 func TestApplicationLogStatusBorrowedRawTCPRemainsUnavailable(t *testing.T) {
 	options := applicationOptions(t)

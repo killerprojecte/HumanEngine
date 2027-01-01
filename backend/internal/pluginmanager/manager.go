@@ -3,11 +3,9 @@ package pluginmanager
 import (
 	"context"
 	"database/sql"
-	"encoding/json"
 	"errors"
 	"io"
 	"path/filepath"
-	"strings"
 	"sync"
 	"time"
 
@@ -23,73 +21,85 @@ import (
 )
 
 type item struct {
-	admissionGate      sync.Mutex
-	hostGeneration     uint64
-	builtin            bool
-	manifest           *jsjson.Object
-	artifact           func() ([]byte, error)
-	factory            BuiltinRuntimeFactory
-	policy             BuiltinPolicy
-	path               string
-	enabled, desired   bool
-	revision           uint64
-	ctx                context.Context
-	cancel             context.CancelFunc
-	tail               chan struct{}
-	cleanups           []func()
-	physicalCleanups   []func(context.Context) error
-	pages              []any
-	actions            map[string]string
-	failure, requestID string
-}
-type Manager struct {
-	removeHostObserver func()
-	credentials        *credentials.Store
-	wasm               *plugins.WASMHost
-	logs               observability.Emitter
-	life               context.Context
-	cancel             context.CancelFunc
-	mu                 sync.Mutex
-	main               *sql.DB
-	authority          *recovery.Authority
-	host               *plugins.V1Host
-	runtime            *botruntime.Runtime
-	node               string
-	diagnostics        io.Writer
-	root               string
-	items              map[string]*item
-	order              []string
-	cache              *toolresults.Cache
-	removeCache        func()
-	work               quiescence.Group
-	closed             bool
-	closeOnce          sync.Once
-	closeDone          chan struct{}
-	closeErr           error
+	admissionGate    sync.Mutex
+	builtin          bool
+	manifest         *jsjson.Object
+	artifact         func() ([]byte, error)
+	factory          BuiltinRuntimeFactory
+	policy           BuiltinPolicy
+	path             string
+	enabled, desired bool
+	revision         uint64
+	ctx              context.Context
+	cancel           context.CancelFunc
+	tail             chan struct{}
+	cleanups         []func()
+	physicalCleanups []func(context.Context) error
+	pages            []any
+	actions          map[string]func(context.Context, *jsjson.Object) (any, error)
+	failure          string
+	requestID        string
 }
 
-// New borrows the application's exact existing host/runtime/database owners.
-// Close drains this manager's work; the application still owns Bridge.CloseAndWait.
-func New(main *sql.DB, a *recovery.Authority, host *plugins.V1Host, runtime *botruntime.Runtime, node, root string, diagnostics io.Writer, logs ...observability.Emitter) (*Manager, error) {
-	if main == nil || a == nil || host == nil || runtime == nil || node == "" {
+type Manager struct {
+	credentials *credentials.Store
+	wasm        *plugins.WASMHost
+	logs        observability.Emitter
+	life        context.Context
+	cancel      context.CancelFunc
+	mu          sync.Mutex
+	main        *sql.DB
+	authority   *recovery.Authority
+	runtime     *botruntime.Runtime
+	diagnostics io.Writer
+	root        string
+	items       map[string]*item
+	order       []string
+	cache       *toolresults.Cache
+	removeCache func()
+	work        quiescence.Group
+	closed      bool
+	closeOnce   sync.Once
+	closeDone   chan struct{}
+	closeErr    error
+}
+
+// New constructs the pure V2 WASM plugin manager.
+func New(main *sql.DB, a *recovery.Authority, runtime *botruntime.Runtime, root string, diagnostics io.Writer, logs ...observability.Emitter) (*Manager, error) {
+	if main == nil || a == nil || runtime == nil {
 		return nil, errors.New("plugin_manager_dependencies_required")
 	}
-	root, err := filepath.Abs(root)
-	if err != nil {
-		return nil, err
+	if root != "" {
+		var err error
+		root, err = filepath.Abs(root)
+		if err != nil {
+			return nil, err
+		}
 	}
 	life, cancel := context.WithCancel(context.Background())
-	m := &Manager{life: life, cancel: cancel, main: main, authority: a, host: host, runtime: runtime, node: node, root: root, diagnostics: diagnostics, items: map[string]*item{}, cache: toolresults.New(toolresults.Config{}), closeDone: make(chan struct{})}
+	m := &Manager{
+		life:        life,
+		cancel:      cancel,
+		main:        main,
+		authority:   a,
+		runtime:     runtime,
+		root:        root,
+		diagnostics: diagnostics,
+		items:       map[string]*item{},
+		cache:       toolresults.New(toolresults.Config{}),
+		closeDone:   make(chan struct{}),
+	}
 	if len(logs) > 0 {
 		m.logs = logs[0]
 	}
 	m.removeCache = runtime.AddExtension(m.cacheExtension())
-	m.removeHostObserver = host.ObserveRuntimeStops(m.runtimeStopped)
 	return m, nil
 }
+
 func (m *Manager) OwnedBy(main *sql.DB, a *recovery.Authority) bool {
 	return m != nil && m.main == main && m.authority == a
 }
+
 func prop(o *jsjson.Object, key string) any {
 	if o == nil {
 		return nil
@@ -139,108 +149,10 @@ func reserve(i *item) (<-chan struct{}, func()) {
 	return previous, func() { close(next) }
 }
 
-// RegisterV1 is explicit local installation/inspection. It starts only a temporary
-// inspector, never the shared runtime. Entry is confined to the configured root.
-func (m *Manager) RegisterV1(ctx context.Context, entry string) error {
-	done, err := m.admission()
-	if err != nil {
-		return err
-	}
-	defer done()
-	ctx, ownerStop := lifetime(ctx, m.life)
-	defer ownerStop()
-	path := filepath.Join(m.root, entry)
-	relative, err := filepath.Rel(m.root, path)
-	if err != nil || strings.HasPrefix(relative, "..") || !strings.HasSuffix(path, ".mjs") {
-		return errors.New("invalid_local_plugin_path")
-	}
-	result, err := m.host.InspectExplicitV1(ctx, plugins.InspectionRequest{Operation: "manifest", Path: path})
-	if err != nil {
-		return err
-	}
-	if result.Failed {
-		return inspectError(result, "")
-	}
-	value, err := jsjson.Parse(string(result.Manifest))
-	if err != nil {
-		return err
-	}
-	manifest, ok := value.(*jsjson.Object)
-	if !ok {
-		return errors.New("invalid_plugin_module")
-	}
-	id := text(manifest, "id")
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	if m.closed {
-		return errors.New("plugin_manager_closed")
-	}
-	if !validID(id) || m.items[id] != nil {
-		return errors.New("invalid_plugin_id")
-	}
-	tail := make(chan struct{})
-	close(tail)
-	life, cancel := context.WithCancel(context.Background())
-	m.items[id] = &item{manifest: manifest, path: path, tail: tail, ctx: life, cancel: cancel, pages: []any{}, actions: map[string]string{}}
-	m.order = append(m.order, id)
-	return nil
-}
-func inspectError(result plugins.Inspection, id string) error {
-	if result.Configuration {
-		issues := []Issue{}
-		for _, issue := range result.Issues {
-			issues = append(issues, Issue{Field: issue.Field, Reason: issue.Reason})
-		}
-		return &ConfigurationError{RequestID: id, Issues: issues}
-	}
-	e := NewStartupError(result.Code, map[string]any{"systemCode": result.SystemCode, "httpStatus": result.HTTPStatus})
-	e.RequestID = id
-	return e
-}
-func (m *Manager) inspect(ctx context.Context, id string, i *item, operation string, incoming, previous *jsjson.Object, requestID string) (plugins.Inspection, error) {
-	m.reconcileRuntime(id, i)
-	raw, err := jsjson.Marshal(incoming)
-	if err != nil {
-		return plugins.Inspection{}, err
-	}
-	old, err := jsjson.Marshal(previous)
-	if err != nil {
-		return plugins.Inspection{}, err
-	}
-	if i.wasm() {
-		return inspectBuiltinPolicy(ctx, i, i.policy, operation, incoming, previous, requestID)
-	}
-	request := plugins.InspectionRequest{Operation: operation, ID: id, Path: i.path, Config: raw, Previous: old}
-	m.mu.Lock()
-	enabled := i.enabled
-	revision := i.revision
-	m.mu.Unlock()
-	var result plugins.Inspection
-	if enabled {
-		result, err = m.host.InspectLoadedV1(ctx, id, request)
-		if errors.Is(err, plugins.ErrNotLoaded) && ctx.Err() == nil {
-			m.reconcileRuntime(id, i)
-			m.mu.Lock()
-			stillEnabled := i.enabled
-			m.mu.Unlock()
-			if !stillEnabled {
-				result, err = m.host.InspectExplicitV1(ctx, request)
-			}
-		}
-	} else {
-		result, err = m.host.InspectExplicitV1(ctx, request)
-	}
-	if err != nil && ctx.Err() != nil && enabled {
-		m.retireNativeGeneration(id, i, revision)
-	}
-	if err == nil && result.Failed {
-		err = inspectError(result, requestID)
-	}
-	return result, err
+func (m *Manager) inspect(ctx context.Context, _ string, i *item, operation string, incoming, previous *jsjson.Object, requestID string) (plugins.Inspection, error) {
+	return inspectBuiltinPolicy(ctx, i, i.policy, operation, incoming, previous, requestID)
 }
 
-// List is an explicit management read. Disabled configuredSecrets hooks run in
-// a one-shot inspector; no background poll or resident V1 process is created.
 func (m *Manager) List(ctx context.Context) ([]any, error) {
 	done, err := m.admission()
 	if err != nil {
@@ -267,11 +179,7 @@ func (m *Manager) List(ctx context.Context) ([]any, error) {
 		}
 		m.mu.Lock()
 		entry := clone(i.manifest)
-		version := float64(1)
-		if i.wasm() {
-			version = 2
-		}
-		_ = entry.Set("apiVersion", version)
+		_ = entry.Set("apiVersion", float64(2))
 		_ = entry.Set("configSchema", pluginconfig.PublicSchema(schema(i)))
 		_ = entry.Set("builtin", i.builtin)
 		_ = entry.Set("enabled", i.enabled)
@@ -312,6 +220,7 @@ func (m *Manager) Config(ctx context.Context, id string) (any, error) {
 	safe, _ := pluginconfig.Redact(value, schema(i))
 	return safe, nil
 }
+
 func (m *Manager) Configure(ctx context.Context, id string, input *jsjson.Object, requestID string) (any, error) {
 	done, err := m.admission()
 	if err != nil {
@@ -352,22 +261,15 @@ func (m *Manager) Configure(ctx context.Context, id string, input *jsjson.Object
 	prior, finish := reserve(i)
 	m.mu.Unlock()
 	releaseGate()
-	if !i.wasm() {
-		m.host.AbortPlugin(id)
-	}
 	select {
 	case <-prior:
 		defer func() { operation.close(); finish() }()
 	case <-ctx.Done():
-		// Keep the queue fence ordered after the cancelled operation's predecessor.
-		// Release builtin code before a successor can leave the queue.
-		if i.wasm() {
-			operation.close()
-		}
-		done, _ := m.work.Child()
+		operation.close()
+		childDone, _ := m.work.Child()
 		go func() {
-			if done != nil {
-				defer done()
+			if childDone != nil {
+				defer childDone()
 			}
 			<-prior
 			finish()
@@ -380,23 +282,18 @@ func (m *Manager) Configure(ctx context.Context, id string, input *jsjson.Object
 	}
 	err = operation.validate(previous)
 	if err == nil {
-		if i.wasm() {
-			var value any
-			value, err = operation.prepare()
-			if err == nil {
-				err = m.writeBuiltinConfiguration(ctx, id, value.(*jsjson.Object), previous, operation.builtinPolicy)
-			}
-		} else {
-			err = m.writePreparedConfig(ctx, id, operation.prepare)
+		var value any
+		value, err = operation.prepare()
+		if err == nil {
+			err = m.writeBuiltinConfiguration(ctx, id, value.(*jsjson.Object), previous, operation.builtinPolicy)
 		}
 	}
-
 	if err != nil {
 		var configuration *ConfigurationError
 		if errors.As(err, &configuration) {
 			return nil, err
 		}
-		m.cleanup(id, i)
+		_ = m.cleanup(id, i)
 		m.mu.Lock()
 		i.desired = false
 		m.mu.Unlock()
@@ -412,7 +309,7 @@ func (m *Manager) Configure(ctx context.Context, id string, input *jsjson.Object
 	restart := i.desired && i.revision == revision
 	m.mu.Unlock()
 	if restart {
-		if err = m.startWithSession(ctx, id, i, revision, requestID, operation, releaseGate); err != nil {
+		if err = m.startWithSession(ctx, id, i, revision, requestID, releaseGate); err != nil {
 			return nil, err
 		}
 	} else {
@@ -427,6 +324,7 @@ func (m *Manager) Configure(ctx context.Context, id string, input *jsjson.Object
 	safe, _ := pluginconfig.Redact(value, schema(i))
 	return safe, nil
 }
+
 func (m *Manager) Enable(ctx context.Context, id, requestID string) error {
 	done, err := m.admission()
 	if err != nil {
@@ -442,7 +340,6 @@ func (m *Manager) Enable(ctx context.Context, id, requestID string) error {
 		return err
 	}
 	m.mu.Unlock()
-	m.reconcileRuntime(id, i)
 	i.admissionGate.Lock()
 	m.mu.Lock()
 	revision := i.revision
@@ -460,10 +357,10 @@ func (m *Manager) Enable(ctx context.Context, id, requestID string) error {
 		m.logEnablePhase(id, requestID, "wait_previous", "completed", time.Since(queuedAt))
 	}
 	m.mu.Lock()
-	current := i.desired && i.revision == revision
+	isCurrent := i.desired && i.revision == revision
 	enabled := i.enabled
 	m.mu.Unlock()
-	if !current {
+	if !isCurrent {
 		return NewStartupError("plugin_disabled", nil)
 	}
 	if enabled {
@@ -479,8 +376,9 @@ func (m *Manager) Enable(ctx context.Context, id, requestID string) error {
 	if !valid {
 		return NewStartupError("plugin_disabled", nil)
 	}
-	return m.startWithSession(ctx, id, i, revision, requestID, nil, release)
+	return m.startWithSession(ctx, id, i, revision, requestID, release)
 }
+
 func (m *Manager) Disable(ctx context.Context, id, requestID string) error {
 	done, err := m.admission()
 	if err != nil {
@@ -495,6 +393,7 @@ func (m *Manager) Disable(ctx context.Context, id, requestID string) error {
 	}
 	return err
 }
+
 func (m *Manager) disable(ctx context.Context, id string, persist bool, requestID string) error {
 	m.mu.Lock()
 	i, err := m.require(id)
@@ -511,9 +410,6 @@ func (m *Manager) disable(ctx context.Context, id string, persist bool, requestI
 	i.enabled = false
 	prior, finish := reserve(i)
 	m.mu.Unlock()
-	if !i.wasm() {
-		m.host.DetachConfigurationModule(id)
-	}
 	i.admissionGate.Unlock()
 	defer finish()
 	if persist {
@@ -524,6 +420,7 @@ func (m *Manager) disable(ctx context.Context, id string, persist bool, requestI
 	<-prior
 	return errors.Join(err, m.cleanup(id, i))
 }
+
 func (m *Manager) failure(i *item, err error, requestID, operation, phase string) error {
 	var config *ConfigurationError
 	var failure *StartupError
@@ -570,16 +467,16 @@ func (m *Manager) failure(i *item, err error, requestID, operation, phase string
 	}
 	return err
 }
+
 func (m *Manager) cleanup(id string, i *item) error {
 	m.mu.Lock()
-	i.hostGeneration = 0
 	i.enabled = false
 	i.cancel()
 	cleanups := i.cleanups
 	physicalCleanups := append([]func(context.Context) error(nil), i.physicalCleanups...)
 	i.cleanups = nil
 	i.pages = []any{}
-	i.actions = map[string]string{}
+	i.actions = map[string]func(context.Context, *jsjson.Object) (any, error){}
 	m.mu.Unlock()
 	m.cache.InvalidatePlugin(id)
 	for index := len(cleanups) - 1; index >= 0; index-- {
@@ -595,15 +492,17 @@ func (m *Manager) cleanup(id string, i *item) error {
 	m.mu.Lock()
 	i.physicalCleanups = nil
 	m.mu.Unlock()
-	if i.wasm() {
+	if m.wasm != nil {
 		return m.wasm.Disable(context.Background(), id)
 	}
-	return m.host.RetireManagedRuntime(context.Background(), id)
+	return nil
 }
+
 func (m *Manager) start(ctx context.Context, id string, i *item, revision uint64, requestID string) error {
-	return m.startWithSession(ctx, id, i, revision, requestID, nil, nil)
+	return m.startWithSession(ctx, id, i, revision, requestID, nil)
 }
-func (m *Manager) startWithSession(ctx context.Context, id string, i *item, revision uint64, requestID string, operation *configurationSession, admitted func()) (err error) {
+
+func (m *Manager) startWithSession(ctx context.Context, id string, i *item, revision uint64, requestID string, admitted func()) (err error) {
 	startedAt := time.Now()
 	phase := "read_config"
 	m.log("info", id, "plugin_starting", requestID, "plugin.enable", phase)
@@ -625,11 +524,11 @@ func (m *Manager) startWithSession(ctx context.Context, id string, i *item, revi
 	m.mu.Unlock()
 	defer func() {
 		if err != nil {
-			m.cleanup(id, i)
+			_ = m.cleanup(id, i)
 			m.mu.Lock()
-			current := i.revision == revision && i.desired
+			isCurrent := i.revision == revision && i.desired
 			m.mu.Unlock()
-			if current {
+			if isCurrent {
 				if !errors.Is(err, errPluginProfileUnsupported) {
 					_ = m.writeEnabled(context.Background(), id, false)
 				}
@@ -656,30 +555,10 @@ func (m *Manager) startWithSession(ctx context.Context, id string, i *item, revi
 	if life.Err() != nil {
 		cancelLoad()
 	}
-	if i.wasm() {
-		if admitted != nil {
-			admitted()
-		}
-		err = m.startBuiltin(load, id, i, revision, raw, advance)
-	} else {
-		advance("worker_setup")
-		install := func(registrations json.RawMessage) error { return m.install(id, i, revision, registrations) }
-		preserve := func() bool { return ctx.Err() == nil && !current(m, i, revision) }
-		var err error
-		if operation != nil && operation.operation != nil && operation.operation.CanResume() {
-			_, err = operation.operation.Resume(load, raw, requestID, install, admitted, preserve)
-		} else {
-			_, err = m.host.EnableManagedJSONWithAdmission(load, id, i.path, raw, requestID, install, admitted, preserve)
-		}
-		if err != nil {
-			var invalid *plugins.V1ConfigurationError
-			if errors.As(err, &invalid) {
-				return &ConfigurationError{RequestID: requestID, Issues: []Issue{}}
-			}
-			return err
-		}
+	if admitted != nil {
+		admitted()
 	}
-	if err != nil {
+	if err = m.startBuiltin(load, id, i, revision, raw, advance); err != nil {
 		return err
 	}
 	advance("persist_enabled")
@@ -688,8 +567,6 @@ func (m *Manager) startWithSession(ctx context.Context, id string, i *item, revi
 		m.mu.Unlock()
 		return NewStartupError("plugin_disabled", nil)
 	}
-	// Store.set is synchronous in the source. Keep enable publication and its
-	// durable flag indivisible relative to a new disable admission.
 	err = m.writeEnabled(ctx, id, true)
 	if err == nil {
 		i.enabled = true
@@ -699,9 +576,9 @@ func (m *Manager) startWithSession(ctx context.Context, id string, i *item, revi
 		m.logEnablePhase(id, requestID, "persist_enabled", "completed", time.Since(at))
 		m.logEnablePhase(id, requestID, "ready", "completed", time.Since(startedAt))
 	}
-
 	return err
 }
+
 func (m *Manager) Action(ctx context.Context, id, name string, input *jsjson.Object) (any, error) {
 	done, err := m.admission()
 	if err != nil {
@@ -717,31 +594,20 @@ func (m *Manager) Action(ctx context.Context, id, name string, input *jsjson.Obj
 		return nil, err
 	}
 	life := i.ctx
-	generation := i.hostGeneration
-	handle := i.actions[name]
+	handler := i.actions[name]
 	enabled := i.enabled && life.Err() == nil
 	m.mu.Unlock()
 	if !enabled {
 		return nil, NewStartupError("plugin_disabled", nil)
 	}
-	if handle == "" {
+	if handler == nil {
 		return nil, errors.New("action_missing")
-	}
-	raw, err := jsjson.Marshal(input)
-	if err != nil {
-		return nil, err
 	}
 	call, cancel := lifetime(ctx, life)
 	defer cancel()
-	result, err := m.host.CallGeneration(call, id, generation, handle, []any{json.RawMessage(raw)})
-	if life.Err() != nil {
-		return nil, NewStartupError("plugin_disabled", nil)
-	}
-	if err != nil {
-		return nil, err
-	}
-	return jsjson.Parse(string(result))
+	return handler(call, input)
 }
+
 func (m *Manager) Close(ctx context.Context) error {
 	m.closeOnce.Do(func() {
 		m.work.Seal()
@@ -758,7 +624,6 @@ func (m *Manager) Close(ctx context.Context) error {
 				m.closeErr = errors.Join(m.closeErr, m.disable(context.Background(), id, false, ""))
 			}
 			m.closeErr = errors.Join(m.closeErr, m.work.Wait(context.Background()))
-			m.removeHostObserver()
 			m.removeCache()
 			m.closeErr = errors.Join(m.closeErr, m.cache.Dispose())
 			close(m.closeDone)
@@ -778,8 +643,6 @@ func (m *Manager) log(level, id, code, requestID, operation, phase string) {
 	}
 }
 
-// Report only operation labels, timing and correlation; configuration, URLs
-// and credential values are not part of lifecycle diagnostics.
 func (m *Manager) logEnablePhase(id, requestID, phase, status string, duration time.Duration) {
 	if m.logs == nil {
 		return

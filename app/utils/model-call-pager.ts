@@ -4,6 +4,8 @@ export type CallFilters = {
   modelId?: string
   role?: 'planner' | 'priority-planner' | 'replyer' | 'learning' | 'vision' | 'embedding'
   status?: 'completed' | 'failed'
+  sceneId?: string
+  turnId?: string
 }
 export type CallPage<T> = {
   items: T[]

@@ -183,6 +183,9 @@ func InitializeStoreSchema(ctx context.Context, db *sql.DB) error {
 	}); err != nil {
 		return err
 	}
+	if err := installV2RelationalSchemaAndMigrate(ctx, db); err != nil {
+		return err
+	}
 	return transaction(ctx, db, func(tx *sql.Tx) error {
 		var count int
 		if err := tx.QueryRowContext(ctx, "SELECT count(*) FROM sqlite_master WHERE type='table' AND name IN ('source_event_heads','source_event_revisions','source_event_edit_keys','source_event_tombstones')").Scan(&count); err != nil {

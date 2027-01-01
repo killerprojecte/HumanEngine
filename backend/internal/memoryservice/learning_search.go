@@ -32,6 +32,9 @@ func (s *Service) Search(ctx context.Context, c Context, query, person string, v
 		out, e = s.SearchOnSnapshot(r, c, query, person, vector)
 		return e
 	})
+	if err == nil && !c.Simulation && len(out) > 1 {
+		out = s.RerankPublished(ctx, c, query, out)
+	}
 	return
 }
 
@@ -82,11 +85,13 @@ func (s *Service) SearchOnSnapshot(r *assertions.Reader, c Context, query, perso
 				return e
 			}
 			denied := []string{}
+			verifiedSupported := make(map[string]bool, len(initial))
 			for _, row := range initial {
 				ok, e := a.CurrentApplicable(row.Record)
 				if e != nil {
 					return e
 				}
+				id := text(row.Record, "id")
 				// A published search cannot mutate unsupported assertions.
 				// Exclude those that a lifecycle refresh would invalidate
 				// before ranking, without asking the writer to perform it.
@@ -95,9 +100,12 @@ func (s *Service) SearchOnSnapshot(r *assertions.Reader, c Context, query, perso
 					if e != nil {
 						return e
 					}
+					if ok && id != "" {
+						verifiedSupported[id] = true
+					}
 				}
 				if !ok {
-					denied = append(denied, text(row.Record, "id"))
+					denied = append(denied, id)
 				}
 			}
 			rows, e := r.SearchRows(c.SceneID, c.Simulation, person, true, denied, space)
@@ -157,9 +165,14 @@ func (s *Service) SearchOnSnapshot(r *assertions.Reader, c Context, query, perso
 				return text(a.record, "learnedAt") > text(b.record, "learnedAt")
 			})
 			for _, row := range rank[:min(limit, len(rank))] {
-				ok, e := a.Supported(row.record)
-				if e != nil {
-					return e
+				id := text(row.record, "id")
+				ok := id != "" && verifiedSupported[id]
+				if !ok {
+					var e error
+					ok, e = a.Supported(row.record)
+					if e != nil {
+						return e
+					}
 				}
 				if !ok {
 					continue

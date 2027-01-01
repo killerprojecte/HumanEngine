@@ -278,9 +278,21 @@ onBeforeUnmount(() => {
                   />
                 </td>
                 <td class="text-right">
-                  <UButton variant="ghost" color="neutral" @click="inspect(scene.id)">{{
-                    t('scDetails')
-                  }}</UButton>
+                  <div class="inline-flex items-center justify-end gap-1">
+                    <UTooltip :text="t('scOpenChat')">
+                      <UButton
+                        variant="ghost"
+                        color="neutral"
+                        size="xs"
+                        icon="i-lucide-message-circle"
+                        :to="`/chat?sceneId=${encodeURIComponent(scene.id)}`"
+                        :aria-label="t('scOpenChat') + ': ' + sceneName(scene)"
+                      />
+                    </UTooltip>
+                    <UButton variant="ghost" color="neutral" @click="inspect(scene.id)">{{
+                      t('scDetails')
+                    }}</UButton>
+                  </div>
                 </td>
               </tr>
               <tr
@@ -502,7 +514,35 @@ onBeforeUnmount(() => {
         </div></template
       >
       <template #footer
-        ><UButton
+        ><div v-if="selected" class="mr-auto flex flex-wrap gap-2">
+          <UButton
+            size="sm"
+            variant="soft"
+            color="neutral"
+            icon="i-lucide-message-circle"
+            :to="`/chat?sceneId=${encodeURIComponent(selected.id)}`"
+            @click="detailOpen = false"
+            >{{ t('scOpenChat') }}</UButton
+          >
+          <UButton
+            size="sm"
+            variant="soft"
+            color="neutral"
+            icon="i-lucide-notebook-pen"
+            :to="`/memories?sceneId=${encodeURIComponent(selected.id)}`"
+            @click="detailOpen = false"
+            >{{ t('memories') }}</UButton
+          >
+          <UButton
+            size="sm"
+            variant="soft"
+            color="neutral"
+            icon="i-lucide-scroll-text"
+            :to="`/logs?sceneId=${encodeURIComponent(selected.id)}`"
+            @click="detailOpen = false"
+            >{{ t('logs') }}</UButton
+          >
+        </div><UButton
           variant="outline"
           color="neutral"
           :loading="inspecting"

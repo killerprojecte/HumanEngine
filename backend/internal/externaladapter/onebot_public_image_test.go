@@ -96,8 +96,8 @@ func TestOneBotPublicImageRefresh(t *testing.T) {
 				if s.classifyOneBotImage(scene, asset) != botruntime.NativeImageBrowserDirect {
 					t.Fatal("qualified URL did not receive a browser media link")
 				}
-				if tc.fileID != "" && s.prepareOneBotImage(scene, asset) != nil {
-					t.Fatal("paired URL accidentally delegated to vision")
+				if s.prepareOneBotImage(scene, asset) == nil {
+					t.Fatal("qualified URL did not receive vision preparation")
 				}
 			}
 			wrongScene := botruntime.Scene{SceneRef: dispatch.SceneRef{ID: "other"}}

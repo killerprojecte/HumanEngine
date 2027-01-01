@@ -104,7 +104,7 @@ func TestTokenImageActualSource(t *testing.T) {
 	}
 	for _, c := range fixture.TokenCases {
 		t.Run(c.Name, func(t *testing.T) {
-			wantOpaque := c.GoLimited != "no-refresh" && c.GoLimited != "no-path-token"
+			wantOpaque := c.GoLimited != "no-path-token" && (c.GoLimited != "no-refresh" || publicBrowserImageSupported)
 			if opaque := (new(Sender).prepareVisionImage(fixture.Scene, c.Asset) != nil); opaque != wantOpaque {
 				t.Fatalf("vision token eligibility = %t, want %t", opaque, wantOpaque)
 			}
@@ -202,8 +202,8 @@ func TestPrepareVisionURLOnly(t *testing.T) {
 	if got := sender.prepareVisionImage(scene, asset(scene.ID, "")); (got != nil) != publicBrowserImageSupported {
 		t.Fatal("URL-only vision must use only the supported guarded public transport")
 	}
-	if sender.prepareVisionImage(scene, asset(scene.ID, "platform-token")) != nil {
-		t.Fatal("browser token refresh leaked into vision eligibility")
+	if got := sender.prepareVisionImage(scene, asset(scene.ID, "platform-token")); (got != nil) != publicBrowserImageSupported {
+		t.Fatal("paired URL + token vision must match supported guarded public transport")
 	}
 	if sender.prepareVisionImage(scene, asset("other-scene", "")) != nil {
 		t.Fatal("foreign native locator admitted")

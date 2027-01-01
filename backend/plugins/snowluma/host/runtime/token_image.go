@@ -120,6 +120,15 @@ func fetchImageToken(ctx context.Context, token string, lookup imageTokenLookup,
 	if redirect == "" {
 		redirect = str(result, "file")
 	}
+	if redirect == "" {
+		if b64 := str(result, "base64"); b64 != "" {
+			if hasFoldPrefix(b64, "base64://") || hasFoldPrefix(b64, "data:") {
+				redirect = b64
+			} else {
+				redirect = "base64://" + b64
+			}
+		}
+	}
 	// A nonempty URL owns the result, even if its read later fails.
 	return readSelected(ctx, redirect)
 }
@@ -151,14 +160,15 @@ func (s *Sender) prepareVisionImage(scene botruntime.Scene, reference string) bo
 	}
 	file := str(media, "file")
 	if publicimage.IsLocator(file) {
-		// URL-only originals share the guarded browser transport, not its
-		// expired-locator refresh. A second locator does not qualify here.
-		id, present := media.Get("fileId")
-		if !publicBrowserImageSupported || (present && id != "") {
+		if !publicBrowserImageSupported {
 			return nil
 		}
 		return func(ctx context.Context, before func(context.Context) error) ([]byte, error) {
-			return s.readPublicBrowserImage(ctx, file, before)
+			return readPublicImageWithTokenRefresh(ctx, media, file, func(call context.Context, token string) (any, error) {
+				return s.lookupImageToken(call, token, before)
+			}, func(call context.Context, locator string) ([]byte, error) {
+				return s.readPublicBrowserImage(call, locator, before)
+			})
 		}
 	}
 	token := onebotimage.OpaqueToken(media, file)

@@ -550,19 +550,19 @@
           },
           "budgetDailyUsd": {
             "type": "number",
-            "minimum": 0.000001,
+            "minimum": 1e-06,
             "maximum": 100000,
             "default": 1
           },
           "budgetMaxUnresolvedUsd": {
             "type": "number",
-            "minimum": 0.000001,
+            "minimum": 1e-06,
             "maximum": 100000,
             "default": 0.25
           },
           "budgetPerTurnUsd": {
             "type": "number",
-            "minimum": 0.000001,
+            "minimum": 1e-06,
             "maximum": 100000,
             "default": 0.1
           },
@@ -1082,6 +1082,12 @@
           "message": {
             "type": "string"
           },
+          "summary": {
+            "type": "string"
+          },
+          "outcomeSummary": {
+            "type": "boolean"
+          },
           "traceId": {
             "type": "string"
           },
@@ -1110,6 +1116,7 @@
           "status": {
             "type": "string",
             "enum": [
+              "queued",
               "started",
               "completed",
               "failed",
@@ -1879,6 +1886,29 @@
           "output"
         ]
       },
+      "DiagnosticSummary": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "at": {
+            "type": "string"
+          },
+          "modelId": {
+            "type": "string"
+          },
+          "role": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "at",
+          "modelId",
+          "role"
+        ]
+      },
       "SceneState": {
         "type": "object",
         "properties": {
@@ -2125,7 +2155,7 @@
           "usdPerNano": {
             "type": "number",
             "enum": [
-              1e-9
+              1e-09
             ]
           },
           "knownUsd": {
@@ -2235,6 +2265,19 @@
             "items": {
               "$ref": "#/components/schemas/PersonMemoryRecord"
             }
+          },
+          "total": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "page": {
+            "type": "integer",
+            "exclusiveMinimum": 0
+          },
+          "limit": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 100
           },
           "subjectEvidenceCoverage": {
             "type": "string",
@@ -6765,7 +6808,8 @@
                     "text",
                     "mention",
                     "media",
-                    "unsupported"
+                    "unsupported",
+                    "redbag"
                   ]
                 },
                 "text": {
@@ -6792,6 +6836,15 @@
                 },
                 "description": {
                   "type": "string"
+                },
+                "recipientIds": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                },
+                "claimable": {
+                  "type": "boolean"
                 }
               },
               "required": [
@@ -7038,6 +7091,28 @@
             "items": {
               "type": "string"
             }
+          },
+          "personLabels": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "sceneId": {
+                  "type": "string"
+                },
+                "personId": {
+                  "type": "string"
+                },
+                "displayName": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "sceneId",
+                "personId",
+                "displayName"
+              ]
+            }
           }
         },
         "required": [
@@ -7100,6 +7175,22 @@
           },
           "version": {
             "type": "string"
+          },
+          "apiVersion": {
+            "anyOf": [
+              {
+                "type": "number",
+                "enum": [
+                  1
+                ]
+              },
+              {
+                "type": "number",
+                "enum": [
+                  2
+                ]
+              }
+            ]
           },
           "capabilities": {
             "type": "array",
@@ -8743,6 +8834,1007 @@
           "coverage",
           "items"
         ]
+      },
+      "RerankerConfig": {
+        "type": "object",
+        "properties": {
+          "enabled": {
+            "type": "boolean"
+          },
+          "endpoint": {
+            "type": "string"
+          },
+          "model": {
+            "type": "string"
+          },
+          "topN": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 32
+          },
+          "timeoutMs": {
+            "type": "integer",
+            "minimum": 200,
+            "maximum": 15000
+          },
+          "scoreWeight": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 1
+          },
+          "apiKeyConfigured": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "enabled",
+          "endpoint",
+          "model",
+          "topN",
+          "timeoutMs",
+          "scoreWeight",
+          "apiKeyConfigured"
+        ],
+        "additionalProperties": false
+      },
+      "RerankerConfigWrite": {
+        "type": "object",
+        "properties": {
+          "enabled": {
+            "type": "boolean"
+          },
+          "endpoint": {
+            "type": "string"
+          },
+          "model": {
+            "type": "string"
+          },
+          "topN": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 32
+          },
+          "timeoutMs": {
+            "type": "integer",
+            "minimum": 200,
+            "maximum": 15000
+          },
+          "scoreWeight": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 1
+          },
+          "apiKey": {
+            "type": "string"
+          },
+          "clearApiKey": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "enabled",
+          "endpoint",
+          "model",
+          "topN",
+          "timeoutMs",
+          "scoreWeight"
+        ],
+        "additionalProperties": false
+      },
+      "RerankerProbeRequest": {
+        "type": "object",
+        "properties": {
+          "endpoint": {
+            "type": "string"
+          },
+          "model": {
+            "type": "string"
+          },
+          "apiKey": {
+            "type": "string"
+          },
+          "timeoutMs": {
+            "type": "integer",
+            "minimum": 200,
+            "maximum": 15000
+          }
+        },
+        "additionalProperties": false
+      },
+      "RerankerProbeReport": {
+        "type": "object",
+        "properties": {
+          "ok": {
+            "type": "boolean"
+          },
+          "latencyMs": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "topScore": {
+            "type": "number"
+          },
+          "errorCode": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "ok",
+          "latencyMs"
+        ],
+        "additionalProperties": false
+      },
+      "SocialPersonBond": {
+        "type": "object",
+        "properties": {
+          "personId": {
+            "type": "string"
+          },
+          "displayName": {
+            "type": "string"
+          },
+          "familiarity": {
+            "type": "number"
+          },
+          "warmth": {
+            "type": "number"
+          },
+          "interactionCount": {
+            "type": "integer"
+          },
+          "lastInteractionAt": {
+            "type": "string"
+          },
+          "recentTone": {
+            "type": "string"
+          },
+          "lastTurnId": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "personId",
+          "familiarity",
+          "warmth",
+          "interactionCount",
+          "lastInteractionAt",
+          "recentTone"
+        ],
+        "additionalProperties": false
+      },
+      "SocialOpenLoop": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "speakerId": {
+            "type": "string"
+          },
+          "summary": {
+            "type": "string"
+          },
+          "sourceMessageId": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string"
+          },
+          "createdAt": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "summary",
+          "createdAt"
+        ],
+        "additionalProperties": false
+      },
+      "SocialEpisodeAnchor": {
+        "type": "object",
+        "properties": {
+          "anchorSeq": {
+            "type": "integer"
+          },
+          "summary": {
+            "type": "string"
+          },
+          "keyTopics": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "activeSpeakers": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "sourceMessageIds": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "coveredThroughMessageId": {
+            "type": "string"
+          },
+          "updatedAt": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "summary",
+          "keyTopics",
+          "activeSpeakers",
+          "updatedAt"
+        ],
+        "additionalProperties": false
+      },
+      "SocialSceneState": {
+        "type": "object",
+        "properties": {
+          "sceneId": {
+            "type": "string"
+          },
+          "people": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SocialPersonBond"
+            }
+          },
+          "openLoops": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SocialOpenLoop"
+            }
+          },
+          "episodeAnchor": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SocialEpisodeAnchor"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "episodeHistory": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SocialEpisodeAnchor"
+            }
+          }
+        },
+        "required": [
+          "sceneId",
+          "people",
+          "openLoops",
+          "episodeAnchor"
+        ],
+        "additionalProperties": false
+      },
+      "SocialPersonPatch": {
+        "type": "object",
+        "properties": {
+          "sceneId": {
+            "type": "string",
+            "minLength": 1
+          },
+          "personId": {
+            "type": "string",
+            "minLength": 1
+          },
+          "displayName": {
+            "type": "string"
+          },
+          "familiarity": {
+            "type": "number",
+            "minimum": 0,
+            "maximum": 100
+          },
+          "warmth": {
+            "type": "number",
+            "minimum": -50,
+            "maximum": 50
+          },
+          "recentTone": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "sceneId",
+          "personId"
+        ],
+        "additionalProperties": false
+      },
+      "ObservabilityEventRecord": {
+        "type": "object",
+        "properties": {
+          "seq": {
+            "type": "integer"
+          },
+          "id": {
+            "type": "string"
+          },
+          "at": {
+            "type": "string"
+          },
+          "atMs": {
+            "type": "integer"
+          },
+          "level": {
+            "type": "string"
+          },
+          "module": {
+            "type": "string"
+          },
+          "code": {
+            "type": "string"
+          },
+          "stage": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string"
+          },
+          "sceneId": {
+            "type": "string"
+          },
+          "turnId": {
+            "type": "string"
+          },
+          "batchId": {
+            "type": "string"
+          },
+          "traceId": {
+            "type": "string"
+          },
+          "requestId": {
+            "type": "string"
+          },
+          "durationMs": {
+            "type": "number"
+          },
+          "summary": {
+            "type": "string"
+          },
+          "log": {
+            "type": "object",
+            "additionalProperties": true
+          }
+        },
+        "required": [
+          "seq",
+          "id",
+          "at",
+          "atMs",
+          "level",
+          "module",
+          "code",
+          "log"
+        ],
+        "additionalProperties": false
+      },
+      "ObservabilityEventPage": {
+        "type": "object",
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ObservabilityEventRecord"
+            }
+          },
+          "latestSeq": {
+            "type": "integer"
+          },
+          "hasMore": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "items",
+          "latestSeq",
+          "hasMore"
+        ],
+        "additionalProperties": false
+      },
+      "MessageRelationRow": {
+        "type": "object",
+        "properties": {
+          "sceneId": {
+            "type": "string"
+          },
+          "messageId": {
+            "type": "string"
+          },
+          "senderId": {
+            "type": "string"
+          },
+          "senderDisplayName": {
+            "type": "string"
+          },
+          "replyToMessageId": {
+            "type": "string"
+          },
+          "turnId": {
+            "type": "string"
+          },
+          "direction": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string"
+          },
+          "sentAtMs": {
+            "type": "integer"
+          }
+        },
+        "required": [
+          "sceneId",
+          "messageId",
+          "senderId",
+          "direction",
+          "status",
+          "sentAtMs"
+        ],
+        "additionalProperties": false
+      },
+      "MessageRelationsNeighborhood": {
+        "type": "object",
+        "properties": {
+          "sceneId": {
+            "type": "string"
+          },
+          "messageId": {
+            "type": "string"
+          },
+          "item": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/MessageRelationRow"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "quotedParent": {
+            "$ref": "#/components/schemas/MessageRelationRow"
+          },
+          "replies": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/MessageRelationRow"
+            }
+          },
+          "turnId": {
+            "type": "string"
+          },
+          "hasTrace": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "sceneId",
+          "messageId",
+          "item",
+          "replies",
+          "hasTrace"
+        ],
+        "additionalProperties": false
+      },
+      "ResolvedSceneSummary": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "kind": {
+            "type": "string"
+          },
+          "adapterId": {
+            "type": "string"
+          },
+          "platformSceneId": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "kind",
+          "adapterId",
+          "platformSceneId"
+        ],
+        "additionalProperties": false
+      },
+      "ResolvedPersonSummary": {
+        "type": "object",
+        "properties": {
+          "sceneId": {
+            "type": "string"
+          },
+          "personId": {
+            "type": "string"
+          },
+          "displayName": {
+            "type": "string"
+          },
+          "platformUserId": {
+            "type": "string"
+          },
+          "avatarUrl": {
+            "type": "string"
+          },
+          "familiarity": {
+            "type": "number"
+          },
+          "warmth": {
+            "type": "number"
+          },
+          "recentTone": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "sceneId",
+          "personId",
+          "displayName"
+        ],
+        "additionalProperties": false
+      },
+      "EntitiesResolveRequest": {
+        "type": "object",
+        "properties": {
+          "sceneIds": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "people": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "sceneId": {
+                  "type": "string"
+                },
+                "personId": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "sceneId",
+                "personId"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "messages": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "sceneId": {
+                  "type": "string"
+                },
+                "messageId": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "sceneId",
+                "messageId"
+              ],
+              "additionalProperties": false
+            }
+          }
+        },
+        "additionalProperties": false
+      },
+      "EntitiesResolveResponse": {
+        "type": "object",
+        "properties": {
+          "scenes": {
+            "type": "object",
+            "additionalProperties": {
+              "$ref": "#/components/schemas/ResolvedSceneSummary"
+            }
+          },
+          "people": {
+            "type": "object",
+            "additionalProperties": {
+              "$ref": "#/components/schemas/ResolvedPersonSummary"
+            }
+          },
+          "messages": {
+            "type": "object",
+            "additionalProperties": {
+              "$ref": "#/components/schemas/MessageRelationRow"
+            }
+          }
+        },
+        "required": [
+          "scenes",
+          "people",
+          "messages"
+        ],
+        "additionalProperties": false
+      },
+      "ReplyTraceView": {
+        "type": "object",
+        "properties": {
+          "sceneId": {
+            "type": "string"
+          },
+          "turnId": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string"
+          },
+          "reason": {
+            "type": "string"
+          },
+          "action": {
+            "type": "string"
+          },
+          "counts": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "integer"
+            }
+          },
+          "failureCode": {
+            "type": "string"
+          },
+          "deliveryTool": {
+            "type": "string"
+          },
+          "targetMessageIds": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "contextMessageIds": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "participation": {
+            "type": "object",
+            "properties": {
+              "action": {
+                "type": "string"
+              },
+              "reasonCode": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "action",
+              "reasonCode"
+            ]
+          },
+          "plan": {
+            "type": "object",
+            "properties": {
+              "strategy": {
+                "type": "string"
+              },
+              "constraints": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "facts": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "text": {
+                      "type": "string"
+                    },
+                    "evidenceIds": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    }
+                  },
+                  "required": [
+                    "text",
+                    "evidenceIds"
+                  ]
+                }
+              },
+              "expressionGoals": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              }
+            },
+            "required": [
+              "strategy"
+            ]
+          },
+          "steps": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": "object",
+              "properties": {
+                "stage": {
+                  "type": "string"
+                },
+                "status": {
+                  "type": "string"
+                },
+                "durationMs": {
+                  "type": "integer",
+                  "minimum": 0
+                },
+                "modelId": {
+                  "type": "string"
+                },
+                "tools": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                },
+                "reason": {
+                  "type": "string"
+                },
+                "results": {
+                  "type": "integer"
+                }
+              },
+              "required": [
+                "stage",
+                "status",
+                "durationMs"
+              ]
+            }
+          },
+          "deliveries": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "messageId": {
+                  "type": "string"
+                },
+                "sentAtMs": {
+                  "type": "integer"
+                }
+              },
+              "required": [
+                "messageId",
+                "sentAtMs"
+              ]
+            }
+          }
+        },
+        "required": [
+          "sceneId",
+          "turnId",
+          "status",
+          "reason",
+          "steps",
+          "deliveries"
+        ]
+      },
+      "TurnInspectorResponse": {
+        "type": "object",
+        "properties": {
+          "turnId": {
+            "type": "string"
+          },
+          "sceneId": {
+            "type": "string"
+          },
+          "scene": {
+            "$ref": "#/components/schemas/ResolvedSceneSummary"
+          },
+          "trace": {
+            "$ref": "#/components/schemas/ReplyTraceView"
+          },
+          "messages": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/MessageRelationRow"
+            }
+          },
+          "modelCalls": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "id": {
+                  "type": "integer",
+                  "exclusiveMinimum": 0
+                },
+                "at": {
+                  "type": "string"
+                },
+                "modelId": {
+                  "type": "string"
+                },
+                "providerId": {
+                  "type": "string"
+                },
+                "apiModelName": {
+                  "type": "string"
+                },
+                "role": {
+                  "type": "string"
+                },
+                "status": {
+                  "type": "string",
+                  "enum": [
+                    "completed",
+                    "failed"
+                  ]
+                },
+                "attempt": {
+                  "type": "integer",
+                  "exclusiveMinimum": 0
+                },
+                "inputTokens": {
+                  "type": [
+                    "integer",
+                    "null"
+                  ],
+                  "minimum": 0
+                },
+                "outputTokens": {
+                  "type": [
+                    "integer",
+                    "null"
+                  ],
+                  "minimum": 0
+                },
+                "cacheReadInputTokens": {
+                  "type": [
+                    "integer",
+                    "null"
+                  ],
+                  "minimum": 0
+                },
+                "cacheWriteInputTokens": {
+                  "type": [
+                    "integer",
+                    "null"
+                  ],
+                  "minimum": 0
+                },
+                "durationMs": {
+                  "type": "number",
+                  "minimum": 0
+                },
+                "firstTokenMs": {
+                  "type": [
+                    "number",
+                    "null"
+                  ],
+                  "minimum": 0
+                },
+                "firstTokenKind": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "enum": [
+                    "text",
+                    "reasoning",
+                    "tool",
+                    null
+                  ]
+                },
+                "transportMode": {
+                  "type": "string",
+                  "enum": [
+                    "stream",
+                    "non_stream",
+                    "custom",
+                    "unknown"
+                  ]
+                },
+                "failureReason": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "enum": [
+                    "cancelled",
+                    "first_content_timeout",
+                    "request_timeout",
+                    "stream_idle_timeout",
+                    "stream_interrupted",
+                    "request_failed",
+                    null
+                  ]
+                },
+                "tokensPerSecond": {
+                  "type": [
+                    "number",
+                    "null"
+                  ],
+                  "minimum": 0
+                },
+                "sceneId": {
+                  "type": "string"
+                },
+                "turnId": {
+                  "type": "string"
+                },
+                "batchId": {
+                  "type": "string"
+                },
+                "traceId": {
+                  "type": "string"
+                },
+                "stage": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "id",
+                "at",
+                "modelId",
+                "providerId",
+                "apiModelName",
+                "role",
+                "status",
+                "attempt",
+                "inputTokens",
+                "outputTokens",
+                "cacheReadInputTokens",
+                "cacheWriteInputTokens",
+                "durationMs",
+                "firstTokenMs",
+                "firstTokenKind",
+                "transportMode",
+                "failureReason",
+                "tokensPerSecond"
+              ]
+            }
+          },
+          "events": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ObservabilityEventRecord"
+            }
+          },
+          "bonds": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SocialPersonBond"
+            }
+          }
+        },
+        "required": [
+          "turnId",
+          "sceneId",
+          "messages",
+          "modelCalls",
+          "events"
+        ],
+        "additionalProperties": false
       }
     },
     "parameters": {}
@@ -9178,6 +10270,21 @@
     },
     "/api/logs": {
       "get": {
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "enum": [
+                "overview"
+              ],
+              "description": "Overview selects the five newest retained events."
+            },
+            "required": false,
+            "description": "Overview selects the five newest retained events.",
+            "name": "view",
+            "in": "query"
+          }
+        ],
         "responses": {
           "200": {
             "description": "Success",
@@ -9330,6 +10437,33 @@
             "required": false,
             "name": "status",
             "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "maxLength": 512
+            },
+            "required": false,
+            "name": "sceneId",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "maxLength": 512
+            },
+            "required": false,
+            "name": "turnId",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "maxLength": 512
+            },
+            "required": false,
+            "name": "batchId",
+            "in": "query"
           }
         ],
         "responses": {
@@ -9456,6 +10590,21 @@
                               "null"
                             ],
                             "minimum": 0
+                          },
+                          "sceneId": {
+                            "type": "string"
+                          },
+                          "turnId": {
+                            "type": "string"
+                          },
+                          "batchId": {
+                            "type": "string"
+                          },
+                          "traceId": {
+                            "type": "string"
+                          },
+                          "stage": {
+                            "type": "string"
                           }
                         },
                         "required": [
@@ -9659,6 +10808,41 @@
     },
     "/api/diagnostics": {
       "get": {
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "enum": [
+                "summary"
+              ],
+              "description": "Omit input and output except on selected detail rows."
+            },
+            "required": false,
+            "description": "Omit input and output except on selected detail rows.",
+            "name": "view",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                }
+              ],
+              "description": "Repeat to include I/O for expanded IDs in summary view."
+            },
+            "required": false,
+            "description": "Repeat to include I/O for expanded IDs in summary view.",
+            "name": "detail",
+            "in": "query"
+          }
+        ],
         "responses": {
           "200": {
             "description": "Success",
@@ -9667,7 +10851,14 @@
                 "schema": {
                   "type": "array",
                   "items": {
-                    "$ref": "#/components/schemas/Diagnostic"
+                    "anyOf": [
+                      {
+                        "$ref": "#/components/schemas/Diagnostic"
+                      },
+                      {
+                        "$ref": "#/components/schemas/DiagnosticSummary"
+                      }
+                    ]
                   }
                 }
               }
@@ -11033,6 +12224,28 @@
             },
             "required": true,
             "name": "personId",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "pattern": "^[1-9][0-9]*$",
+              "description": "Return a page of records and their timeline; defaults to page 1 if limit is present."
+            },
+            "required": false,
+            "description": "Return a page of records and their timeline; defaults to page 1 if limit is present.",
+            "name": "page",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "pattern": "^[1-9][0-9]*$",
+              "description": "Page size, 1–100. Defaults to 20 with page, or all records when both parameters are omitted."
+            },
+            "required": false,
+            "description": "Page size, 1–100. Defaults to 20 with page, or all records when both parameters are omitted.",
+            "name": "limit",
             "in": "query"
           }
         ],
@@ -14629,6 +15842,16 @@
             "required": false,
             "name": "source",
             "in": "query"
+          },
+          {
+            "name": "cursor",
+            "in": "query",
+            "required": false,
+            "description": "Use the previous page’s nextCursor with the same scene and source.",
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            }
           }
         ],
         "responses": {
@@ -14914,6 +16137,17 @@
     "/api/memories/page": {
       "get": {
         "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "enum": [
+                "page"
+              ]
+            },
+            "required": false,
+            "name": "labels",
+            "in": "query"
+          },
           {
             "schema": {
               "type": "integer",
@@ -16957,6 +18191,902 @@
           },
           "409": {
             "description": "Pin revision or qualification changed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/reply-trace": {
+      "get": {
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            },
+            "required": true,
+            "name": "sceneId",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            },
+            "required": true,
+            "name": "messageId",
+            "in": "query"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Structured model decisions and delivery for a confirmed reply within the last 24 hours",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "sceneId": {
+                      "type": "string"
+                    },
+                    "turnId": {
+                      "type": "string"
+                    },
+                    "status": {
+                      "type": "string"
+                    },
+                    "reason": {
+                      "type": "string"
+                    },
+                    "action": {
+                      "type": "string"
+                    },
+                    "counts": {
+                      "type": "object",
+                      "additionalProperties": {
+                        "type": "integer"
+                      }
+                    },
+                    "failureCode": {
+                      "type": "string"
+                    },
+                    "deliveryTool": {
+                      "type": "string"
+                    },
+                    "targetMessageIds": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    },
+                    "contextMessageIds": {
+                      "type": "array",
+                      "items": {
+                        "type": "string"
+                      }
+                    },
+                    "participation": {
+                      "type": "object",
+                      "properties": {
+                        "action": {
+                          "type": "string"
+                        },
+                        "reasonCode": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "action",
+                        "reasonCode"
+                      ]
+                    },
+                    "plan": {
+                      "type": "object",
+                      "properties": {
+                        "strategy": {
+                          "type": "string"
+                        },
+                        "constraints": {
+                          "type": "array",
+                          "items": {
+                            "type": "string"
+                          }
+                        },
+                        "facts": {
+                          "type": "array",
+                          "items": {
+                            "type": "object",
+                            "properties": {
+                              "text": {
+                                "type": "string"
+                              },
+                              "evidenceIds": {
+                                "type": "array",
+                                "items": {
+                                  "type": "string"
+                                }
+                              }
+                            },
+                            "required": [
+                              "text",
+                              "evidenceIds"
+                            ]
+                          }
+                        },
+                        "expressionGoals": {
+                          "type": "array",
+                          "items": {
+                            "type": "string"
+                          }
+                        }
+                      },
+                      "required": [
+                        "strategy"
+                      ]
+                    },
+                    "steps": {
+                      "type": [
+                        "array",
+                        "null"
+                      ],
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "stage": {
+                            "type": "string"
+                          },
+                          "status": {
+                            "type": "string"
+                          },
+                          "durationMs": {
+                            "type": "integer",
+                            "minimum": 0
+                          },
+                          "modelId": {
+                            "type": "string"
+                          },
+                          "tools": {
+                            "type": "array",
+                            "items": {
+                              "type": "string"
+                            }
+                          },
+                          "reason": {
+                            "type": "string"
+                          },
+                          "results": {
+                            "type": "integer"
+                          }
+                        },
+                        "required": [
+                          "stage",
+                          "status",
+                          "durationMs"
+                        ]
+                      }
+                    },
+                    "deliveries": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "messageId": {
+                            "type": "string"
+                          },
+                          "sentAtMs": {
+                            "type": "integer"
+                          }
+                        },
+                        "required": [
+                          "messageId",
+                          "sentAtMs"
+                        ]
+                      }
+                    }
+                  },
+                  "required": [
+                    "sceneId",
+                    "turnId",
+                    "status",
+                    "reason",
+                    "steps",
+                    "deliveries"
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid request",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Authentication required",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No retained trace for this scene and message",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Service unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/settings/reranker": {
+      "get": {
+        "responses": {
+          "200": {
+            "description": "Current Cross-Encoder Reranker configuration",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RerankerConfig"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Authentication required",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Service unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      },
+      "put": {
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RerankerConfigWrite"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Updated Cross-Encoder Reranker configuration",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RerankerConfig"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid request",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Authentication required",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Service unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/settings/reranker/probe": {
+      "post": {
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RerankerProbeRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "SSRF-guarded Reranker connectivity probe report",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RerankerProbeReport"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid request",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Authentication required",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Service unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/social-state": {
+      "get": {
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            },
+            "required": true,
+            "name": "sceneId",
+            "in": "query"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Per-scene interpersonal bonds, open loops, and rolling episode anchor",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SocialSceneState"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid request",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Authentication required",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Service unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/social-state/person": {
+      "put": {
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SocialPersonPatch"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Updated scene interpersonal social state",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SocialSceneState"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid request",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Authentication required",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Service unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/social-state/anchor": {
+      "delete": {
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            },
+            "required": true,
+            "name": "sceneId",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            },
+            "required": false,
+            "name": "loopId",
+            "in": "query"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Scene social state after clearing open loop or rolling episode anchor",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SocialSceneState"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid request",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Authentication required",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Service unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/logs/events": {
+      "get": {
+        "parameters": [
+          {
+            "schema": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "required": false,
+            "name": "afterSeq",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "integer",
+              "minimum": 0
+            },
+            "required": false,
+            "name": "beforeSeq",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string"
+            },
+            "required": false,
+            "name": "sceneId",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string"
+            },
+            "required": false,
+            "name": "turnId",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string"
+            },
+            "required": false,
+            "name": "batchId",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string"
+            },
+            "required": false,
+            "name": "level",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string"
+            },
+            "required": false,
+            "name": "module",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string"
+            },
+            "required": false,
+            "name": "q",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 200
+            },
+            "required": false,
+            "name": "limit",
+            "in": "query"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Incremental live stream or historical SQLite archive of observability events",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ObservabilityEventPage"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid request",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Authentication required",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Service unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/messages/relations": {
+      "get": {
+        "parameters": [
+          {
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            },
+            "required": true,
+            "name": "sceneId",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string",
+              "minLength": 1
+            },
+            "required": true,
+            "name": "messageId",
+            "in": "query"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Topological message neighborhood (quoted parent, replies, turnId, trace availability)",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MessageRelationsNeighborhood"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid request",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Authentication required",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Service unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/turn-inspector": {
+      "get": {
+        "parameters": [
+          {
+            "schema": {
+              "type": "string"
+            },
+            "required": false,
+            "name": "turnId",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string"
+            },
+            "required": false,
+            "name": "sceneId",
+            "in": "query"
+          },
+          {
+            "schema": {
+              "type": "string"
+            },
+            "required": false,
+            "name": "messageId",
+            "in": "query"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Unified Turn Waterfall combining decision trace, message topology, model calls, and events",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TurnInspectorResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid request",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Authentication required",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No retained turn data found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Service unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/entities/resolve": {
+      "post": {
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/EntitiesResolveRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Batch human-readable entity resolution for scenes, people, and message IDs",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EntitiesResolveResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid request",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Authentication required",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Service unavailable",
             "content": {
               "application/json": {
                 "schema": {

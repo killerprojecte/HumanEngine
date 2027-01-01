@@ -27,7 +27,8 @@ func (m *NativeModels) withCallObserver(ctx context.Context) context.Context {
 		return ctx
 	}
 	return modelservice.WithAttemptObserver(ctx, func(ctx context.Context, event modelservice.AttemptObservation) {
-		entry := modelcalls.Observation{At: event.At.UTC().Format("2006-01-02T15:04:05.000Z"), ModelID: event.ModelID, ProviderID: event.ProviderID, APIModel: event.APIModelName, Role: event.Role, Attempt: event.Number, DurationMS: float64(event.Duration) / float64(time.Millisecond), TransportMode: event.TransportMode, FirstTokenMS: event.FirstTokenMS, FirstTokenKind: event.FirstTokenKind, Event: "model.failed", FailureReason: event.FailureReason}
+		scope := modelservice.CurrentDiagnosticScope(ctx)
+		entry := modelcalls.Observation{At: event.At.UTC().Format("2006-01-02T15:04:05.000Z"), ModelID: event.ModelID, ProviderID: event.ProviderID, APIModel: event.APIModelName, Role: event.Role, Attempt: event.Number, DurationMS: float64(event.Duration) / float64(time.Millisecond), TransportMode: event.TransportMode, FirstTokenMS: event.FirstTokenMS, FirstTokenKind: event.FirstTokenKind, Event: "model.failed", FailureReason: event.FailureReason, SceneID: scope.SceneID, TurnID: scope.TurnID, BatchID: scope.BatchID, TraceID: scope.TraceID, Stage: scope.Stage}
 		if event.Completed {
 			entry.Event = "model.completed"
 			if u := event.Usage; u != nil {

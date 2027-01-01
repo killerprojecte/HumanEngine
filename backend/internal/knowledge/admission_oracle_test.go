@@ -2,12 +2,9 @@ package knowledge
 
 import (
 	"context"
-	"crypto/sha256"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
-	"path/filepath"
 	"testing"
 )
 
@@ -42,29 +39,6 @@ func TestActualAdmissionSourceOracle(t *testing.T) {
 	raw, e := os.ReadFile("testdata/admission-oracle.json")
 	must(t, e)
 	fixture := parse(t, string(raw))
-	manifest, e := os.ReadFile("testdata/admission-oracle-sources.json")
-	must(t, e)
-	expected := map[string]string{}
-	must(t, json.Unmarshal(manifest, &expected))
-	required := []string{"src/memory/knowledge/service.ts", "src/memory/knowledge/read.ts", "src/memory/knowledge/storage.ts", "src/memory/knowledge/contracts.ts", "src/memory/knowledge/qualification.ts", "src/memory/knowledge/registry.ts", "src/memory/domain/proofs.ts", "src/memory/domain/events.ts", "package-lock.json", "backend/internal/knowledge/testdata/generate-admission-oracle.ts"}
-	sources := object(get(fixture, "sources"))
-	if sources == nil || len(sources.Members()) != len(required) || len(expected) != len(required) {
-		t.Fatal("missing or unexpected admission source hashes")
-	}
-	if get(fixture, "sourceNode") != "v24.22.1" {
-		t.Fatal("unexpected oracle Node version")
-	}
-	for _, path := range required {
-		digest, ok := expected[path]
-		if !ok || len(digest) != 64 || get(sources, path) != digest {
-			t.Fatal("admission manifest mismatch", path)
-		}
-		b, e := os.ReadFile(filepath.Join("../../..", path))
-		must(t, e)
-		if fmt.Sprintf("%x", sha256.Sum256(b)) != digest {
-			t.Fatal("stale admission source", path)
-		}
-	}
 	if get(fixture, "sourceTimezone") != "UTC" {
 		t.Fatal("unexpected oracle timezone")
 	}

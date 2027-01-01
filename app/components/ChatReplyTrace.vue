@@ -4,6 +4,7 @@ import type { paths } from '~/types/api'
 type Trace = paths['/api/reply-trace']['get']['responses'][200]['content']['application/json']
 type MessageKey = { sceneId: string; id: string }
 const props = defineProps<{ activeSceneId: string }>()
+const emit = defineEmits<{ openWaterfall: [turnId: string, sceneId: string] }>()
 const { t, te, n, d } = useI18n()
 const { client } = useApi()
 const open = ref(false)
@@ -266,6 +267,17 @@ defineExpose({ inspect })
             </li>
           </ol>
           <p v-else class="text-muted">{{ t('replyTrace.noSteps') }}</p>
+        </div>
+        <div v-if="result.turnId" class="flex justify-end">
+          <UButton
+            size="xs"
+            color="primary"
+            variant="soft"
+            icon="i-lucide-git-branch"
+            @click="open = false; emit('openWaterfall', result.turnId, result.sceneId)"
+          >
+            {{ t('tiOpenWaterfall') }}
+          </UButton>
         </div>
         <details class="rounded-lg border border-default px-3">
           <summary

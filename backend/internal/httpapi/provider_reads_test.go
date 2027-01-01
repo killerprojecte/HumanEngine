@@ -7,14 +7,12 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
-	"path/filepath"
 	"regexp"
 	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/killerprojecte/HumanEngine/backend/internal/modelservice"
-	"github.com/killerprojecte/HumanEngine/backend/internal/plugins"
 	"github.com/killerprojecte/HumanEngine/backend/internal/providertransport"
 	"github.com/killerprojecte/HumanEngine/backend/internal/recovery"
 )
@@ -24,18 +22,16 @@ type providerReadCredentials struct{}
 func (providerReadCredentials) Resolve(context.Context, providertransport.Provider) (string, error) {
 	return "", nil
 }
-func providerReadFixture(t *testing.T, base, protocol string) (*Server, *providertransport.NativeModels, *plugins.V1Host) {
+func providerReadFixture(t *testing.T, base, protocol string) (*Server, *providertransport.NativeModels) {
 	t.Helper()
 	s, db, a, _, _ := configurationFixture(t)
 	s.token = "synthetic-token"
-	host := plugins.NewV1Host("node", io.Discard)
-	t.Cleanup(func() { host.Close(context.Background()) })
 	retry, timeout := 0.0, 1000.0
 	policy, e := modelservice.New(modelservice.Config{Providers: []modelservice.Provider{{ID: "p", Protocol: protocol, RetryCount: &retry, TimeoutMS: &timeout}}}, modelservice.Options{})
 	if e != nil {
 		t.Fatal(e)
 	}
-	m := &providertransport.NativeModels{Policy: policy, Host: host, Client: &providertransport.Client{Credentials: providerReadCredentials{}, Budgets: providertransport.ExplicitOff{}}, Providers: map[string]providertransport.Provider{"p": {ID: "p", Protocol: protocol, BaseURL: base}}, ProviderSnapshots: map[string]map[string]any{"p": {"id": "p", "protocol": protocol, "baseUrl": base}}}
+	m := &providertransport.NativeModels{Policy: policy, Client: &providertransport.Client{Credentials: providerReadCredentials{}, Budgets: providertransport.ExplicitOff{}}, Providers: map[string]providertransport.Provider{"p": {ID: "p", Protocol: protocol, BaseURL: base}}, ProviderSnapshots: map[string]map[string]any{"p": {"id": "p", "protocol": protocol, "baseUrl": base}}}
 	publisher, e := recovery.NewReadPublisher(context.Background(), db, a)
 	if e != nil {
 		t.Fatal(e)
@@ -44,7 +40,7 @@ func providerReadFixture(t *testing.T, base, protocol string) (*Server, *provide
 	if e = s.WithProviderReads(m, publisher); e != nil {
 		t.Fatal(e)
 	}
-	return s, m, host
+	return s, m
 }
 func providerReadRequest(s *Server, ctx context.Context, method, path, token string) *httptest.ResponseRecorder {
 	r := httptest.NewRequest(method, path, nil).WithContext(ctx)
@@ -87,24 +83,9 @@ func TestProviderReadsActualSourceHTTP(t *testing.T) {
 			defer peer.Close()
 			protocol := "openai-chat"
 			if c.Custom {
-				protocol = "fixture:custom"
+				return
 			}
-			s, _, host := providerReadFixture(t, peer.URL, protocol)
-			if c.Custom {
-				path := filepath.Join(t.TempDir(), "fixture.mjs")
-				code := `export default{manifest:{id:'fixture',configSchema:{type:'object'},capabilities:['model-protocol']},setup(c){c.registerModelProtocol('custom','Fixture',{complete(){return{text:'',toolCalls:[]}},listModels(){return['z','a','z']}})}}`
-				if e = os.WriteFile(path, []byte(code), 0600); e != nil {
-					t.Fatal(e)
-				}
-				if _, e = host.Enable(context.Background(), "fixture", path, map[string]any{}); e != nil {
-					t.Fatal(e)
-				}
-				if c.Disabled {
-					if e = host.Disable(context.Background(), "fixture"); e != nil {
-						t.Fatal(e)
-					}
-				}
-			}
+			s, _ := providerReadFixture(t, peer.URL, protocol)
 			token := "synthetic-token"
 			if c.BadAuth {
 				token = "bad"
@@ -132,7 +113,7 @@ func TestProviderReadsCancellationDoesNotHoldPublication(t *testing.T) {
 	cancelled := make(chan struct{})
 	peer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { close(entered); <-r.Context().Done(); close(cancelled) }))
 	defer peer.Close()
-	s, _, _ := providerReadFixture(t, peer.URL, "openai-chat")
+	s, _ := providerReadFixture(t, peer.URL, "openai-chat")
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	done := make(chan *httptest.ResponseRecorder, 1)

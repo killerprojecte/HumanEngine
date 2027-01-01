@@ -35,7 +35,14 @@ func (o *Owner) search(ctx context.Context, scene, query string, indexedOnly boo
 		if e := guard(); e != nil {
 			return nil, e
 		}
-		return o.d.Memory.Search(ctx, memoryservice.Context{SceneID: scene}, query, "", nil)
+		res, err := o.d.Memory.Search(o.readGuard(ctx, ticket), memoryservice.Context{SceneID: scene}, query, "", nil)
+		if err != nil {
+			return nil, err
+		}
+		if e := guard(); e != nil {
+			return nil, e
+		}
+		return res, nil
 	}
 	state, e := o.indexState(ctx)
 	if e != nil {
@@ -104,6 +111,15 @@ func (o *Owner) search(ctx context.Context, scene, query string, indexedOnly boo
 	}
 	if e = guard(); e != nil {
 		return nil, e
+	}
+	if len(out) > 1 {
+		out = o.d.Memory.RerankPublished(o.readGuard(ctx, ticket), memoryservice.Context{SceneID: scene}, query, out)
+		if ctx.Err() != nil {
+			return empty, nil
+		}
+		if e = guard(); e != nil {
+			return nil, e
+		}
 	}
 	return
 }

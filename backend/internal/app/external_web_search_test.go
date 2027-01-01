@@ -107,7 +107,7 @@ func TestInstalledStructuredSearchAndByteRange(t *testing.T) {
 			Database: filepath.Join(root, "live/main.sqlite"), AuthorityDirectory: filepath.Join(root, "authority"),
 			VectorExtension: filepath.Join(os.Getenv("HE_SOURCE_ROOT"), "node_modules/sqlite-vec-linux-x64/vec0.so"), SourceTimezone: "UTC",
 		},
-		PluginRoot: pkg, ImageLibrary: os.Getenv("HE_IMAGE_LIBRARY"), Node: "node", AdminToken: "synthetic-token", Locale: "en-US",
+		PluginRoot: pkg, ImageLibrary: os.Getenv("HE_IMAGE_LIBRARY"), AdminToken: "synthetic-token", Locale: "en-US",
 		Entries: []string{"web-search.v2.json"}, Builtins: []string{},
 	})
 	if err != nil {
@@ -165,7 +165,7 @@ func TestInstalledStructuredSearchAndByteRange(t *testing.T) {
 		appRequest(t, a, http.MethodPut, "/api/plugins/web-search/config", map[string]any{"allowExperimentalHtml": true})
 	}
 	appRequest(t, a, http.MethodPut, "/api/plugins/web-search/enabled", map[string]any{"enabled": true})
-	if !a.WASM.Loaded(id) || a.Bridge.Host.PID() != 0 {
+	if !a.WASM.Loaded(id) {
 		t.Fatal("expected actual WASM without Node")
 	}
 
@@ -357,7 +357,7 @@ func TestStructuredSearchPreservesTypeScriptRollback(t *testing.T) {
 					Database: filepath.Join(root, "live/main.sqlite"), AuthorityDirectory: filepath.Join(root, "authority"),
 					VectorExtension: filepath.Join(os.Getenv("HE_SOURCE_ROOT"), "node_modules/sqlite-vec-linux-x64/vec0.so"), SourceTimezone: "UTC",
 				},
-				PluginRoot: pkg, ImageLibrary: os.Getenv("HE_IMAGE_LIBRARY"), Node: "node", AdminToken: "synthetic-token", Locale: "en-US",
+				PluginRoot: pkg, ImageLibrary: os.Getenv("HE_IMAGE_LIBRARY"), AdminToken: "synthetic-token", Locale: "en-US",
 				Entries: []string{"web-search.v2.json"}, Builtins: []string{},
 			})
 			if err != nil {
@@ -373,7 +373,7 @@ func TestStructuredSearchPreservesTypeScriptRollback(t *testing.T) {
 				field(config, "maxResults") != float64(3) || field(config, "timeoutMs") != float64(8500) ||
 				field(config, "maxResponseBytes") != float64(16384) || field(config, "maxConcurrency") != float64(1) ||
 				field(config, "tavilyKey") != nil || field(field(item, "configuredSecrets"), "tavilyKey") != true ||
-				field(item, "enabled") != tc.active || a.WASM.Loaded("web-search") != tc.active || a.Bridge.Host.PID() != 0 {
+				field(item, "enabled") != tc.active || a.WASM.Loaded("web-search") != tc.active {
 				t.Fatal("saved settings, credential presence or active route changed")
 			}
 			if !tc.active && field(item, "error") != "plugin_profile_unsupported" {

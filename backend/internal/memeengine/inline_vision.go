@@ -116,13 +116,20 @@ func (s *Service) describeInlineVision(ctx context.Context, modelPort *RuntimeMo
 		visit := func(source *botruntime.DisplayImageSource, index int) {
 			native := &nativeVisionCandidate{
 				source:  source,
-				sticker: source.IsInline() && IsStickerMetadata(source.InlinePartMetadata(index)),
+				sticker: !source.IsManaged() && IsStickerMetadata(source.InlinePartMetadata(index)),
 				validate: func(reads botruntime.ReadAuthority) (bool, error) {
 					return s.currentInlineVision(reads, turn.Scene.ID, source)
 				},
 			}
 			native.require = func(call context.Context) error {
-				return s.withNativeVisionRead(call, turn, native, nil)
+				var capture func(botruntime.ReadAuthority) error
+				if native.sticker && native.ticket == nil {
+					capture = func(reads botruntime.ReadAuthority) (err error) {
+						native.ticket, err = s.TurnRead.CapturePersonalizationScoped(reads, turn.Scene.ID)
+						return err
+					}
+				}
+				return s.withNativeVisionRead(call, turn, native, capture)
 			}
 			if (native.sticker || source.IsManaged()) && library == nil {
 				library = &visioncontext.Library{
@@ -214,7 +221,14 @@ func (s *Service) describeInlineVision(ctx context.Context, modelPort *RuntimeMo
 				return nil, ErrDisplayImageUnavailable
 			}
 			if !source.IsInline() {
-				return source.BrowserImageBytes(call, native.require)
+				bytes, err := source.BrowserImageBytes(call, native.require)
+				if err != nil {
+					return nil, err
+				}
+				if native.sticker && native.ticket == nil && !withRoute {
+					return nil, errors.New("route_not_configured")
+				}
+				return bytes, nil
 			}
 			var capture func(botruntime.ReadAuthority) error
 			if native.sticker {

@@ -28,7 +28,7 @@ func TestWSNegotiationActualSource(t *testing.T) {
 	if err = json.Unmarshal(raw, &cases); err != nil {
 		t.Fatal(err)
 	}
-	peer := exec.Command("node", "--import", "tsx", "generate-negotiation-source.mjs", "--peer")
+	peer := exec.Command("node", "generate-negotiation-source.mjs", "--peer")
 	var diagnostics bytes.Buffer
 	peer.Stderr = &diagnostics
 	stdout, err := peer.StdoutPipe()

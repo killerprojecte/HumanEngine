@@ -1,5 +1,5 @@
-.PHONY: builtin-source-check plugin-source-check plugin-layout-check unbundled-plugin-graph-check external-only-plugin-graph-check clean-wasm clean contextual-source-check
-.PHONY: test build differential wasm bundle test-bundle test-sqlite-profile test-projection-source-free native-icu-fetch native-icu-builder-test native-icu-build native-icu-test native-icu-source-free
+.PHONY: plugin-layout-check unbundled-plugin-graph-check external-only-plugin-graph-check clean-wasm clean
+.PHONY: test build wasm bundle test-bundle test-sqlite-profile test-projection-source-free native-icu-fetch native-icu-builder-test native-icu-build native-icu-test native-icu-source-free
 
 # Native ICU is opt-in: default build/startup and the TypeScript image are unchanged.
 ICU_WORK_DIR ?= $(CURDIR)/.native-build/icu
@@ -37,171 +37,6 @@ clean: clean-wasm
 
 clean-wasm:
 	rm -f $(foreach plugin,$(WASM_PLUGINS),plugins/$(plugin)/dist/$(plugin).wasm)
-
-plugin-source-check: plugin-layout-check builtin-source-check
-	cd .. && node --import tsx backend/internal/plugins/generate-configuration-errors.mjs --check
-	cd .. && node --experimental-transform-types backend/internal/pluginmanager/generate-configuration-source.mjs --check
-	cd .. && node --experimental-transform-types backend/internal/pluginmanager/generate-enablement-source.mjs --check
-	cd .. && node --experimental-transform-types backend/internal/pluginmanager/generate-async-configuration-source.mjs --check
-
-contextual-source-check:
-	cd .. && TZ=UTC node --import tsx backend/tests/generate-contextual-learning-fixtures.ts --check
-
-differential: build plugin-source-check contextual-source-check runtime-producer-source-check
-	cd .. && TZ=UTC node --import tsx backend/tests/generate-memory-create.mjs --check
-	cd .. && TZ=UTC node --import tsx backend/tests/generate-external-cost-read.mjs --check
-	cd .. && TZ=UTC node --import tsx backend/tests/generate-external-cost-import.mjs --check
-	cd .. && TZ=UTC node --import tsx backend/tests/generate-external-cost-correction.mjs --check
-	cd .. && TZ=UTC node --import tsx backend/tests/generate-budget-ack.mjs --check
-	cd .. && TZ=UTC node --import tsx backend/tests/generate-budget-read.mjs --check
-	cd .. && TZ=UTC node --import tsx backend/tests/generate-memory-patch.mjs --check
-	cd .. && TZ=UTC node --import tsx backend/tests/generate-memory-people.mjs --check
-	cd .. && TZ=UTC node --import tsx backend/tests/generate-memory-relations.mjs --check
-	cd .. && TZ=UTC node --import tsx backend/tests/generate-memory-knowledge.mjs --check
-	cd .. && TZ=UTC node --import tsx backend/tests/generate-memory-history.mjs --check
-	cd .. && TZ=UTC node --import tsx backend/tests/generate-memory-episodes.mjs --check
-	cd .. && TZ=UTC node --import tsx backend/tests/generate-memory-semantics.mjs --check
-	cd .. && TZ=UTC node --import tsx backend/tests/generate-memory-working-set.mjs --check
-	cd .. && TZ=UTC node --import tsx backend/tests/generate-memory-working-set-pin.mjs --check
-	cd .. && TZ=UTC node --import tsx backend/tests/generate-embedding-admin-status.mjs --check
-	cd .. && TZ=UTC node --import tsx backend/tests/generate-embedding-action-boundary.mjs --check
-	cd .. && TZ=UTC node --import tsx backend/tests/generate-embedding-rebuild-storage.mjs --check
-	cd .. && TZ=UTC node --import tsx backend/tests/generate-embedding-rebuild-http.mjs --check
-	cd .. && TZ=UTC node --import tsx backend/tests/generate-assertion-history.mjs --check
-	cd .. && TZ=UTC node --import tsx backend/tests/generate-identity-admin-read.mjs --check
-	cd .. && TZ=UTC node --import tsx backend/tests/generate-identity-admin-write.mjs --check
-	cd .. && TZ=UTC node --import tsx backend/tests/generate-commitment-admin-read.mjs --check
-	cd .. && TZ=UTC node --import tsx backend/tests/generate-live-usage.mjs --check
-	cd .. && TZ=UTC node --import tsx backend/tests/generate-usage-retry.mjs --check
-	cd .. && TZ=UTC node --import tsx backend/tests/generate-remote-history.mjs --check
-	cd .. && TZ=UTC node backend/tests/generate-log-channel-memory.mjs --check
-	cd .. && TZ=UTC node --import tsx backend/tests/generate-log-store-memory.mjs --check
-	cd .. && TZ=UTC node --import tsx backend/tests/generate-log-status-http.mjs --check
-	cd .. && TZ=UTC node --import tsx backend/tests/generate-log-status-headers.mjs --check
-	cd .. && node --import tsx scripts/vision-oracle.ts --check
-	cd .. && node --import tsx scripts/vision-errors.mjs --check
-	cd .. && node --import tsx backend/internal/credentials/testdata/model-read-source.mjs --check
-	cd .. && node --import tsx scripts/vision-dynamic.mjs --check
-	cd .. && node --import tsx scripts/vision-errors-diagnostics.mjs --check
-	cd .. && node --import tsx backend/internal/httpapi/testdata/meme-outgoing.mjs --check
-	cd .. && node --import tsx backend/internal/memeengine/testdata/cached-guards.mjs --check
-	cd .. && TZ=UTC node --import tsx backend/tests/generate-configuration-http.mjs --check
-	cd .. && TZ=UTC node --import tsx backend/tests/generate-model-probe.mjs --check
-	cd .. && TZ=UTC node --import tsx backend/tests/generate-rules-http.mjs --check
-	cd .. && HE_SOURCE_ROOT="$$PWD" TZ=UTC node --import tsx backend/tests/generate-meme-http.mjs --check
-	cd .. && HE_SOURCE_ROOT="$$PWD" node --import tsx backend/internal/modelread/testdata/source-oracle.mjs --check
-	cd .. && HE_SOURCE_ROOT="$$PWD" node --import tsx backend/internal/imagecodec/testdata/display-sharp.mjs --check
-	cd .. && TZ=UTC node --import tsx backend/tests/generate-managed-display-image.mjs --check
-	cd .. && TZ=UTC node --import tsx backend/tests/generate-snowluma-inline-image.mjs --check
-	cd .. && TZ=UTC node --import tsx backend/tests/generate-snowluma-token-public-return.mjs --check
-	cd .. && TZ=UTC node --import tsx backend/tests/generate-snowluma-browser-403-refresh.mjs --check
-	cd .. && node backend/internal/plugins/generate-v1-adapters.mjs --check
-	cd .. && V1_SOURCE_ROOT="$$PWD" node --import tsx backend/internal/plugins/generate-v1-adapter-fixture.mjs --check
-	cd .. && V1_SOURCE_ROOT="$$PWD" node --import tsx backend/internal/plugins/generate-v1-adapter-lifecycle-fixture.mjs --check
-	cd .. && for script in generate-experience-http-fixtures generate-experience-http-presence generate-experience-http-reviewfix generate-experience-http-rootfix; do HE_SOURCE_ROOT="$$PWD" TZ=UTC node --import tsx backend/tests/$$script.mjs --check || exit $$?; done
-	cd .. && HE_SOURCE_ROOT="$$PWD" TZ=UTC node --import tsx backend/tests/generate-experience-runtime-fixtures.mjs --check
-	cd .. && HE_SOURCE_ROOT="$$PWD" TZ=UTC node --import tsx backend/tests/generate-diagnostics-http.mjs --check
-	cd .. && HE_SOURCE_ROOT="$$PWD" TZ=UTC node --import tsx backend/tests/generate-modelcalls-http.mjs --check
-	cd .. && HE_SOURCE_ROOT="$$PWD" TZ=UTC node --import tsx backend/tests/generate-router-lifetime.mjs --check
-	cd .. && TZ=UTC node --import tsx backend/tests/generate-learning-admin.mjs --check
-	cd .. && TZ=UTC node --import tsx backend/tests/generate-memory-list.mjs --check
-	cd .. && TZ=UTC node backend/tests/generate-requested-locale.mjs --check
-	cd .. && HE_SOURCE_ROOT="$$PWD" TZ=UTC node --import tsx backend/tests/generate-scenes-http.mjs --check
-	cd .. && TZ=UTC node --import tsx backend/tests/generate-scene-messages.mjs --check
-	cd .. && TZ=UTC node --import tsx backend/tests/generate-snowluma-retained-direct-links.mjs --check
-	cd .. && TZ=UTC node --import tsx backend/tests/generate-snowluma-remote-browser-image.mjs --check
-	cd .. && TZ=UTC node --import tsx backend/tests/generate-snowluma-opaque-browser-links.mjs --check
-	cd .. && TZ=UTC node --import tsx backend/tests/generate-simulations.mjs --check
-	cd .. && TZ=UTC node --import tsx backend/tests/generate-browser-session.mjs --check
-	cd .. && HE_SOURCE_ROOT="$$PWD" TZ=UTC node --import tsx backend/tests/generate-experience-planner.mjs --check
-	cd .. && TZ=UTC node backend/tests/check-meme-oracles.mjs
-	cd .. && TZ=UTC node backend/tests/check-experience-oracles.mjs
-	cd .. && HUMANENGINE_SOURCE_ROOT="$$PWD" node --import tsx backend/tests/generate-offline-lifecycle-fixtures.mjs --check
-	$(PYTHON) tests/check-provider-fixtures.py
-	$(PYTHON) tests/check-reconcile-fixtures.py
-	cd .. && HUMANENGINE_SOURCE_ROOT="$$PWD" node --import tsx backend/internal/installation/testdata/oracle.mts --check
-	cd .. && HUMANENGINE_SOURCE_ROOT="$$PWD" node --import tsx backend/internal/installation/testdata/usage-oracle.mts --check
-	cd .. && TZ=UTC node --import tsx backend/tests/generate-manual-fixtures.mjs --check
-	cd .. && TZ=UTC node --import tsx backend/tests/generate-privacy-fixtures.mjs --check
-	cd .. && TZ=UTC node --import tsx backend/internal/identityprivacy/testdata/generate-source-oracle.mjs --check
-	cd .. && TZ=UTC node --import tsx backend/tests/generate-outer-proposal-fixtures.mjs --check
-	cd .. && TZ=UTC node --import tsx backend/tests/generate-commitment-command-fixtures.mjs --check
-	cd .. && TZ=UTC node --import tsx backend/internal/knowledge/testdata/generate-admission-oracle.ts --check
-	cd .. && TZ=UTC node --import tsx backend/tests/generate-assertion-proposal-fixtures.mjs --check
-	cd .. && TZ=UTC node --import tsx backend/tests/generate-reconciliation-fixtures.mjs --check
-	cd .. && TZ=UTC node --import tsx backend/tests/generate-source-admission-fixtures.mjs --check
-	cd .. && TZ=UTC node --import tsx backend/tests/generate-memory-service-fixtures.mjs --check
-	cd .. && TZ=UTC node --import tsx backend/tests/generate-identity-exposure.mjs --check
-	cd .. && TZ=UTC node --import tsx backend/tests/generate-historical-exposure.mjs --check
-	cd .. && TZ=UTC node --import tsx backend/tests/generate-commitment-exposure.mjs --check
-	cd .. && TZ=UTC node --import tsx backend/tests/generate-commitment-recorded-exposure.mjs --check
-	cd .. && TZ=UTC node --import tsx backend/tests/generate-model-memory-exposure.mjs --check
-	cd .. && TZ=UTC node --import tsx backend/internal/knowledge/testdata/generate-read-oracle.ts --check
-	cd .. && TZ=UTC node --import tsx backend/internal/memoryservice/testdata/generate-episode-oracle.ts --check
-	cd .. && TZ=UTC node --import tsx backend/internal/knowledge/testdata/generate-source-oracle.ts --check
-	cd .. && TZ=UTC node --import tsx backend/tests/generate-semantic-purge-fixtures.ts --check
-	cd .. && TZ=UTC node --import tsx backend/tests/generate-semantic-runtime-fixtures.ts --check
-	cd .. && TZ=UTC node --import tsx backend/tests/generate-semantic-owner-fixtures.ts --check
-	cd .. && TZ=UTC node --import tsx backend/tests/generate-learning-runtime-fixtures.ts --check
-	cd .. && TZ=UTC node --import tsx backend/tests/generate-learning-batch-contract-fixtures.mjs --check
-	cd .. && TZ=UTC node --import tsx backend/tests/generate-learning-batch-stage-fixtures.ts --check
-	cd .. && TZ=UTC node --import tsx backend/tests/generate-learning-owner-fixtures.ts --check
-	cd .. && TZ=UTC node --import tsx backend/tests/generate-learning-search-index-fixtures.ts --check
-	cd .. && node backend/tests/generate-learning-unicode-fixtures.mjs --check
-	cd .. && TZ=UTC node --import tsx backend/tests/generate-workspace-resolve-fixtures.mjs --check
-	cd .. && TZ=UTC node --import tsx backend/tests/generate-memory-list-fixtures.mjs --check
-	cd .. && TZ=UTC node --import tsx backend/tests/generate-experience-view-fixtures.mjs --check
-	cd .. && TZ=UTC node --import tsx backend/tests/generate-commitment-read-fixtures.mjs --check
-	cd .. && TZ=UTC node --import tsx backend/tests/generate-working-set-fixtures.mjs --check
-	cd .. && TZ=UTC node --import tsx backend/tests/generate-working-set-offline-fixtures.mjs --check
-	cd .. && TZ=UTC node --import tsx backend/tests/generate-projection-fixtures.mjs --check
-	cd .. && TZ=UTC node --import tsx backend/tests/generate-relation-fixtures.mjs --check
-	cd .. && TZ=UTC node --import tsx backend/tests/generate-commitment-offline-fixtures.mjs --check
-	cd .. && TZ=UTC node --import tsx backend/tests/generate-commitment-privacy-fixtures.mjs --check
-	cd .. && TZ=UTC node --import tsx backend/tests/generate-proof-invalidation-fixtures.mjs --check
-	cd .. && TZ=UTC node --import tsx backend/tests/generate-assertion-authority-fixtures.mjs --check
-	cd .. && node --import tsx backend/tests/generate-support-read-fixtures.mjs --check
-	cd .. && node backend/tests/generate-jsstring-fixtures.mjs --check
-	cd .. && node --import tsx backend/tests/generate-assertion-history-fixtures.mjs --check
-	cd .. && node --import tsx backend/tests/generate-assertion-coordinator-fixtures.mjs --check
-	cd .. && node --import tsx backend/tests/generate-assertion-recovery-fixtures.mjs --check
-	cd .. && node --import tsx backend/tests/generate-ingress-routing-fixtures.mjs --check
-	cd .. && node --import tsx backend/tests/generate-runtime-source-authority-fixtures.mjs --check
-	cd .. && node --import tsx backend/tests/generate-runtime-authority-fault-fixtures.mjs --check
-	cd .. && node --import tsx backend/tests/generate-source-event-fixtures.mjs --check
-	cd .. && node --import tsx backend/tests/generate-source-event-recovery-fixtures.mjs --check
-	cd .. && node --import tsx backend/tests/generate-bot-runtime-fixtures.mjs --check
-	cd .. && node backend/tests/generate-timezone-fixtures.mjs --check
-	cd .. && node backend/internal/intltime/oracle.mjs --check
-	cd .. && node --import tsx backend/tests/generate-reply-grounding-fixtures.mjs --check
-	cd .. && node --import tsx backend/tests/generate-reply-handoff-fixtures.mjs --check
-	cd .. && node --import tsx backend/internal/plugins/generate-v1-sdk.mjs --check
-	cd .. && node --import tsx backend/tests/generate-prompt-cache-fixtures.mjs --check
-	cd .. && node --import tsx backend/tests/generate-reply-plan-fixtures.mjs --check
-	cd .. && node --import tsx backend/tests/generate-tool-result-fixtures.mjs --check
-	cd .. && node backend/internal/jsdate/oracle.mjs --check
-	cd .. && node backend/tests/generate-topic-collation-fixtures.mjs --check
-	cd .. && node backend/tests/generate-topic-admission-fixtures.mjs --check
-	cd .. && node --import tsx backend/tests/generate-topic-routing-state-fixtures.mjs --check
-	cd .. && node --import tsx backend/tests/generate-topic-reassignment-fixtures.mjs --check
-	cd .. && node --import tsx backend/tests/generate-secret-store-fixtures.mjs --check
-	cd .. && node --import tsx backend/tests/generate-model-policy-fixtures.mjs --check
-	cd .. && node --import tsx backend/tests/generate-http-string-fixtures.mjs --check
-	cd .. && node --import tsx backend/tests/generate-credential-byte-fixtures.mjs --check
-	cd .. && node --import tsx backend/tests/generate-authority-domain-fixtures.mjs --check
-	cd .. && node --import tsx backend/tests/generate-settings-write-fixtures.mjs --check
-	cd .. && node --import tsx backend/tests/generate-lossless-events-fixtures.mjs --check
-	cd .. && node backend/tests/generate-sqlite-string-fixtures.mjs --check
-	cd .. && node --import tsx backend/internal/recovery/testdata/generate-write-events-node.mjs --check
-	cd .. && node --import tsx backend/internal/recovery/testdata/generate-remaining-write-events-node.mjs --check
-	cd .. && node backend/tests/generate-jsjson-fixtures.mjs --check
-	cd .. && TZ=UTC node --import tsx backend/tests/generate-shared-memory-undefined.mjs --check
-	cd .. && node --import tsx backend/tests/generate-scene-write-fixtures.mjs --check
-	cd .. && node --import tsx backend/tests/generate-dispatch-fixtures.mjs --check
-	cd .. && node backend/tests/generate-v1-compat.mjs --check
-	cd .. && node --import tsx backend/tests/generate-scheduler-fixtures.mjs --check
-	cd .. && node --import tsx backend/tests/generate-turnwait-fixtures.mjs --check
-	cd .. && node --import tsx backend/tests/config-differential.mjs backend/bin/humanengine
 
 WASM_PLUGINS := typing-delay web-read web-search snowluma
 
@@ -279,33 +114,11 @@ export HUMANENGINE_VIPS_LIBRARY ?= $(IMAGE_LIBRARY)
 export HE_IMAGE_LIBRARY ?= $(IMAGE_LIBRARY)
 IMAGE_PROOF_ROOT ?= $(or $(RUNNER_TEMP),$(TMPDIR),/tmp)/humanengine-image-proofs
 native-image-check:
-	cd .. && node backend/tests/check-meme-image-oracle.mjs
 	$(PYTHON) tests/check-image-trace-test.py
-	cd .. && HUMANENGINE_SOURCE_ROOT="$$PWD" node --import tsx backend/tests/generate-image-codec-fixtures.mjs --check
-	cd .. && HUMANENGINE_SOURCE_ROOT="$$PWD" node --import tsx backend/tests/generate-image-boundary-fixtures.mjs --check
 	HUMANENGINE_VIPS_LIBRARY="$(IMAGE_LIBRARY)" HUMANENGINE_RUN_LARGE_IMAGE_BOUNDARY=1 VIPS_CONCURRENCY=1 go test -race -tags sqlite_fts5,bundled_sqlite_vec ./internal/imagecodec ./internal/memeservice
 	go vet -tags sqlite_fts5,bundled_sqlite_vec ./internal/imagecodec ./internal/memeservice ./cmd/imagecodec-probe
 	@mkdir -p "$(IMAGE_PROOF_ROOT)" && out=$$(mktemp -d "$(IMAGE_PROOF_ROOT)/run.XXXXXXXX") && \
 	  HUMANENGINE_VIPS_LIBRARY="$(IMAGE_LIBRARY)" HUMANENGINE_IMAGE_REQUIRE_TRACE=1 HUMANENGINE_IMAGE_PROOF_DIR="$$out/proof" sh tests/image-source-free.sh
-
-# Keep the frozen migration baseline and add an actual current-host Node oracle.
-.PHONY: habit-numeric-check
-habit-numeric-check:
-	@out=$$(mktemp -d) && trap 'rm -rf "$$out"' EXIT && \
-	  node tests/generate-js-pow-fixtures.mjs --host-output "$$out/pow.json" && \
-	  HE_POW_ORACLE="$$out/pow.json" go test -race -tags sqlite_fts5 ./internal/jsnumber
-
-.PHONY: runtime-producer-source-check
-# Extracted source contracts with synthetic fixtures; no Engine startup.
-runtime-producer-source-check:
-	cd .. && node backend/scripts/media-owner-source-oracle.mjs
-	cd .. && node backend/scripts/proactive-owner-source-oracle.mjs
-
-builtin-source-check:
-	cd .. && TZ=UTC node --import tsx backend/plugins/snowluma/check-source.mjs --check
-	cd .. && TZ=UTC node --import tsx backend/plugins/typing-delay/check-source.mjs --check
-	cd .. && TZ=UTC node --import tsx backend/plugins/web-read/check-source.mjs --check
-	cd .. && TZ=UTC node --import tsx backend/plugins/web-search/check-source.mjs --check
 
 .PHONY: test-runtime-preview-profile native-runtime-preview-test
 # Keep dependency-free refusal/bind/authority checks in the ordinary profile.

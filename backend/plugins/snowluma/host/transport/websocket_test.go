@@ -79,7 +79,7 @@ func runWSActualSourceGuestAndPhysicalUnload(t *testing.T, window string) {
 		t.Fatal(err)
 	}
 	verifyReceiveOracle(t, host)
-	peer := exec.Command("node", "--import", "tsx", "generate-ws-source.mjs", "--peer")
+	peer := exec.Command("node", "generate-ws-source.mjs", "--peer")
 	if window == "window9" {
 		peer.Args = append(peer.Args, "--window9")
 	}

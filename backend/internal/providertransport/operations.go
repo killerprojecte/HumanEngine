@@ -2,9 +2,7 @@ package providertransport
 
 import (
 	"context"
-	"github.com/killerprojecte/HumanEngine/backend/internal/jsjson"
 	"math"
-	"sort"
 
 	"github.com/killerprojecte/HumanEngine/backend/internal/modelservice"
 	"github.com/killerprojecte/HumanEngine/backend/internal/providerwire"
@@ -47,32 +45,7 @@ func (m *NativeModels) ListModels(ctx context.Context, providerID string) ([]str
 	}
 	value, err := m.Policy.RunProviderOperation(ctx, providerID, "", "models", m.asyncInvocation(func(ctx context.Context, a modelservice.Attempt, done func(any, error)) {
 		if !modelservice.IsBuiltin(provider.Protocol) {
-			raw, e := m.customOperation(ctx, a, "listModels", nil)
-			if e != nil {
-				done(nil, e)
-				return
-			}
-			values, ok := raw.([]any)
-			if !ok || len(values) > 10000 {
-				done(nil, safe("invalid_provider_response"))
-				return
-			}
-			unique := map[string]bool{}
-			for _, raw := range values {
-				name, ok := raw.(string)
-				length, err := jsjson.UTF16Len(name)
-				if !ok || err != nil || name == "" || length > 200 {
-					done(nil, safe("invalid_provider_response"))
-					return
-				}
-				unique[name] = true
-			}
-			names := make([]string, 0, len(unique))
-			for name := range unique {
-				names = append(names, name)
-			}
-			sort.Slice(names, func(i, j int) bool { return utf16Less(names[i], names[j]) })
-			done(names, nil)
+			done(nil, safe("protocol_operation_unsupported"))
 			return
 		}
 		var upstream upstreamDiagnostic

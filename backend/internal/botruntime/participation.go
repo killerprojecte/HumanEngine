@@ -1,11 +1,89 @@
 package botruntime
 
 import (
+	"context"
+	"fmt"
 	"github.com/killerprojecte/HumanEngine/backend/internal/jsjson"
 	"github.com/killerprojecte/HumanEngine/backend/internal/promptcache"
 	"github.com/killerprojecte/HumanEngine/backend/internal/replyplan"
 	"math"
 )
+
+const redBagThankStrategy = "Naturally thank the sender for each confirmed red bag with replyOnSuccess not false in the action receipts. Mention the actual amount only if appropriate. Do not imply receipt of an unconfirmed red bag."
+
+func (r *Runtime) claimableRedBagIDs(ctx *TurnContext, recent []*Object) map[string]bool {
+	toolAvailable := false
+	for _, e := range r.exts() {
+		if toolNamed(extensionTools(e, ctx), "redbag.claim") != nil {
+			toolAvailable = true
+			break
+		}
+	}
+	if !toolAvailable {
+		return nil
+	}
+	eligible := map[string]bool{}
+	for _, m := range recent {
+		if get(m, "origin") != "live" || get(m, "status") != "available" || get(m, "senderId") == "bot" {
+			continue
+		}
+		for _, part := range array(get(m, "parts")) {
+			if get(part, "type") == "redbag" && get(part, "claimable") != false {
+				eligible[idOf(m)] = true
+				break
+			}
+		}
+	}
+	if len(eligible) == 0 {
+		return nil
+	}
+	return eligible
+}
+
+func redBagDecisionSchema() *Object {
+	schema := cloneJSON(get(contracts, "decisionSchema")).(*Object)
+	props, _ := get(schema, "properties").(*Object)
+	if action, _ := get(props, "action").(*Object); action != nil {
+		_ = action.Set("enum", []any{"silent", "wait", "reply", "claim"})
+	}
+	itemSchema, _ := jsjson.Parse(`{"type":"object","properties":{"messageId":{"type":"string","minLength":1},"replyOnSuccess":{"type":"boolean","default":true}},"required":["messageId"],"additionalProperties":false}`)
+	claimsSchema, _ := jsjson.NewObject(
+		jsjson.Member{Key: "type", Value: "array"},
+		jsjson.Member{Key: "maxItems", Value: float64(5)},
+		jsjson.Member{Key: "items", Value: itemSchema},
+	)
+	_ = props.Set("redBagClaims", claimsSchema)
+	return schema
+}
+
+func redBagDecisionTool() *Object {
+	tool := contractTool("participation.decide")
+	schema := redBagDecisionSchema()
+	_ = tool.Set("description", str(get(tool, "description"))+" When an eligible incoming redbag part is present, you may include redBagClaims and choose action=claim to claim immediately and skip reply.plan (proceeding directly to Replyer for thanks only if a claim succeeds and replyOnSuccess is not false). Choose action=reply only if a chat reply is needed independently of the claim result.")
+	_ = tool.Set("inputSchema", schema)
+	return tool
+}
+
+func parseDecisionWithRedBag(v any, allowRedBag bool) (*Object, error) {
+	if !allowRedBag {
+		return parseDecision(v)
+	}
+	schema := redBagDecisionSchema()
+	x, e := schemaValue(schema, v)
+	if e == nil {
+		return x.(*Object), nil
+	}
+	o, ok := v.(*Object)
+	if ok && codePoints(str(get(o, "reasonCode"))) > 200 {
+		repaired := o.Clone()
+		_ = repaired.Set("reasonCode", "planner_reason_omitted_over_limit")
+		x, e = schemaValue(schema, repaired)
+		if e == nil {
+			return x.(*Object), nil
+		}
+	}
+	return nil, e
+}
 
 func (r *Runtime) participateTurn(t *turn, f *turnFrame, issues *int) error {
 	c, s, cfg := t.context, t.state, t.settings
@@ -18,6 +96,8 @@ func (r *Runtime) participateTurn(t *turn, f *turnFrame, issues *int) error {
 	projection := f.projection
 	imageContext := f.imageContext
 	extensionDependencies := f.extensionDependencies
+	eligibleRedBags := r.claimableRedBagIDs(c, recent)
+	hasRedBag := len(eligibleRedBags) > 0
 	decisionTicket, err := r.prepareTicket(participationKey, recent, projection, []any{authority, manualContext}, window.Enabled && cfg.CacheEnabled && r.plannerPromptBreakpoints(c, f.plannerRole), false)
 	if err != nil {
 		return err
@@ -28,7 +108,11 @@ func (r *Runtime) participateTurn(t *turn, f *turnFrame, issues *int) error {
 	if err != nil {
 		return err
 	}
-	completion, err := r.completion(t, decisionStage, f.plannerRole, "decision", decisionMessages, []*Object{contractTool("participation.decide")})
+	decisionTool := contractTool("participation.decide")
+	if hasRedBag {
+		decisionTool = redBagDecisionTool()
+	}
+	completion, err := r.completion(t, decisionStage, f.plannerRole, "decision", decisionMessages, []*Object{decisionTool})
 	if err != nil {
 		return r.stageError(t, decisionStage, "planner", err)
 	}
@@ -39,7 +123,7 @@ func (r *Runtime) participateTurn(t *turn, f *turnFrame, issues *int) error {
 			if e != nil {
 				return e
 			}
-			decision, err = parseDecision(args)
+			decision, err = parseDecisionWithRedBag(args, hasRedBag)
 			if err == nil && codePoints(str(get(args, "reasonCode"))) > 200 {
 				r.trace(Event{SceneID: c.Scene.ID, Level: "warn", Module: "runtime", Code: "planner_reason_omitted_over_limit", Reason: "planner_reason_omitted_over_limit"})
 			}
@@ -53,7 +137,7 @@ func (r *Runtime) participateTurn(t *turn, f *turnFrame, issues *int) error {
 		return code("planner_missing_decision")
 	}
 	action := str(get(decision, "action"))
-	if action != "reply" && decisionTicket != nil {
+	if action != "reply" && action != "claim" && decisionTicket != nil {
 		valid, e := r.eligible(c)
 		if e != nil {
 			return e
@@ -71,14 +155,14 @@ func (r *Runtime) participateTurn(t *turn, f *turnFrame, issues *int) error {
 		t.waitUntil = &until
 	}
 	valid := false
-	if action == "reply" {
+	if action == "reply" || action == "claim" {
 		var e error
 		valid, e = r.eligible(c)
 		if e != nil {
 			return e
 		}
 	}
-	if action != "reply" || !valid {
+	if (action != "reply" && action != "claim") || !valid {
 		t.result.Status = "skipped"
 		t.result.Reason = "decision_" + action
 		if c.root.Aborted() {
@@ -88,6 +172,23 @@ func (r *Runtime) participateTurn(t *turn, f *turnFrame, issues *int) error {
 		return nil
 	}
 	decisionTicket.Commit()
+	redBagClaims := array(get(decision, "redBagClaims"))
+	if action == "claim" && len(redBagClaims) == 0 {
+		t.result.Status = "skipped"
+		t.result.Reason = "decision_claim_empty"
+		return nil
+	}
+	if len(redBagClaims) > 0 && hasRedBag {
+		receipts, claimedIDs, claimErr := r.executeDecisionRedBagClaims(t, f, decisionStage, redBagClaims, eligibleRedBags)
+		if claimErr != nil {
+			return claimErr
+		}
+		f.preActionReceipts = receipts
+		f.preClaimedRedBags = claimedIDs
+	}
+	if action == "claim" {
+		return r.finalizeDecisionRedBagClaim(t, f, decision, recent, admitted, window, projection, imageContext, extensionDependencies)
+	}
 	targets := stringsOf(get(decision, "targetMessageIds"))
 	for _, id := range targets {
 		if !contains(ids(recent), id) {
@@ -237,10 +338,201 @@ func (r *Runtime) decisionMessages(t *turn, p *replyplan.ContextProjection, rece
 	if hasIncomingRedBag {
 		for _, e := range r.exts() {
 			if toolNamed(extensionTools(e, t.context), "redbag.claim") != nil {
-				instructions += "\nA real incoming redbag part can be considered for redbag.claim during planning. Never claim exclusive red bags with claimable=false; recipientIds identify the intended recipients. If you want to consider claiming it, choose reply to proceed to the plan; the plan may select noReply to claim first and proceed to Replyer for thanks only if the claim succeeds."
+				instructions += "\nA real incoming redbag part can be claimed immediately in this step using redBagClaims (exact messageId, replyOnSuccess defaults to true to thank after a confirmed receipt; set false to claim silently). Never claim exclusive red bags with claimable=false or test/phishing packets. Choose action=claim to claim now and skip reply.plan (proceeding directly to Replyer for thanks only if a claim succeeds and replyOnSuccess is not false). Choose action=reply only if a chat reply is needed independently of the claim result."
 				break
 			}
 		}
 	}
 	return []*Object{obj("role", "system", "content", cfg.Persona+"\n"+manual+"\n"+instructions), user}, nil
+}
+
+func (r *Runtime) executeDecisionRedBagClaims(t *turn, f *turnFrame, stage *stage, claims []any, eligible map[string]bool) ([]*Object, map[string]bool, error) {
+	c := t.context
+	admitted := f.admitted
+	receipts := make([]*Object, 0, len(claims))
+	executed := map[string]bool{}
+	for _, raw := range claims {
+		claimObj, ok := raw.(*Object)
+		if !ok {
+			return nil, nil, code("planner_invalid_redbag_claim")
+		}
+		msgID := str(get(claimObj, "messageId"))
+		if msgID == "" || !eligible[msgID] {
+			return nil, nil, code("planner_unknown_target")
+		}
+		if admitted != nil && !r.admitted(t, msgID, admitted, false) {
+			return nil, nil, code("planner_target_outside_admitted_topic")
+		}
+		if executed[msgID] {
+			continue
+		}
+		if t.topic.version.Load() != t.version {
+			c.root.Abort(code("context_changed"))
+			return nil, nil, code("planner_stale_action")
+		}
+		if err := context.Cause(stage); err != nil {
+			return nil, nil, err
+		}
+		if valid, err := r.eligible(c); err != nil {
+			return nil, nil, err
+		} else if !valid {
+			return nil, nil, code("planner_context_ineligible")
+		}
+		executed[msgID] = true
+		replyOnSuccess := true
+		if flag, ok := get(claimObj, "replyOnSuccess").(bool); ok {
+			replyOnSuccess = flag
+		}
+		output, err := r.executeTool(t, stage, "redbag.claim", obj("messageId", msgID, "replyOnSuccess", replyOnSuccess))
+		if err != nil {
+			return nil, nil, r.stageError(t, stage, "planner", err)
+		}
+		receipts = append(receipts, obj("id", fmt.Sprintf("action:%d", len(receipts)+1), "toolName", "redbag.claim", "value", output))
+	}
+	return receipts, executed, nil
+}
+
+func (r *Runtime) finalizeDecisionRedBagClaim(t *turn, f *turnFrame, decision *Object, recent []*Object, admitted map[string]bool, window promptcache.Options, projection *replyplan.ContextProjection, imageContext []any, extensionDependencies []string) error {
+	c, s, cfg := t.context, t.state, t.settings
+	if valid, err := r.eligible(c); err != nil {
+		return err
+	} else if !valid {
+		return code("planner_context_ineligible")
+	}
+	claimed := confirmedRedBagSources(f.preActionReceipts)
+	if len(claimed) == 0 {
+		t.result.Status = "skipped"
+		t.result.Reason = "redbag_claim_unsuccessful"
+		for _, receipt := range f.preActionReceipts {
+			value := get(receipt, "value")
+			if get(receipt, "toolName") == "redbag.claim" && get(value, "status") == "claimed" && get(value, "replyOnSuccess") == false {
+				t.result.Reason = "redbag_claimed_silent"
+				break
+			}
+		}
+		return nil
+	}
+	replyerRecent := filterMessages(recent, func(m *Object) bool { return contains(claimed, idOf(m)) })
+	replyerRecent, err := r.unrecalled(s, replyerRecent)
+	if err != nil {
+		return err
+	}
+	if len(replyerRecent) == 0 {
+		t.result.Status = "skipped"
+		t.result.Reason = "redbag_source_unavailable"
+		return nil
+	}
+	c.setDependencies(extensionDependencies, replyerRecent)
+	c.setSources(append([]*Object(nil), replyerRecent...))
+	if cfg.PromptContextWindowEnabled {
+		projection = r.contextProjection(c.Scene.ID, cfg)
+		for _, m := range replyerRecent {
+			if _, err := projection.Project(obj("evidenceId", "message:"+idOf(m), "value", m)); err != nil {
+				return err
+			}
+		}
+	}
+	extensions := r.exts()
+	deliveries := []*Object{contractTool("messages.send")}
+	for _, e := range extensions {
+		for _, tool := range extensionTools(e, c) {
+			if get(tool, "name") != "messages.send" && get(tool, "effect") == "send" {
+				deliveries = append(deliveries, tool)
+			}
+		}
+	}
+	grounding := NewGrounding()
+	for _, m := range replyerRecent {
+		grounding.AddFeedbackSource(idOf(m), rawParts(m))
+		if get(m, "senderId") != "bot" {
+			grounding.AddEvidence(get(m, "parts"))
+		}
+	}
+	grounding.AddEvidence(f.learned)
+	for _, receipt := range f.preActionReceipts {
+		grounding.ObserveTool(str(get(receipt, "toolName")), get(receipt, "value"))
+	}
+	activeIDs := ids(replyerRecent)
+	plan := obj(
+		"action", "reply",
+		"deliveryTool", "messages.send",
+		"targetMessageIds", stringArray(activeIDs),
+		"contextMessageIds", stringArray(activeIDs),
+		"strategy", redBagThankStrategy,
+		"constraints", []any{},
+		"facts", []any{},
+		"assets", []any{},
+		"emoji", []any{},
+		"actions", []any{},
+	)
+	recipients := []string{}
+	related := []string{}
+	for _, m := range replyerRecent {
+		if c.Scene.Kind != "group" {
+			if sender := str(get(m, "senderId")); sender != "bot" {
+				recipients = append(recipients, sender)
+			}
+		}
+		if id := str(get(m, "replyToId")); id != "" {
+			related = append(related, id)
+		}
+	}
+	composition, quoteReferences := composeQuotedMessages(replyerRecent, nil)
+	t.sendMu.Lock()
+	t.guard = &sendGuard{plan: plan, grounding: grounding, recipients: recipients, projection: projection, decision: decision, admitted: admitted, ordinarySources: append([]*Object{}, replyerRecent...), evidence: []*Object{}, supportingQuotes: nil, quoteReferences: quoteReferences, extensionDependencies: append([]string{}, extensionDependencies...)}
+	t.sendMu.Unlock()
+	brief, err := r.services.Policy.BuildReplyBrief(plan, []*Object{}, f.preActionReceipts, imageContext, related)
+	if err != nil {
+		return err
+	}
+	layout := ""
+	if cfg.PromptContextWindowEnabled {
+		layout = "messages"
+	}
+	packed := r.services.Policy.PackReplyEvidence(replyplan.PackReplyEvidenceInput{
+		Brief:         brief,
+		ContextLayout: layout,
+		Envelope:      obj("now", iso(r.services.Clock.Now()), "timezone", cfg.Timezone, "sceneKind", c.Scene.Kind, "messages", objects(composition)),
+		Serialize: func(v replyplan.ReadonlyJSON) (string, error) {
+			return v.ProjectedStringify(projection, []string{"now"})
+		},
+		Budget: replyplan.SelectionBudget{Mode: "bytes", Limit: cfg.ReplyEvidenceMaxBytes},
+	})
+	status, _ := packed.Get("status").String()
+	packedText, hasText := packed.Get("serialized").String()
+	if status != "selected" || !hasText {
+		return code("reply_evidence_budget_exhausted")
+	}
+	if valid, err := r.eligible(c); err != nil {
+		return err
+	} else if !valid {
+		return code("planner_context_ineligible")
+	}
+	for _, e := range extensions {
+		if e.ContextSelected != nil {
+			b, _ := packed.Get("brief").Copy().(*Object)
+			if err := e.ContextSelected(c, b); err != nil {
+				return err
+			}
+		}
+	}
+	if valid, err := r.eligible(c); err != nil {
+		return err
+	} else if !valid {
+		return code("planner_context_ineligible")
+	}
+	_ = window
+	f.decision = decision
+	f.targets = activeIDs
+	f.replyerRecent = replyerRecent
+	f.projection = projection
+	f.grounding = grounding
+	f.plan = plan
+	f.deliveries = deliveries
+	f.packedText = packedText
+	f.replyerStableRows = nil
+	f.redBagClaimed = true
+	f.skipPlan = true
+	f.proceed = true
+	return nil
 }

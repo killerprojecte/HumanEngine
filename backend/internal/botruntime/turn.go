@@ -41,6 +41,9 @@ type turnFrame struct {
 	participationCompacted, plannerCompacted olderContext
 	providerWebEvidence                      bool
 	redBagClaimed                            bool
+	skipPlan                                 bool
+	preActionReceipts                        []*Object
+	preClaimedRedBags                        map[string]bool
 }
 
 func (r *Runtime) execute(t *turn) {
@@ -82,6 +85,10 @@ func (r *Runtime) pipeline(t *turn, issues *int) error {
 		}
 	}()
 	for _, phase := range []func(*turn, *turnFrame, *int) error{r.prepareTurn, r.participateTurn, r.planTurn} {
+		if f.skipPlan && phase != nil {
+			f.skipPlan = false
+			break
+		}
 		f.proceed = false
 		if err := phase(t, f, issues); err != nil || !f.proceed {
 			return err

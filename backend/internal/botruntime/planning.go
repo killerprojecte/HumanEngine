@@ -393,7 +393,11 @@ func (r *Runtime) planTurn(t *turn, f *turnFrame, issues *int) error {
 		f.proceed = true
 		return nil
 	}
-	actionReceipts := []*Object{}
+	actionReceipts := make([]*Object, 0, len(f.preActionReceipts))
+	for _, receipt := range f.preActionReceipts {
+		grounding.ObserveTool(str(get(receipt, "toolName")), get(receipt, "value"))
+		actionReceipts = append(actionReceipts, receipt)
+	}
 	executed := map[string]bool{}
 	for _, action := range array(get(plan, "actions")) {
 		if t.topic.version.Load() != t.version {
@@ -419,6 +423,9 @@ func (r *Runtime) planTurn(t *turn, f *turnFrame, issues *int) error {
 		name := str(get(action, "toolName"))
 		if toolNamed(actions, name) == nil {
 			return code("planner_forbidden_action")
+		}
+		if name == "redbag.claim" && f.preClaimedRedBags[str(get(get(action, "arguments"), "messageId"))] {
+			continue
 		}
 		output, err := r.executeTool(t, planningStage, name, get(action, "arguments"))
 		if err != nil {
@@ -448,7 +455,7 @@ func (r *Runtime) planTurn(t *turn, f *turnFrame, issues *int) error {
 		// planner's prediction. Reuse the ordinary guarded Replyer path.
 		_ = plan.Set("action", "reply")
 		_ = plan.Set("deliveryTool", "messages.send")
-		_ = plan.Set("strategy", "Naturally thank the sender for each confirmed red bag with replyOnSuccess not false in the action receipts. Mention the actual amount only if appropriate. Do not imply receipt of an unconfirmed red bag.")
+		_ = plan.Set("strategy", redBagThankStrategy)
 	}
 	if len(claimed) > 0 {
 		// A claim-only plan may omit context IDs. Restore only the source from

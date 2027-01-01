@@ -696,12 +696,18 @@ test('automatic self profiles for the same canonical person in private and group
 })
 
 test('automatic occurrence and validity instants stay distinct from source observation, while model-authored server clocks and ambiguous dates reject', async (t) => {
+  // SQLite's julianday('now') reads the wall clock, not Node's mocked Date.
+  // Keep this positive validity fixture active relative to both clocks.
+  const validUntil = new Date(
+    Math.max(Date.now(), Date.parse('2026-10-28T00:00:00Z')) + 365 * 24 * 60 * 60 * 1000,
+  )
+    .toISOString()
+    .replace(/\.\d{3}Z$/, 'Z')
   clock(t)
   const h = fixture()
   try {
     const occurredAt = '2026-10-25T20:00:00+08:00'
     const validFrom = '2026-10-26T00:00:00Z'
-    const validUntil = '2027-01-01T00:00:00Z'
     h.extract((messages) => [
       candidate(messages[0]!, {
         content: 'Synthetic precisely dated source assertion.',

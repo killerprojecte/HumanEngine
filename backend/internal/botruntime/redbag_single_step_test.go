@@ -176,7 +176,11 @@ func TestRedBagSingleStepClaimsAndSkipsPlanTurn(t *testing.T) {
 			msg := fixtureMessage(scene.ID, "m-bag", "")
 			_ = msg.Set("senderId", "alice")
 			_ = msg.Set("parts", []any{obj("type", "redbag", "claimable", true, "description", "恭喜发财")})
-			handle, err := r.Ingest(context.Background(), scene.ID, msg, false)
+			topic, err := r.Ingest(context.Background(), scene.ID, msg, false)
+			if err != nil {
+				t.Fatal(err)
+			}
+			handle, err := r.Run(scene.ID, topic, false)
 			if err != nil {
 				t.Fatal(err)
 			}

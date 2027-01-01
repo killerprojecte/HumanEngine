@@ -1,6 +1,6 @@
 {
   "sources": {
-    "src/models.ts": "61293616cd4cd978f44bc80ccfafe8ec95a1254d6e575ddb184bd10fcf91c8ca",
+    "src/models.ts": "d3cca3f9ba3d4bdef8a84d1638b81a9043edc7d1f775b8f5e17b428c013d90f7",
     "src/models/stream-response.ts": "49e9742305b5a197ad6aeb98382057c31f2cbedeab1f3fd5a966b79d76173832"
   },
   "cases": [

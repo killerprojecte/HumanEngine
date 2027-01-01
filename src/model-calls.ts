@@ -53,7 +53,9 @@ export const ModelCallSchema = z.object({
 export const ModelCallsQuerySchema = z.object({
   limit: z.coerce.number().int().min(1).max(100).default(50),
   beforeId: z.coerce.number().int().positive().optional(),
-  role: z.enum(['planner', 'replyer', 'learning', 'vision', 'embedding']).optional(),
+  role: z
+    .enum(['planner', 'priority-planner', 'replyer', 'learning', 'vision', 'embedding'])
+    .optional(),
   modelId: z.string().max(200).optional(),
   status: z.enum(['completed', 'failed']).optional(),
 })

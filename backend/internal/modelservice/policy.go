@@ -63,6 +63,10 @@ type RequestPolicy struct {
 	TimeoutMS   float64 `json:"timeoutMs"`
 }
 
+const PriorityPlannerRole = "priority-planner"
+
+func IsPlannerRole(role string) bool { return role == "planner" || role == PriorityPlannerRole }
+
 func CanonicalRole(role string) string {
 	if role == "thinker" {
 		return "replyer"
@@ -74,7 +78,7 @@ func IsBuiltin(protocol string) bool {
 }
 func BasePriority(role string) float64 {
 	switch CanonicalRole(role) {
-	case "planner", "replyer", "vision":
+	case "planner", "priority-planner", "replyer", "vision":
 		return 0
 	default:
 		return 1

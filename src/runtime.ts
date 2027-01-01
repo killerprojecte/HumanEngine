@@ -1788,9 +1788,10 @@ export class Runtime {
     imageContext: unknown[] = [],
     projection = new ContextProjection(scene.id),
     contextCacheBoundaries?: number[],
+    plannerRole: 'planner' | 'priority-planner' = 'planner',
   ) {
     const response = await router.complete(
-      'planner',
+      plannerRole,
       [
         {
           role: 'system',
@@ -1975,15 +1976,39 @@ export class Runtime {
                   )
                 }
               }
-              const participationKey = JSON.stringify([mode, scene.id, topicId, 'participation'])
+              const candidates = state.messages.filter(
+                (m) =>
+                  m.status === 'available' &&
+                  !this.isRecalled(scene.id, m.id) &&
+                  (!admittedIds || admittedIds.has(m.id)),
+              )
+              const priorityRoute = modelConfig.routes.some(
+                (route) => route.role === 'priority-planner' && route.orderedModelIds.length > 0,
+              )
+              const plannerRole =
+                mode === 'real' &&
+                !proactive &&
+                priorityRoute &&
+                wake?.eventIds.length &&
+                candidates.some(
+                  (message) =>
+                    wake.eventIds.includes(message.id) &&
+                    message.origin === 'live' &&
+                    message.senderId !== 'bot' &&
+                    message.parts.find((part) => part.type === 'redbag')?.claimable !== false &&
+                    message.parts.some((part) => part.type === 'redbag'),
+                )
+                  ? ('priority-planner' as const)
+                  : ('planner' as const)
+              const participationKey = JSON.stringify([
+                mode,
+                scene.id,
+                topicId,
+                plannerRole === 'planner' ? 'participation' : 'priority-planner:participation',
+              ])
               const recent = this.promptWindows.select(
                 participationKey,
-                state.messages.filter(
-                  (m) =>
-                    m.status === 'available' &&
-                    !this.isRecalled(scene.id, m.id) &&
-                    (!admittedIds || admittedIds.has(m.id)),
-                ),
+                candidates,
                 windowOptions,
                 windowAuthority,
               )
@@ -2090,7 +2115,7 @@ export class Runtime {
               learnedData.push(...imageContext)
               const extensionDependencies = new Set(dependencies)
               for (const m of recent) dependencies.add(m.id)
-              const stageSignal = (role: 'planner' | 'replyer') =>
+              const stageSignal = (role: 'planner' | 'priority-planner' | 'replyer') =>
                 progressDeadline(
                   controller.signal,
                   modelConfig.routes.find((route) => route.role === role)?.timeoutMs ?? 180000,
@@ -2099,11 +2124,11 @@ export class Runtime {
               const stageFailure = (
                 error: unknown,
                 signal: AbortSignal,
-                role: 'planner' | 'replyer',
+                role: 'planner' | 'priority-planner' | 'replyer',
               ) =>
                 !controller.signal.aborted && signal.aborted
                   ? preserveErrorContext(
-                      new Error(role === 'planner' ? 'planner_timeout' : 'dialogue_timeout', {
+                      new Error(role !== 'replyer' ? 'planner_timeout' : 'dialogue_timeout', {
                         cause: error,
                       }),
                       {
@@ -2119,7 +2144,7 @@ export class Runtime {
               const decisionCacheEnabled =
                 windowOptions.enabled &&
                 modelConfig.routes
-                  .find((route) => route.role === 'planner')
+                  .find((route) => route.role === plannerRole)
                   ?.orderedModelIds.some((id) => {
                     const model = modelConfig.models.find((candidate) => candidate.id === id)
                     const provider = modelConfig.providers.find(
@@ -2138,7 +2163,7 @@ export class Runtime {
                   )
                 : undefined
               if (!decisionCacheTicket) this.promptCacheBoundaries.delete(participationKey)
-              const decisionSignal = stageSignal('planner')
+              const decisionSignal = stageSignal(plannerRole)
               const deciding = startFlow(this.store, 'decision', {
                 counts: { recentMessages: recent.length },
                 nextStep: 'model',
@@ -2159,6 +2184,7 @@ export class Runtime {
                       imageContext,
                       projection,
                       decisionCacheTicket?.contextCacheBoundaries,
+                      plannerRole,
                     ),
                     decisionSignal,
                   ),
@@ -2173,7 +2199,7 @@ export class Runtime {
                   nextStep: decision.action === 'reply' ? 'replyer' : 'none',
                 })
               } catch (error) {
-                error = stageFailure(error, decisionSignal, 'planner')
+                error = stageFailure(error, decisionSignal, plannerRole)
                 deciding.finish(
                   controller.signal.aborted ? 'cancelled' : 'failed',
                   {
@@ -2292,7 +2318,7 @@ export class Runtime {
               // Resolve candidates from current state, not participation's rolling suffix.
               // Preserve already offered context, supplementing only this topic's history.
               // An explicit decision selection remains a hard narrowing boundary.
-              const plannerKey = JSON.stringify([mode, scene.id, topicId, 'planner'])
+              const plannerKey = JSON.stringify([mode, scene.id, topicId, plannerRole])
               const offeredIds = new Set(replyerRecent.map((message) => message.id))
               const topicIds = new Set([
                 ...topic.messageIds,
@@ -2423,7 +2449,7 @@ export class Runtime {
                 : undefined
               if (!cacheBoundaryTicket) this.promptCacheBoundaries.delete(plannerKey)
               let retainedTargetIds: string[] | undefined
-              const planningSignal = stageSignal('planner')
+              const planningSignal = stageSignal(plannerRole)
               context.signal = planningSignal
               const plannerContext = this.extensions
                 .map((extension) =>
@@ -2438,7 +2464,7 @@ export class Runtime {
                 )
                 .filter(Boolean)
               const planning = startFlow(this.store, 'planner', {
-                role: 'planner',
+                role: plannerRole,
                 nextStep: 'model',
               })
               planning.bindSignal(planningSignal)
@@ -2501,7 +2527,7 @@ export class Runtime {
                     eligible: () => this.eligible(context),
                     complete: async (messages, tools, signal) => {
                       if (!this.eligible(context)) throw new Error('planner_context_ineligible')
-                      const result = await router.complete('planner', messages, tools, signal)
+                      const result = await router.complete(plannerRole, messages, tools, signal)
                       // Revocation/expiry can race the provider. A successful transport
                       // is not permission to promote a now-ineligible prefix.
                       if (this.eligible(context)) cacheBoundaryTicket?.commit()
@@ -2603,8 +2629,8 @@ export class Runtime {
                   nextStep: planned.plan.action === 'reply' ? 'planner_action' : 'none',
                 })
               } catch (error) {
-                error = stageFailure(error, planningSignal, 'planner')
-                preserveErrorContext(error, { stage: 'planner', role: 'planner' })
+                error = stageFailure(error, planningSignal, plannerRole)
+                preserveErrorContext(error, { stage: 'planner', role: plannerRole })
                 planning.finish(
                   controller.signal.aborted ? 'cancelled' : 'failed',
                   { reason: 'planner_failed', nextStep: 'none' },
@@ -2656,7 +2682,7 @@ export class Runtime {
                   const outcome = toolOutcome(output)
                   operation.finish(outcome.status, { ...outcome.details, nextStep: 'dialogue' })
                 } catch (error) {
-                  error = stageFailure(error, planningSignal, 'planner')
+                  error = stageFailure(error, planningSignal, plannerRole)
                   preserveErrorContext(error, {
                     stage: 'planner_action',
                     operation: action.toolName,

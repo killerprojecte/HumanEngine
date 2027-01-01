@@ -1,7 +1,7 @@
 {
   "node": "v24.22.1",
   "sources": {
-    "src/models.ts": "61293616cd4cd978f44bc80ccfafe8ec95a1254d6e575ddb184bd10fcf91c8ca",
+    "src/models.ts": "d3cca3f9ba3d4bdef8a84d1638b81a9043edc7d1f775b8f5e17b428c013d90f7",
     "src/models/native-tool-schema.ts": "58e63bf1d583be93c012cc049c61f54efd847924ddf502768b04f547e1c5dc0d",
     "src/models/stream-response.ts": "49e9742305b5a197ad6aeb98382057c31f2cbedeab1f3fd5a966b79d76173832",
     "src/models/prompt-context.ts": "82b3a4d5abc1d018521c1ce1fbe653b16650e0253e3e1746c392aa2d6e9e7817"

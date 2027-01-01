@@ -415,6 +415,7 @@
             "type": "string",
             "enum": [
               "planner",
+              "priority-planner",
               "replyer",
               "thinker",
               "learning",
@@ -9404,6 +9405,7 @@
               "type": "string",
               "enum": [
                 "planner",
+                "priority-planner",
                 "replyer",
                 "learning",
                 "vision",

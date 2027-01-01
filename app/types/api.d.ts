@@ -620,7 +620,7 @@ export interface paths {
                 query?: {
                     limit?: number;
                     beforeId?: number;
-                    role?: "planner" | "replyer" | "learning" | "vision" | "embedding";
+                    role?: "planner" | "priority-planner" | "replyer" | "learning" | "vision" | "embedding";
                     modelId?: string;
                     status?: "completed" | "failed";
                 };
@@ -6062,7 +6062,7 @@ export interface components {
         };
         RoleRoute: {
             /** @enum {string} */
-            role: "planner" | "replyer" | "thinker" | "learning" | "vision" | "embedding";
+            role: "planner" | "priority-planner" | "replyer" | "thinker" | "learning" | "vision" | "embedding";
             orderedModelIds: string[];
             timeoutMs: number;
         };

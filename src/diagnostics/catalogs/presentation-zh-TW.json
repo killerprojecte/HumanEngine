@@ -32,6 +32,7 @@
     "stageBudget": "階段總時間預算"
   },
   "roles": {
+    "priority-planner": "優先決策（時效性訊息）",
     "planner": "規劃、檢索及複雜推理",
     "thinker": "按計畫快速生成對話",
     "learning": "背景學習",

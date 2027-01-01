@@ -18,7 +18,7 @@ func (r *Runtime) participateTurn(t *turn, f *turnFrame, issues *int) error {
 	projection := f.projection
 	imageContext := f.imageContext
 	extensionDependencies := f.extensionDependencies
-	decisionTicket, err := r.prepareTicket(participationKey, recent, projection, []any{authority, manualContext}, window.Enabled && cfg.CacheEnabled && r.plannerPromptBreakpoints(c), false)
+	decisionTicket, err := r.prepareTicket(participationKey, recent, projection, []any{authority, manualContext}, window.Enabled && cfg.CacheEnabled && r.plannerPromptBreakpoints(c, f.plannerRole), false)
 	if err != nil {
 		return err
 	}
@@ -28,7 +28,7 @@ func (r *Runtime) participateTurn(t *turn, f *turnFrame, issues *int) error {
 	if err != nil {
 		return err
 	}
-	completion, err := r.completion(t, decisionStage, "planner", "decision", decisionMessages, []*Object{contractTool("participation.decide")})
+	completion, err := r.completion(t, decisionStage, f.plannerRole, "decision", decisionMessages, []*Object{contractTool("participation.decide")})
 	if err != nil {
 		return r.stageError(t, decisionStage, "planner", err)
 	}
@@ -101,7 +101,7 @@ func (r *Runtime) participateTurn(t *turn, f *turnFrame, issues *int) error {
 	if err != nil {
 		return err
 	}
-	plannerKey, _ := jsjson.Stringify([]any{c.Mode, c.Scene.ID, t.topic.id, "planner"})
+	plannerKey, _ := jsjson.Stringify([]any{c.Mode, c.Scene.ID, t.topic.id, f.plannerRole})
 	if window.Enabled {
 		s.mu.Lock()
 		owned := append([]string{}, t.topic.messageIDs...)

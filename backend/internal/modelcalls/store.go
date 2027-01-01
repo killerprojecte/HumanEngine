@@ -177,7 +177,7 @@ func (q Query) Validate() error {
 	}
 	if q.Role != nil {
 		switch *q.Role {
-		case "planner", "replyer", "learning", "vision", "embedding":
+		case "planner", "priority-planner", "replyer", "learning", "vision", "embedding":
 		default:
 			return errors.New("invalid_model_calls_role")
 		}

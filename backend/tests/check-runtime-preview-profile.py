@@ -45,6 +45,8 @@ NATIVE = DEFAULT | {
     "TestRuntimePreviewExternalSnowRedBag/websocket_exclusive_other",
     "TestRuntimePreviewExternalSnowRedBag/http_exclusive_malformed",
     "TestRuntimePreviewExternalSnowRedBag/websocket_exclusive_missing",
+    "TestRuntimePreviewExternalSnowRedBag/http_priority_redbag",
+    "TestRuntimePreviewExternalSnowRedBag/websocket_priority_exclusive_other",
     "TestRuntimePreviewTCPBootWriteSignalDrainRestart",
     "TestRuntimePreviewSnowLumaPartialACKSignalDrainRestart",
     "TestRuntimePreviewSnowLumaTransportIdentityAcrossRestart",

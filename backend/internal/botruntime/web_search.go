@@ -22,7 +22,14 @@ var providerWebSearchTool = func() *Object {
 	return v.(*Object)
 }()
 
-func (r *Runtime) planWebSearch(c *TurnContext) ProviderWebSearch {
+func (r *Runtime) planWebSearch(c *TurnContext, role string) ProviderWebSearch {
+	if role != "planner" {
+		models, ok := r.services.Models.(TurnRoleModels)
+		if !ok {
+			return nil
+		}
+		return models.PlannerWebSearchForRole(c, role)
+	}
 	models, ok := r.services.Models.(TurnWebSearch)
 	if !ok {
 		return nil

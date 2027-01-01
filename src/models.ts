@@ -662,7 +662,7 @@ export class Router {
                   )
                 const responses = provider.protocol === 'openai-responses'
                 const cacheBreakpoints =
-                  role === 'planner' &&
+                  (role === 'planner' || role === 'priority-planner') &&
                   supportsOpenAIPromptBreakpoints(provider, model) &&
                   messages.some((message) => message.promptCacheBreakpoint)
                 // Keep the implicit write for tool continuations. Stable explicit boundaries
@@ -719,7 +719,12 @@ export class Router {
                     }
                 const requestSecrets: string[] = []
                 const result = await this.scheduledRequest(
-                  role === 'planner' || role === 'replyer' || role === 'vision' ? 0 : 1,
+                  role === 'planner' ||
+                    role === 'priority-planner' ||
+                    role === 'replyer' ||
+                    role === 'vision'
+                    ? 0
+                    : 1,
                   provider,
                   responses ? 'responses' : 'chat/completions',
                   body,
@@ -1476,7 +1481,9 @@ export class Router {
       model,
       'complete',
       timeout,
-      role === 'planner' || role === 'replyer' || role === 'vision' ? 0 : 1,
+      role === 'planner' || role === 'priority-planner' || role === 'replyer' || role === 'vision'
+        ? 0
+        : 1,
       signal,
       (context, registration) =>
         registration.adapter.complete(

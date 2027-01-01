@@ -12,8 +12,13 @@ const pager = createModelCallPager(async (query, signal) => {
   return result.data
 })
 const { state } = pager
-const roles = ['planner', 'replyer', 'learning', 'vision', 'embedding']
-const roleLabel = (value: string) => t('mcRole' + value[0]!.toUpperCase() + value.slice(1))
+const roles = ['planner', 'priority-planner', 'replyer', 'learning', 'vision', 'embedding']
+const roleLabel = (value: string) =>
+  t(
+    value === 'priority-planner'
+      ? 'mcRolePriorityPlanner'
+      : 'mcRole' + value[0]!.toUpperCase() + value.slice(1),
+  )
 const failureLabel = (value: string) => {
   const key = 'mcallsFailure_' + value
   return te(key) ? t(key) : value

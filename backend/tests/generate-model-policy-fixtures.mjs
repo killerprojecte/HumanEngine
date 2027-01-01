@@ -24,11 +24,11 @@ const sources = {
     '49e9742305b5a197ad6aeb98382057c31f2cbedeab1f3fd5a966b79d76173832',
   'src/models/stream-dispatcher.ts':
     'a45a3edd71a250035992af2cd9f76e503033f7bd666289f280ddaacb7f8e28f0',
-  'src/models.ts': '61293616cd4cd978f44bc80ccfafe8ec95a1254d6e575ddb184bd10fcf91c8ca',
+  'src/models.ts': 'd3cca3f9ba3d4bdef8a84d1638b81a9043edc7d1f775b8f5e17b428c013d90f7',
   'src/models/request-policy.ts':
     '55f0080b2cd64ba68fd207bfe94cab162f10cd3d9f34d819094a39a85890a63d',
   'src/models/role-budget.ts': 'a496b6d5f78baf5a690228c01290e798bdf8b4e570247a38358a4d780b5ec7fe',
-  'src/model-roles.ts': 'd7014ef6614cc315df94c5773e54e5c990195ac98c2e7064833616a31412ab83',
+  'src/model-roles.ts': 'da6c05939bd9b38c95c9947dfca5db943462daf85e6b7cea53a554732fe43a56',
   'src/model-protocols.ts': '95e45d005e786fcd2ef957354ffe7608cb5d827bc7e16cca5344a7905b193222',
   'src/models/stream-progress.ts':
     'ec2e74e2ebd6a07d2e2d79c380e7caec5d7d418c4301d82fec64e46af8b2a3e9',
@@ -95,12 +95,20 @@ const retryHeaders = [
   'Sunday, 01-Jan-68 00:00:03 GMT',
   'Thu Jan  1 00:00:20 2026',
 ].map((input) => ({ input, now, value: parseRetryAfter(input, now) ?? null }))
-const roles = ['planner', 'replyer', 'thinker', 'learning', 'vision', 'embedding', 'unknown'].map(
-  (input) => ({ input, value: canonicalModelRole(input) }),
-)
+const roles = [
+  'planner',
+  'priority-planner',
+  'replyer',
+  'thinker',
+  'learning',
+  'vision',
+  'embedding',
+  'unknown',
+].map((input) => ({ input, value: canonicalModelRole(input) }))
 const normalize = [
   ['thinker'],
   ['planner', 'thinker'],
+  ['planner', 'priority-planner'],
   ['replyer', 'thinker'],
   ['planner', 'planner'],
 ].map((input) => ({

@@ -32,6 +32,7 @@
     "stageBudget": "Stage time budget"
   },
   "roles": {
+    "priority-planner": "Priority planning (time-sensitive messages)",
     "planner": "Planning, research and complex reasoning",
     "thinker": "Fast planned dialogue composition",
     "learning": "Background learning",

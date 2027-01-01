@@ -2,7 +2,7 @@ import { shallowReactive } from 'vue'
 
 export type CallFilters = {
   modelId?: string
-  role?: 'planner' | 'replyer' | 'learning' | 'vision' | 'embedding'
+  role?: 'planner' | 'priority-planner' | 'replyer' | 'learning' | 'vision' | 'embedding'
   status?: 'completed' | 'failed'
 }
 export type CallPage<T> = {

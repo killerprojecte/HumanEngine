@@ -181,12 +181,22 @@ func (m *RuntimeModels) turnState(turn *botruntime.TurnContext) *continuationSta
 	}).(*continuationState)
 }
 
-func (m *RuntimeModels) PlannerPromptBreakpoints(turn *botruntime.TurnContext) bool {
+func (m *RuntimeModels) HasTurnModelRoute(turn *botruntime.TurnContext, role string) bool {
 	state := m.turnState(turn)
 	state.mu.Lock()
 	router := state.router
 	state.mu.Unlock()
-	return router != nil && router.PlannerPromptBreakpoints()
+	return router != nil && router.Policy.HasConfiguredRoute(role)
+}
+func (m *RuntimeModels) PlannerPromptBreakpoints(turn *botruntime.TurnContext) bool {
+	return m.PlannerPromptBreakpointsForRole(turn, "planner")
+}
+func (m *RuntimeModels) PlannerPromptBreakpointsForRole(turn *botruntime.TurnContext, role string) bool {
+	state := m.turnState(turn)
+	state.mu.Lock()
+	router := state.router
+	state.mu.Unlock()
+	return router != nil && router.PlannerPromptBreakpoints(role)
 }
 
 func (m *RuntimeModels) BeginTurn(ctx context.Context, turn *botruntime.TurnContext) error {
@@ -233,6 +243,9 @@ func (m *RuntimeModels) guardTurnRead(ctx context.Context, turn *botruntime.Turn
 }
 
 func (m *RuntimeModels) PlannerWebSearch(turn *botruntime.TurnContext) botruntime.ProviderWebSearch {
+	return m.PlannerWebSearchForRole(turn, "planner")
+}
+func (m *RuntimeModels) PlannerWebSearchForRole(turn *botruntime.TurnContext, role string) botruntime.ProviderWebSearch {
 	state := m.turnState(turn)
 	state.mu.Lock()
 	router := state.router
@@ -240,7 +253,7 @@ func (m *RuntimeModels) PlannerWebSearch(turn *botruntime.TurnContext) botruntim
 	if router == nil {
 		return nil
 	}
-	search := router.PlannerWebSearch()
+	search := router.PlannerWebSearch(role)
 	if search == nil {
 		return nil
 	}

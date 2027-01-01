@@ -32,6 +32,7 @@ type turnFrame struct {
 	targets                                  []string
 	replyerRecent                            []*Object
 	plannerKey                               string
+	plannerRole                              string
 	grounding                                *Grounding
 	plan                                     *Object
 	deliveries                               []*Object

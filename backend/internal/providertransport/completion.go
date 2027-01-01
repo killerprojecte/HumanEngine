@@ -148,7 +148,7 @@ func (m *NativeModels) Complete(ctx context.Context, request CompletionRequest) 
 			complete(nil, safe("provider_configuration_changed"))
 			return
 		}
-		cache := attempt.Candidate.Role == "planner" && providerwire.SupportsOpenAIPromptBreakpoints(provider.Protocol, provider.BaseURL, model.APIModelName, m.CacheModes[model.ID])
+		cache := modelservice.IsPlannerRole(attempt.Candidate.Role) && providerwire.SupportsOpenAIPromptBreakpoints(provider.Protocol, provider.BaseURL, model.APIModelName, m.CacheModes[model.ID])
 		hasBreakpoint := false
 		for _, msg := range expanded {
 			if msg["promptCacheBreakpoint"] == true {

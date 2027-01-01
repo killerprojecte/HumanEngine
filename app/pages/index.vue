@@ -23,8 +23,13 @@ const usageSummary = computed(() =>
     { calls: 0, priced: 0, cost: 0 },
   ),
 )
-const roles = ['planner', 'replyer', 'learning', 'vision', 'embedding'] as const
-const roleLabel = (role: string) => t('mcRole' + role[0]!.toUpperCase() + role.slice(1))
+const roles = ['planner', 'priority-planner', 'replyer', 'learning', 'vision', 'embedding'] as const
+const roleLabel = (role: string) =>
+  t(
+    role === 'priority-planner'
+      ? 'mcRolePriorityPlanner'
+      : 'mcRole' + role[0]!.toUpperCase() + role.slice(1),
+  )
 const routeModels = (role: string) =>
   config.value?.routes.find((route) => route.role === role)?.orderedModelIds ?? []
 const modelName = (id?: string) =>

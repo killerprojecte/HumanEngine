@@ -13,7 +13,7 @@ import (
 func (r *Runtime) planTurn(t *turn, f *turnFrame, issues *int) error {
 	c, cfg := t.context, t.settings
 	extensions := r.exts()
-	webSearch := r.planWebSearch(c)
+	webSearch := r.planWebSearch(c, f.plannerRole)
 	searched := false
 	allTools := []*Object{contractTool("messages.send"), contractTool("messages.get"), contractTool("messages.around"), contractTool("messages.byUser")}
 	if c.Scene.Kind == "group" && c.Mode == "real" {
@@ -215,7 +215,7 @@ func (r *Runtime) planTurn(t *turn, f *turnFrame, issues *int) error {
 		}
 		start := time.Now()
 		trackedStart(r, func(done func(Completion, error)) {
-			r.services.Models.Start(ctx, ModelRequest{"planner", "plan", messages, tools, c, planningStage.progress}, done)
+			r.services.Models.Start(ctx, ModelRequest{f.plannerRole, "plan", messages, tools, c, planningStage.progress}, done)
 		}, func(out Completion, e error) {
 			if e == nil {
 				var valid bool

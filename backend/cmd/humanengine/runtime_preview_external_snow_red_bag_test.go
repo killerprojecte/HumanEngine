@@ -34,30 +34,32 @@ func TestRuntimePreviewExternalSnowRedBag(t *testing.T) {
 		t.Fatalf("build actual runtime: %v %s", err, out)
 	}
 	for _, tc := range []struct {
-		name, transport, outcome, thank, exclusive string
-		supported, planReply, omitContext          bool
+		name, transport, outcome, thank, exclusive  string
+		supported, planReply, omitContext, priority bool
 	}{
-		{"http_supported_true", "http", "claimed", "", "", true, true, false},
-		{"websocket_supported_true", "websocket", "claimed", "", "", true, false, false},
-		{"http_supported_false", "http", "", "", "", false, false, false},
-		{"websocket_supported_false", "websocket", "", "", "", false, false, false},
-		{"http_claim_only_success", "http", "claimed", "yes", "", true, false, true},
-		{"http_claim_failed", "http", "failed", "yes", "", true, false, false},
-		{"websocket_claim_unconfirmed", "websocket", "not_confirmed", "yes", "", true, false, false},
-		{"websocket_claim_unknown", "websocket", "unknown", "yes", "", true, false, false},
-		{"http_claim_silent", "http", "claimed", "no", "", true, false, false},
-		{"http_exclusive_bot", "http", "claimed", "yes", "bot", true, false, false},
-		{"websocket_exclusive_other", "websocket", "", "", "other", true, false, false},
-		{"http_exclusive_malformed", "http", "", "", "malformed", true, false, false},
-		{"websocket_exclusive_missing", "websocket", "", "", "missing", true, false, false},
+		{"http_supported_true", "http", "claimed", "", "", true, true, false, false},
+		{"websocket_supported_true", "websocket", "claimed", "", "", true, false, false, false},
+		{"http_supported_false", "http", "", "", "", false, false, false, false},
+		{"websocket_supported_false", "websocket", "", "", "", false, false, false, false},
+		{"http_claim_only_success", "http", "claimed", "yes", "", true, false, true, false},
+		{"http_claim_failed", "http", "failed", "yes", "", true, false, false, false},
+		{"websocket_claim_unconfirmed", "websocket", "not_confirmed", "yes", "", true, false, false, false},
+		{"websocket_claim_unknown", "websocket", "unknown", "yes", "", true, false, false, false},
+		{"http_claim_silent", "http", "claimed", "no", "", true, false, false, false},
+		{"http_exclusive_bot", "http", "claimed", "yes", "bot", true, false, false, false},
+		{"websocket_exclusive_other", "websocket", "", "", "other", true, false, false, false},
+		{"http_exclusive_malformed", "http", "", "", "malformed", true, false, false, false},
+		{"websocket_exclusive_missing", "websocket", "", "", "missing", true, false, false, false},
+		{"http_priority_redbag", "http", "claimed", "yes", "", true, false, false, true},
+		{"websocket_priority_exclusive_other", "websocket", "", "", "other", true, false, false, true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			testExternalSnowRedBag(t, binary, tc.transport, tc.outcome, tc.thank, tc.exclusive, tc.supported, tc.planReply, tc.omitContext)
+			testExternalSnowRedBag(t, binary, tc.transport, tc.outcome, tc.thank, tc.exclusive, tc.supported, tc.planReply, tc.omitContext, tc.priority)
 		})
 	}
 }
 
-func testExternalSnowRedBag(t *testing.T, binary, transport, outcome, thank, exclusive string, supported, planReply, omitContext bool) {
+func testExternalSnowRedBag(t *testing.T, binary, transport, outcome, thank, exclusive string, supported, planReply, omitContext, priority bool) {
 	reply := outcome == "claimed" && thank != "no"
 	eligible := exclusive == "" || exclusive == "bot"
 	availableTool := supported && eligible
@@ -185,6 +187,7 @@ func testExternalSnowRedBag(t *testing.T, binary, transport, outcome, thank, exc
 	defer peer.Close()
 	model := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		var req struct {
+			Model    string
 			Messages []struct{ Role, Content string }
 			Tools    []struct{ Function struct{ Name string } }
 		}
@@ -227,6 +230,13 @@ func testExternalSnowRedBag(t *testing.T, binary, transport, outcome, thank, exc
 				}
 			}
 			return false
+		}
+		expectedModel := "redbag-fixture"
+		if priority && eligible && (offered("participation__decide") || offered("reply__plan")) {
+			expectedModel = "priority-fixture"
+		}
+		if req.Model != expectedModel {
+			t.Errorf("model routing got %s want %s", req.Model, expectedModel)
 		}
 		name := ""
 		var arguments any
@@ -371,6 +381,23 @@ func testExternalSnowRedBag(t *testing.T, binary, transport, outcome, thank, exc
 	sraw, _ := json.Marshal(settings)
 	commandRequest(t, addr, "PUT", "/api/settings", sraw, 200)
 	models := fmt.Sprintf(`{"providers":[{"id":"redbag","name":"Synthetic","protocol":"openai-chat","baseUrl":%q,"retryCount":0,"timeoutMs":5000}],"models":[{"id":"redbag","displayName":"Fixture","providerId":"redbag","apiModelName":"redbag-fixture","capabilities":["text","tools"]}],"routes":[{"role":"planner","orderedModelIds":["redbag"],"timeoutMs":7000},{"role":"replyer","orderedModelIds":["redbag"],"timeoutMs":7000}]}`, model.URL+"/v1")
+	if priority {
+		var config map[string]any
+		if err := json.Unmarshal([]byte(models), &config); err != nil {
+			t.Fatal(err)
+		}
+		config["models"] = append(config["models"].([]any), map[string]any{
+			"id": "priority", "displayName": "Fast fixture", "providerId": "redbag", "apiModelName": "priority-fixture", "capabilities": []string{"text", "tools"},
+		})
+		config["routes"] = append(config["routes"].([]any), map[string]any{
+			"role": "priority-planner", "orderedModelIds": []string{"priority"}, "timeoutMs": 7000,
+		})
+		raw, err := json.Marshal(config)
+		if err != nil {
+			t.Fatal(err)
+		}
+		models = string(raw)
+	}
 	commandRequest(t, addr, "PUT", "/api/models", []byte(models), 200)
 	listener, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
@@ -460,6 +487,27 @@ func testExternalSnowRedBag(t *testing.T, binary, transport, outcome, thank, exc
 	history := commandRequest(t, addr, "GET", scenePath+"/history?source=local", nil, 200)
 	if !bytes.Contains(history, []byte(wish)) || !bytes.Contains(history, []byte(`"type":"redbag"`)) || bytes.Contains(history, []byte("private-wallet-")) {
 		t.Fatalf("bad history: %s", history)
+	}
+	if priority {
+		var history struct {
+			Items []struct{ Role, APIModelName string }
+		}
+		raw := commandRequest(t, addr, "GET", "/api/model-calls?role=priority-planner", nil, 200)
+		if err := json.Unmarshal(raw, &history); err != nil {
+			t.Fatal(err)
+		}
+		want := 0
+		if eligible {
+			want = 2
+		}
+		if len(history.Items) != want {
+			t.Fatalf("priority model call history: got %d want %d, %s", len(history.Items), want, raw)
+		}
+		for _, call := range history.Items {
+			if call.Role != "priority-planner" || call.APIModelName != "priority-fixture" {
+				t.Fatalf("wrong priority call receipt: %+v", call)
+			}
+		}
 	}
 	if probes.Load() != wantProbes || claims.Load() != wantClaims || sends.Load() != wantSends || dialogues.Load() != wantSends || decisions.Load() != 1 || plans.Load() != 1 {
 		t.Fatalf("unexpected decision/plan/probe/claim/send/dialogue count: %d %d %d %d %d %d", decisions.Load(), plans.Load(), probes.Load(), claims.Load(), sends.Load(), dialogues.Load())

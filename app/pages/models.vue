@@ -235,7 +235,7 @@ const setPromptCacheMode = (value: unknown) => {
   else modelDraft.value.promptCacheMode = value
 }
 const embeddingPanel = ref<{ refresh: () => Promise<void> }>()
-const roles = ['planner', 'replyer', 'learning', 'vision', 'embedding'] as const
+const roles = ['planner', 'priority-planner', 'replyer', 'learning', 'vision', 'embedding'] as const
 const priceFields = [
   { field: 'inputUsdPerMillion', label: 'inputPrice' },
   { field: 'outputUsdPerMillion', label: 'outputPrice' },
@@ -256,6 +256,7 @@ const capabilityKeys: Record<Capability, string> = {
 }
 const roleKeys: Record<Route['role'], string> = {
   planner: 'mcRolePlanner',
+  'priority-planner': 'mcRolePriorityPlanner',
   thinker: 'mcRoleReplyer',
   replyer: 'mcRoleReplyer',
   learning: 'mcRoleLearning',

@@ -6,7 +6,7 @@
     "src/budget/contracts.ts": "30043fabe498cf2c08c6dc27f34d51d82a7327003784485cbd9d94dea0db372d",
     "src/model-cost.ts": "f015bf12dd2d66bf73655a083e4d12c9cdd7d1d260e4585df4304c349b121d8e",
     "src/budget/external-cost/service.ts": "efa11c0049f6923491f29dbc44d8aa14b63989c193aff69ca2ff82f78f912bd4",
-    "src/budget/native-attempt.ts": "71116e0b652c057ed46aa53466b5942dbb3b769e659b2ec2b9a47bbd3c1d067f",
+    "src/budget/native-attempt.ts": "9b17de6e4c5f8d910dae8015a965be32e0b3434a892b0164799c7808d7461502",
     "src/budget/errors.ts": "327292e444f7b4347f27da14ea30980e090d68c6f2905cda3df3225bf14fecbd",
     "src/scheduler.ts": "3340a98e5545c146a2332dc335931efeb8c577806d08cb2d05f1c92d30b52d36"
   },

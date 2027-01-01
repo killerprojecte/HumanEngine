@@ -1,6 +1,7 @@
 /** Persisted legacy role IDs remain accepted; new routing and observations use Replyer. */
 export const MODEL_ROLE_INPUTS = [
   'planner',
+  'priority-planner',
   'replyer',
   'thinker',
   'learning',

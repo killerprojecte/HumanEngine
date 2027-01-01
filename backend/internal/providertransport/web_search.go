@@ -24,8 +24,12 @@ type WebSearchResult struct {
 
 // PlannerWebSearch binds the first supported candidate in the pinned Planner
 // route. It does not probe providers or change ordinary completion routing.
-func (m *NativeModels) PlannerWebSearch() func(context.Context, string) (WebSearchResult, error) {
-	rows, _ := m.Policy.Select(modelservice.Request{Role: "planner", ToolNames: []string{"reply.plan"}})
+func (m *NativeModels) PlannerWebSearch(role ...string) func(context.Context, string) (WebSearchResult, error) {
+	selected := "planner"
+	if len(role) > 0 && modelservice.IsPlannerRole(role[0]) {
+		selected = role[0]
+	}
+	rows, _ := m.Policy.Select(modelservice.Request{Role: selected, ToolNames: []string{"reply.plan"}})
 	for _, row := range rows {
 		c := row.Candidate
 		if c == nil || !modelservice.IsBuiltin(c.Provider.Protocol) {

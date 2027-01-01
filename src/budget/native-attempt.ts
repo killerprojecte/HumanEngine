@@ -152,7 +152,7 @@ export class NativeBudgetGate {
     const scope = requestContext.getStore() ?? { id: randomUUID(), attempt: 0 }
     const active = context.getStore()
     const priority = currentBudgetPriority(
-      ['planner', 'replyer', 'vision'].includes(descriptor.role) ? 0 : 1,
+      ['planner', 'priority-planner', 'replyer', 'vision'].includes(descriptor.role) ? 0 : 1,
     )
     const priorityLane: BudgetLane =
       priority === 0 ? 'foreground' : priority === 1 ? 'realtime' : 'maintenance'

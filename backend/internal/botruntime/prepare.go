@@ -86,7 +86,12 @@ func (r *Runtime) prepareTurn(t *turn, f *turnFrame, issues *int) error {
 	}
 	window := cfg.Window
 	window.Enabled = cfg.PromptContextWindowEnabled
-	participationKey, _ := jsjson.Stringify([]any{c.Mode, c.Scene.ID, t.topic.id, "participation"})
+	plannerRole := r.plannerRole(t, candidates)
+	participationScope := "participation"
+	if plannerRole != "planner" {
+		participationScope = plannerRole + ":participation"
+	}
+	participationKey, _ := jsjson.Stringify([]any{c.Mode, c.Scene.ID, t.topic.id, participationScope})
 	recent, compacted, err := r.selectWindow(participationKey, candidates, window, authority, nil, cfg.CacheEnabled && window.Enabled)
 	if err != nil {
 		return err
@@ -227,6 +232,7 @@ func (r *Runtime) prepareTurn(t *turn, f *turnFrame, issues *int) error {
 	f.admitted = admitted
 	f.window = window
 	f.participationKey = participationKey
+	f.plannerRole = plannerRole
 	f.recent, f.participationCompacted = recent, compacted
 	f.manualContext = manualContext
 	f.projection = projection

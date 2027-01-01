@@ -83,8 +83,14 @@ const lastFetched = ref(''),
   diagnosticError = ref(''),
   deliveryError = ref('')
 const roleLabel = (role: string) =>
-  ['planner', 'replyer', 'thinker', 'learning', 'vision', 'embedding'].includes(role)
-    ? t('mcRole' + role[0]!.toUpperCase() + role.slice(1))
+  ['planner', 'priority-planner', 'replyer', 'thinker', 'learning', 'vision', 'embedding'].includes(
+    role,
+  )
+    ? t(
+        role === 'priority-planner'
+          ? 'mcRolePriorityPlanner'
+          : 'mcRole' + role[0]!.toUpperCase() + role.slice(1),
+      )
     : role
 const logs = shallowRef<Log[]>([]),
   diagnostics = shallowRef<Diagnostic[]>([])

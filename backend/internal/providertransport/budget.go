@@ -198,7 +198,7 @@ func (g *NativeGate) prepare(ctx context.Context, d Descriptor, body map[string]
 	number := scope.attempt
 	scope.mu.Unlock()
 	basePriority := float64(1)
-	if d.Role == "planner" || d.Role == "replyer" || d.Role == "vision" {
+	if d.Role == "planner" || d.Role == "priority-planner" || d.Role == "replyer" || d.Role == "vision" {
 		basePriority = 0
 	}
 	active, hasActive := ctx.Value(laneKey{}).(laneContext)

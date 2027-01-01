@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
-	"path/filepath"
 	"testing"
 
 	"github.com/killerprojecte/HumanEngine/backend/internal/installation"
@@ -20,17 +19,12 @@ import (
 
 func TestV2ObservabilityTurnInspectorAndEntityResolverHTTP(t *testing.T) {
 	ctx := context.Background()
-	dir := t.TempDir()
-	inst, err := installation.Open(ctx, installation.Options{
-		Database:           filepath.Join(dir, "humanengine.sqlite"),
-		AuthorityDirectory: filepath.Join(dir, "authority"),
-	})
-	if err != nil {
+	_, db, authority, _, _ := configurationFixture(t)
+	if err := installation.InitializeStoreSchema(ctx, db); err != nil {
 		t.Fatal(err)
 	}
-	defer inst.Close()
 
-	_, err = inst.DB.ExecContext(ctx, `
+	_, err := db.ExecContext(ctx, `
 		INSERT INTO scenes(id, value) VALUES('scene-alpha', '{"id":"scene-alpha","name":"研发讨论群","kind":"group","adapterId":"snowluma","platformSceneId":"9001"}');
 		INSERT INTO scene_member_profiles(scene_id, person_id, platform_user_id, display_name, avatar_url, raw_json, updated_at)
 		VALUES('scene-alpha', 'ob:u:alice', '10086', 'Alice', '', '{}', '2026-12-30T00:00:00.000Z');
@@ -39,20 +33,20 @@ func TestV2ObservabilityTurnInspectorAndEntityResolverHTTP(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	events, err := observabilitystore.Open(ctx, inst.DB)
+	events, err := observabilitystore.Open(ctx, db)
 	if err != nil {
 		t.Fatal(err)
 	}
-	relations, err := messagerelations.Open(ctx, inst.DB)
+	relations, err := messagerelations.Open(ctx, db)
 	if err != nil {
 		t.Fatal(err)
 	}
-	traces, err := replytrace.Open(ctx, inst.DB)
+	traces, err := replytrace.Open(ctx, db)
 	if err != nil {
 		t.Fatal(err)
 	}
-	calls := modelcalls.New(inst.DB)
-	social, err := socialstate.NewStore(inst.DB, inst.Authority, nil)
+	calls := modelcalls.New(db)
+	social, err := socialstate.NewStore(db, authority, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -78,7 +72,7 @@ func TestV2ObservabilityTurnInspectorAndEntityResolverHTTP(t *testing.T) {
 	events.Enqueue(observability.Event{Level: "info", Module: "runtime", Code: "runtime.turn.completed", SceneID: "scene-alpha", TurnID: "turn-77", Stage: "turn", Message: "Turn completed"})
 	_ = events.CloseAndWait(ctx)
 
-	srv, err := New(inst.DB, inst.Authority, "secret-token", nil)
+	srv, err := New(db, authority, "secret-token", nil)
 	if err != nil {
 		t.Fatal(err)
 	}

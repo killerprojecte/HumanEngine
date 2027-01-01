@@ -2,33 +2,72 @@ package socialstate
 
 import (
 	"context"
+	"database/sql"
+	"encoding/json"
 	"errors"
 	"math"
+	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"testing"
 	"time"
 
 	"github.com/killerprojecte/HumanEngine/backend/internal/installation"
+	"github.com/killerprojecte/HumanEngine/backend/internal/recovery"
+	_ "github.com/mattn/go-sqlite3"
 )
 
 func openTestSocialStore(t *testing.T) (*Store, func()) {
 	t.Helper()
 	dir := t.TempDir()
 	ctx := context.Background()
-	inst, err := installation.Open(ctx, installation.Options{
-		Database:           filepath.Join(dir, "humanengine.sqlite"),
-		AuthorityDirectory: filepath.Join(dir, "authority"),
-	})
+	authorityPath := filepath.Join(dir, "authority")
+	if err := os.Mkdir(authorityPath, 0700); err != nil {
+		t.Fatal(err)
+	}
+	ledger, err := sql.Open("sqlite3", filepath.Join(authorityPath, "authority.sqlite"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	st, err := NewStore(inst.DB, inst.Authority, nil)
+	_, err = ledger.Exec(`CREATE TABLE identity(id TEXT PRIMARY KEY,format INTEGER NOT NULL);INSERT INTO identity VALUES('12345678-1234-4123-8123-123456789012',1);CREATE TABLE revocations(sequence INTEGER PRIMARY KEY,previous_hash TEXT NOT NULL,payload TEXT NOT NULL,hash TEXT NOT NULL)`)
+	_ = ledger.Close()
 	if err != nil {
-		_ = inst.Close()
 		t.Fatal(err)
 	}
-	return st, func() { _ = inst.Close() }
+	db, err := sql.Open("sqlite3", filepath.Join(dir, "humanengine.sqlite")+"?_busy_timeout=5000")
+	if err != nil {
+		t.Fatal(err)
+	}
+	db.SetMaxOpenConns(1)
+	if _, err = db.Exec(`PRAGMA journal_mode=WAL;CREATE TABLE recovery_gate(id INTEGER PRIMARY KEY,value TEXT NOT NULL);CREATE TABLE config(key TEXT PRIMARY KEY,value TEXT NOT NULL)`); err != nil {
+		_ = db.Close()
+		t.Fatal(err)
+	}
+	gate, _ := json.Marshal(recovery.Gate{Head: recovery.Head{InstanceID: "12345678-1234-4123-8123-123456789012", Hash: strings.Repeat("0", 64)}, Authority: authorityPath, MinimumReader: 1, State: "ready"})
+	if _, err = db.Exec("INSERT INTO recovery_gate VALUES(1,?)", string(gate)); err != nil {
+		_ = db.Close()
+		t.Fatal(err)
+	}
+	if err := installation.InitializeStoreSchema(ctx, db); err != nil {
+		_ = db.Close()
+		t.Fatal(err)
+	}
+	authority, err := recovery.OpenWriter(ctx, authorityPath)
+	if err != nil {
+		_ = db.Close()
+		t.Fatal(err)
+	}
+	st, err := NewStore(db, authority, nil)
+	if err != nil {
+		_ = authority.Close()
+		_ = db.Close()
+		t.Fatal(err)
+	}
+	return st, func() {
+		_ = authority.Close()
+		_ = db.Close()
+	}
 }
 
 func TestSocialStateRelationalTablesConcurrencyNaNAndRecallScrub(t *testing.T) {

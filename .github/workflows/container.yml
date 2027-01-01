@@ -100,3 +100,22 @@ jobs:
           docker pull "$digest"
           test "$(docker image inspect "$digest" --format '{{.Id}}')" = "$expected"
           echo "digest=$digest" >> "$GITHUB_OUTPUT"
+      - name: Promote verified image to latest
+        if: steps.release.outputs.publish == 'true'
+        env:
+          REVISION: ${{ steps.image.outputs.revision }}
+          IMAGE_TAG: ${{ steps.image.outputs.tag }}
+          IMAGE_DIGEST: ${{ steps.publish.outputs.digest }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          master="$(git ls-remote --exit-code origin refs/heads/master | cut -f1)"
+          if [ "$master" != "$REVISION" ]; then
+            echo "::notice::Newer master revision exists; keeping $REVISION on its immutable tag only."
+            exit 0
+          fi
+          latest="${IMAGE_TAG%:*}:latest"
+          expected="$(docker image inspect "$IMAGE_DIGEST" --format '{{.Id}}')"
+          docker buildx imagetools create --prefer-index=false --tag "$latest" "$IMAGE_DIGEST"
+          docker pull "$latest"
+          test "$(docker image inspect "$latest" --format '{{.Id}}')" = "$expected"

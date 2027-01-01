@@ -13,6 +13,7 @@ import (
 	"github.com/killerprojecte/HumanEngine/backend/internal/modelcalls"
 	"github.com/killerprojecte/HumanEngine/backend/internal/observability"
 	"github.com/killerprojecte/HumanEngine/backend/internal/observabilitystore"
+	"github.com/killerprojecte/HumanEngine/backend/internal/recovery"
 	"github.com/killerprojecte/HumanEngine/backend/internal/replytrace"
 	"github.com/killerprojecte/HumanEngine/backend/internal/socialstate"
 )
@@ -79,7 +80,12 @@ func TestV2ObservabilityTurnInspectorAndEntityResolverHTTP(t *testing.T) {
 	if err = srv.WithReplyTraces(traces); err != nil {
 		t.Fatal(err)
 	}
-	if err = srv.WithModelCalls(calls, nil); err != nil {
+	publisher, err := recovery.NewReadPublisher(ctx, db, authority)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = publisher.CloseAndWait(context.Background()) })
+	if err = srv.WithModelCalls(calls, publisher); err != nil {
 		t.Fatal(err)
 	}
 	if err = srv.WithSocialState(social); err != nil {

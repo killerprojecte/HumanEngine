@@ -35,7 +35,11 @@ func openTestSocialStore(t *testing.T) (*Store, func()) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	db, err := sql.Open("sqlite3", filepath.Join(dir, "humanengine.sqlite")+"?_busy_timeout=5000")
+	dataDir := filepath.Join(dir, "data")
+	if err = os.Mkdir(dataDir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	db, err := sql.Open("sqlite3", filepath.Join(dataDir, "humanengine.sqlite")+"?_busy_timeout=5000")
 	if err != nil {
 		t.Fatal(err)
 	}

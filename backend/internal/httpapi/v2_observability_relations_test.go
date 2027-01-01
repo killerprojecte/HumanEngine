@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"testing"
+	"time"
 
 	"github.com/killerprojecte/HumanEngine/backend/internal/installation"
 	"github.com/killerprojecte/HumanEngine/backend/internal/messagerelations"
@@ -52,24 +53,33 @@ func TestV2ObservabilityTurnInspectorAndEntityResolverHTTP(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	_ = relations.RecordInbound(ctx, messagerelations.Row{SceneID: "scene-alpha", MessageID: "msg-in-1", SenderID: "ob:u:alice", SentAtMS: 1700000000000})
-	_ = relations.BindTurnAndDeliveries(ctx, "scene-alpha", "turn-77", []string{"msg-in-1"}, []messagerelations.DeliveryBinding{{MessageID: "msg-out-1", SentAtMS: 1700000001000}})
-	_ = traces.Record(ctx, replytrace.Trace{
+	nowMS := time.Now().UnixMilli()
+	if err = relations.RecordInbound(ctx, messagerelations.Row{SceneID: "scene-alpha", MessageID: "msg-in-1", SenderID: "ob:u:alice", SentAtMS: nowMS - 1000}); err != nil {
+		t.Fatal(err)
+	}
+	if err = relations.BindTurnAndDeliveries(ctx, "scene-alpha", "turn-77", []string{"msg-in-1"}, []messagerelations.DeliveryBinding{{MessageID: "msg-out-1", SentAtMS: nowMS}}); err != nil {
+		t.Fatal(err)
+	}
+	if err = traces.Record(ctx, replytrace.Trace{
 		SceneID:    "scene-alpha",
 		TurnID:     "turn-77",
 		Status:     "replied",
 		Reason:     "direct_reply",
 		TargetIDs:  []string{"msg-in-1"},
 		Steps:      []replytrace.Step{{Stage: "replyer", Status: "completed", ModelID: "gpt-test", DurationMS: 420}},
-		Deliveries: []replytrace.Delivery{{MessageID: "msg-out-1", SentAtMS: 1700000001000}},
-	})
+		Deliveries: []replytrace.Delivery{{MessageID: "msg-out-1", SentAtMS: nowMS}},
+	}); err != nil {
+		t.Fatal(err)
+	}
 	inTok, outTok := 120.0, 45.0
-	_ = calls.Record(ctx, modelcalls.Observation{
-		At: "2026-12-30T00:00:01.000Z", ModelID: "gpt-test", ProviderID: "openai", APIModel: "gpt-4o",
+	if err = calls.Record(ctx, modelcalls.Observation{
+		At: time.Now().UTC().Format(time.RFC3339Nano), ModelID: "gpt-test", ProviderID: "openai", APIModel: "gpt-4o",
 		Role: "replyer", Event: "model.completed", Attempt: 1, DurationMS: 420, TransportMode: "stream",
 		Usage: &modelcalls.Usage{Known: true, Input: &inTok, Output: &outTok},
 		SceneID: "scene-alpha", TurnID: "turn-77", Stage: "replyer",
-	})
+	}); err != nil {
+		t.Fatal(err)
+	}
 	events.Enqueue(observability.Event{Level: "info", Module: "runtime", Code: "runtime.turn.completed", SceneID: "scene-alpha", TurnID: "turn-77", Stage: "turn", Message: "Turn completed"})
 	_ = events.CloseAndWait(ctx)
 

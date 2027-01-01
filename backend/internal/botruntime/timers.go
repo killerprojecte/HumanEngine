@@ -44,7 +44,11 @@ func (r *Runtime) scheduleLocked(s *sceneState, id string) {
 		return
 	}
 	due, _ := r.automaticDueLocked(s, a)
-	due = math.Max(at, due)
+	if s.urgentTopics[id] && !math.IsInf(due, 0) {
+		due = r.services.Clock.Now()
+	} else {
+		due = math.Max(at, due)
+	}
 	if math.IsInf(due, 0) {
 		return
 	}
@@ -79,14 +83,27 @@ func (r *Runtime) wake(s *sceneState, id string, ticket *timerTicket) {
 		s.mu.Unlock()
 		return
 	}
+	urgent := s.urgentTopics[id]
 	due, kind := r.automaticDueLocked(s, a)
+	if urgent && !math.IsInf(due, 0) {
+		due = r.services.Clock.Now()
+	}
 	if due > r.services.Clock.Now() {
 		r.scheduleLocked(s, id)
 		r.publishLocked(s)
 		s.mu.Unlock()
 		return
 	}
-	wake := a.TakeReady()
+	var wake *turnwait.Wake
+	if urgent {
+		wake = a.TakeUrgentReady()
+		if wake != nil {
+			delete(s.urgentTopics, id)
+		}
+	}
+	if wake == nil {
+		wake = a.TakeReady()
+	}
 	if wake == nil {
 		r.scheduleLocked(s, id)
 		r.publishLocked(s)

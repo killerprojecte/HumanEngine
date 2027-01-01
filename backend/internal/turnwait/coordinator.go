@@ -242,6 +242,28 @@ func (c *Coordinator) TakeReady() *Wake {
 	return wake
 }
 
+// TakeUrgentReady immediately claims pending events without waiting for quiet/max-wait deadlines.
+func (c *Coordinator) TakeUrgentReady() *Wake {
+	if c.active != nil || len(c.pending) == 0 {
+		return nil
+	}
+	meaningful := false
+	for _, event := range c.pending {
+		meaningful = meaningful || event.Meaningful || event.Addressed
+	}
+	wake := &Wake{Kind: "run", Generation: c.generation, EventIDs: append([]string{}, c.pendingOrder...), Reason: "urgent"}
+	if !meaningful {
+		wake.Kind, wake.Reason = "skip", "no_new_signal"
+	}
+	clear(c.pending)
+	c.pendingOrder = nil
+	c.waiting = nil
+	if wake.Kind == "run" {
+		c.active = wake
+	}
+	return wake
+}
+
 // Finish releases only this attempt; consumed events are never requeued.
 func (c *Coordinator) Finish(wake *Wake, result Result) bool {
 	if wake == nil || c.active != wake {

@@ -325,6 +325,7 @@ type sceneState struct {
 	timers                    map[string]*timerTicket
 	queue                     topicroute.OrderedMap[string, struct{}]
 	pending                   map[string]bool
+	urgentTopics              map[string]bool
 	recalled                  map[string]bool
 	lastTouched               float64
 	lastAutomatic             map[string]float64

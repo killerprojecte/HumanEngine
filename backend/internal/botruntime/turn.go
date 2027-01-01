@@ -40,6 +40,7 @@ type turnFrame struct {
 	replyerStableRows                        *int
 	participationCompacted, plannerCompacted olderContext
 	providerWebEvidence                      bool
+	fastRedBag                               bool
 	redBagClaimed                            bool
 	skipPlan                                 bool
 	preActionReceipts                        []*Object

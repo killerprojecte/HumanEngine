@@ -188,9 +188,21 @@ func (r *Runtime) routeLocked(s *sceneState, m *Object, schedule, can bool) (str
 	return r.queueRoutedTopicLocked(s, t, m, addressed, can)
 }
 
+func isIncomingClaimableRedBag(m *Object) bool {
+	if m == nil || get(m, "origin") != "live" || get(m, "status") != "available" || get(m, "senderId") == "bot" {
+		return false
+	}
+	for _, part := range array(get(m, "parts")) {
+		if get(part, "type") == "redbag" {
+			return get(part, "claimable") != false
+		}
+	}
+	return false
+}
+
 func (r *Runtime) bookkeepTopicLocked(s *sceneState, t *topic, m *Object) bool {
 	cfg := r.config()
-	addressed := false
+	addressed := s.scene.Kind != "simulation" && isIncomingClaimableRedBag(m)
 	for _, p := range array(get(m, "parts")) {
 		if get(p, "type") == "mention" && get(p, "userId") == "bot" {
 			addressed = true
@@ -241,6 +253,12 @@ func (r *Runtime) queueRoutedTopicLocked(s *sceneState, t *topic, m *Object, add
 		return t.id, nil
 	}
 	s.queue.Set(t.id, struct{}{})
+	if s.scene.Kind != "simulation" && isIncomingClaimableRedBag(m) {
+		if s.urgentTopics == nil {
+			s.urgentTopics = map[string]bool{}
+		}
+		s.urgentTopics[t.id] = true
+	}
 	if s.tasks[t.id] != nil {
 		s.pending[t.id] = true
 	}

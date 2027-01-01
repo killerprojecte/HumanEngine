@@ -178,8 +178,9 @@ func (r *Runtime) prepareTurn(t *turn, f *turnFrame, issues *int) error {
 		priority = append(priority, idOf(recent[i]))
 	}
 	c.ImagePriorityIDs = unique(priority)
+	fastRedBag := c.Mode == "real" && r.isUrgentRedBagWake(t, recent)
 	images := recent[:len(recent):len(recent)]
-	if c.Mode == "real" && len(missingQuotes) > 0 {
+	if !fastRedBag && c.Mode == "real" && len(missingQuotes) > 0 {
 		output, e := r.readWithRequestedTracking(t, c.root, "messages.get", obj("ids", stringArray(missingQuotes)), false)
 		if e != nil {
 			return e
@@ -191,10 +192,12 @@ func (r *Runtime) prepareTurn(t *turn, f *turnFrame, issues *int) error {
 		}
 	}
 	hasImages := false
-	for _, m := range images {
-		for _, p := range array(get(m, "parts")) {
-			media := str(get(p, "mediaType"))
-			hasImages = hasImages || get(p, "type") == "media" && (media == "image" || strings.HasPrefix(strings.ToLower(media), "image/"))
+	if !fastRedBag {
+		for _, m := range images {
+			for _, p := range array(get(m, "parts")) {
+				media := str(get(p, "mediaType"))
+				hasImages = hasImages || get(p, "type") == "media" && (media == "image" || strings.HasPrefix(strings.ToLower(media), "image/"))
+			}
 		}
 	}
 	if hasImages {
@@ -238,6 +241,7 @@ func (r *Runtime) prepareTurn(t *turn, f *turnFrame, issues *int) error {
 	f.projection = projection
 	f.imageContext = imageContext
 	f.quoteCandidates = images
+	f.fastRedBag = fastRedBag
 	f.learned = learned
 	f.extensionDependencies = extensionDependencies
 	f.proceed = true

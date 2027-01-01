@@ -225,7 +225,7 @@ func (r *Runtime) decisionMessages(t *turn, p *replyplan.ContextProjection, rece
 			continue
 		}
 		for _, part := range array(get(m, "parts")) {
-			if get(part, "type") == "redbag" {
+			if get(part, "type") == "redbag" && get(part, "claimable") != false {
 				hasIncomingRedBag = true
 				break
 			}
@@ -237,7 +237,7 @@ func (r *Runtime) decisionMessages(t *turn, p *replyplan.ContextProjection, rece
 	if hasIncomingRedBag {
 		for _, e := range r.exts() {
 			if toolNamed(extensionTools(e, t.context), "redbag.claim") != nil {
-				instructions += "\nA real incoming redbag part can be considered for redbag.claim during planning. If you want to consider claiming it, choose reply to proceed to the plan; the plan may select noReply to claim first and proceed to Replyer for thanks only if the claim succeeds."
+				instructions += "\nA real incoming redbag part can be considered for redbag.claim during planning. Never claim exclusive red bags with claimable=false; recipientIds identify the intended recipients. If you want to consider claiming it, choose reply to proceed to the plan; the plan may select noReply to claim first and proceed to Replyer for thanks only if the claim succeeds."
 				break
 			}
 		}

@@ -309,7 +309,12 @@ export class ReplyGrounding {
         z.union([
           PartSchema,
           z.object({ type: z.literal('unsupported'), description: z.string() }),
-          z.object({ type: z.literal('redbag'), description: z.string() }),
+          z.object({
+            type: z.literal('redbag'),
+            description: z.string(),
+            recipientIds: z.array(z.string()).optional(),
+            claimable: z.boolean().optional(),
+          }),
         ]),
       ),
     })

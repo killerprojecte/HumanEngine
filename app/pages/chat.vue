@@ -82,7 +82,9 @@ const messagePreview = (message?: Message) =>
               : part.type === 'mention'
                 ? t('cwMention')
                 : part.type === 'redbag'
-                  ? '🧧 ' + (part.description ?? '')
+                  ? '🧧 ' +
+                    (part.recipientIds !== undefined ? t('cwExclusiveRedbag') + ' · ' : '') +
+                    (part.description ?? '')
                   : t('media'),
           )
           .join(' ')
@@ -881,7 +883,17 @@ onBeforeUnmount(() => {
                           :media-url="part.mediaUrl"
                           :media-kind="part.mediaKind"
                         /><span v-else-if="part.type === 'redbag'" class="break-words"
-                          >🧧 {{ part.description }}</span
+                          >🧧 {{ part.description }}
+                          <span v-if="part.recipientIds !== undefined" class="text-muted text-xs">
+                            {{ t('cwExclusiveRedbag') }} ·
+                            {{
+                              part.recipientIds.length
+                                ? part.recipientIds
+                                    .map((id) => (id === 'bot' ? t('cfBot') : mentionName(id)))
+                                    .join('、')
+                                : t('cwUnknownMember')
+                            }}
+                          </span> </span
                         ><span v-else class="text-muted break-words"
                           >[{{ t(mediaLabelKey(part)) }}]</span
                         ></template

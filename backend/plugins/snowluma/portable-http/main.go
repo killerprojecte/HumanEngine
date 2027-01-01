@@ -183,7 +183,23 @@ func normalizedMessage(adapter, account string, event *jsjson.Object, origin, me
 	for i, value := range parts {
 		part := obj(value)
 		switch str(part, "type") {
-		case "text", "unsupported", "redbag":
+		case "text", "unsupported":
+			continue
+		case "redbag":
+			if field, ok := part.Get("recipientIds"); ok {
+				recipients, _ := field.([]any)
+				platforms := []any{}
+				for _, recipient := range recipients {
+					platform, err := snow.PlatformUser(adapter, account, recipient)
+					if err != nil {
+						return nil
+					}
+					platforms = append(platforms, platform)
+				}
+				part.Delete("recipientIds")
+				part.Delete("claimable")
+				_ = part.Set("platformRecipientIds", platforms)
+			}
 			continue
 		case "mention":
 			target, err := snow.PlatformUser(adapter, account, get(part, "userId"))

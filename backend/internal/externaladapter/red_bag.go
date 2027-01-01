@@ -14,7 +14,7 @@ import (
 
 const redBagTool = "redbag.claim"
 
-var redBagDefinition, _ = jsjson.Parse(`{"name":"redbag.claim","effect":"action","description":"Attempt to claim a real incoming red bag from the current conversation. Use its message ID from a redbag message part. Never invent IDs, modify wallet agreements, claim your own packet or claim the same packet twice. A claim is confirmed only by a claimed receipt; amountFen is in fen. A confirmed claim triggers a natural thank-you through Replyer by default; set replyOnSuccess to false only for an intentionally silent claim. An unsuccessful claim alone does not send a chat message.","inputSchema":{"type":"object","properties":{"messageId":{"type":"string","minLength":1},"replyOnSuccess":{"type":"boolean","default":true,"description":"Whether to thank the sender after confirmed receipt. Defaults to true; false means intentionally silent."}},"required":["messageId"],"additionalProperties":false}}`)
+var redBagDefinition, _ = jsjson.Parse(`{"name":"redbag.claim","effect":"action","description":"Attempt to claim a real incoming red bag from the current conversation. Use its message ID from a redbag message part. Never invent IDs, modify wallet agreements, claim your own packet, claim an exclusive packet for another recipient, or claim the same packet twice. A claim is confirmed only by a claimed receipt; amountFen is in fen. A confirmed claim triggers a natural thank-you through Replyer by default; set replyOnSuccess to false only for an intentionally silent claim. An unsuccessful claim alone does not send a chat message.","inputSchema":{"type":"object","properties":{"messageId":{"type":"string","minLength":1},"replyOnSuccess":{"type":"boolean","default":true,"description":"Whether to thank the sender after confirmed receipt. Defaults to true; false means intentionally silent."}},"required":["messageId"],"additionalProperties":false}}`)
 
 type redBagSession struct {
 	mu                 sync.Mutex
@@ -62,16 +62,28 @@ func (b *redBagSession) remember(row *jsjson.Object) {
 	b.scenes[text(row, "sceneId")] = true
 }
 
-func hasRedBag(row *jsjson.Object) bool {
+func hasClaimableRedBag(row *jsjson.Object) bool {
 	raw, _ := row.Get("parts")
 	parts, _ := raw.([]any)
 	for _, raw := range parts {
 		p, _ := raw.(*jsjson.Object)
 		if p != nil && text(p, "type") == "redbag" {
-			return true
+			// LumaQwQ resolves message_id to the first wallet element.
+			return getRedBagClaimable(p)
 		}
 	}
 	return false
+}
+
+// If recipient IDs are present this is an exclusive red bag. Only the host
+// computes claimable from its account identity; malformed or unknown lists
+// are not eligible. Ordinary legacy red bags have neither field.
+func getRedBagClaimable(part *jsjson.Object) bool {
+	if _, exclusive := part.Get("recipientIds"); exclusive {
+		value, _ := part.Get("claimable")
+		return value == true
+	}
+	return true
 }
 
 func redBagObject(fields ...jsjson.Member) *jsjson.Object {
@@ -216,7 +228,7 @@ func (s *httpSession) claimRedBag(ctx context.Context, turn *botruntime.TurnCont
 	// claimed, not an arbitrary model-created ID or a remote history record.
 	receivedAt := ""
 	for _, row := range turn.Sources() {
-		if text(row, "id") == id && text(row, "sceneId") == turn.Scene.ID && text(row, "status") == "available" && text(row, "origin") == "live" && text(row, "senderId") != "bot" && hasRedBag(row) {
+		if text(row, "id") == id && text(row, "sceneId") == turn.Scene.ID && text(row, "status") == "available" && text(row, "origin") == "live" && text(row, "senderId") != "bot" && hasClaimableRedBag(row) {
 			receivedAt = text(row, "receivedAt")
 			break
 		}

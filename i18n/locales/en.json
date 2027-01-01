@@ -946,6 +946,7 @@
   "cwPlatformAccount": "Platform account",
   "cwInternalIdentity": "Internal identifier",
   "cwOriginalUnavailable": "Original message unavailable",
+  "cwExclusiveRedbag": "Exclusive red bag",
   "cwMention": "Mentioned member",
   "cwUnread": "{count} unread messages",
   "mcProviderRetries": "Extra retries",

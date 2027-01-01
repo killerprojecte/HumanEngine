@@ -946,6 +946,7 @@
   "cwPlatformAccount": "平台账号",
   "cwInternalIdentity": "系统内部标识",
   "cwOriginalUnavailable": "原消息暂不可用",
+  "cwExclusiveRedbag": "专属红包",
   "cwMention": "提及成员",
   "cwUnread": "{count} 条未读消息",
   "mcProviderRetries": "额外重试次数",

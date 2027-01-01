@@ -335,7 +335,24 @@ func Normalize(adapter, account string, event *jsjson.Object, origin, receivedAt
 			if wishing == "" {
 				wishing = "QQ red bag"
 			}
-			parts = append(parts, makeObject("type", "redbag", "description", wishing))
+			part := makeObject("type", "redbag", "description", wishing)
+			if recipients, exclusive := redBagRecipients(data); exclusive {
+				scoped := []any{}
+				claimable := false
+				for _, platform := range recipients {
+					target, err := sourceUserID(adapter, account, platform)
+					if err != nil {
+						return nil, nil, err
+					}
+					if platform == account {
+						claimable = true
+					}
+					scoped = append(scoped, target)
+				}
+				_ = part.Set("recipientIds", scoped)
+				_ = part.Set("claimable", claimable)
+			}
+			parts = append(parts, part)
 		case sameString(segmentType, "face"):
 			part, err := facePart(data)
 			if err != nil {
@@ -518,4 +535,40 @@ func facePart(data *jsjson.Object) (*jsjson.Object, error) {
 		return nil, err
 	}
 	return makeObject("type", "unsupported", "description", "Native QQ face metadata (untrusted): "+text), nil
+}
+
+// LumaQwQ sends grap_uin as a list in array messages and JSON text in CQ.
+// A present but malformed list, or the documented exclusive channel/type
+// without recipients, must remain visible without becoming claimable.
+func redBagRecipients(data *jsjson.Object) ([]string, bool) {
+	raw := first(property(data, "grap_uin"), property(data, "grapUin"))
+	channel, _ := RawID(first(property(data, "red_channel"), property(data, "redChannel")))
+	kind, _ := RawID(first(property(data, "msg_type"), property(data, "msgType")))
+	if nullish(raw) {
+		return nil, channel == "1024" && kind == "8"
+	}
+	if encoded, ok := raw.(string); ok {
+		parsed, err := jsjson.Parse(encoded)
+		if err != nil {
+			return nil, true
+		}
+		raw = parsed
+	}
+	items, ok := raw.([]any)
+	if !ok {
+		return nil, true
+	}
+	ids := []string{}
+	seen := map[string]bool{}
+	for _, item := range items {
+		id, valid := RawID(item)
+		if !valid || id == "0" || strings.IndexFunc(id, func(r rune) bool { return r < '0' || r > '9' }) >= 0 {
+			return nil, true
+		}
+		if !seen[id] {
+			seen[id] = true
+			ids = append(ids, id)
+		}
+	}
+	return ids, true
 }

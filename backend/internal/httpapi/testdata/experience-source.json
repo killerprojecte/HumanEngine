@@ -221,7 +221,7 @@
   "sourceHashes": {
     "src/memory/interfaces/experience-routes.ts": "5c796b730e792fae97520750186d6a759c9f551e15b4bf918fad8e18d797e8f5",
     "src/api.ts": "98d51191f3508cf32c29098a641891d1a55772c3b93a9e6edcf676f86f933321",
-    "src/admin.ts": "7b7a66d1e27fce213739af306b562194b5de6c6e7af738a269d977fb84375ad9",
+    "src/admin.ts": "1084e942935062ee7bc8bc5e5dac40a5c12cd6ac33d3b6d6c9248fe62c53d88a",
     "src/plugins/builtin/snowluma/profiles.ts": "fa7cf412cf64b67dc88d92c1b87fb097dc8f598ba70b6a999b4b5df04526e723",
     "node_modules/hono/dist/utils/url.js": "dfee0733103e376ecc92370d0faf70e4d202adcaa59d151021bce4f2c6319f65",
     "node_modules/hono/dist/validator/validator.js": "baa0dc87b51af8d3c7a34a246a68068d19e58ec6f5695823e3b621114e5b7fe0",

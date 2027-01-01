@@ -32,6 +32,7 @@ const userKeys = new Set([
   'personId',
   'botUserId',
   'recipientId',
+  'recipientIds',
   'participantIds',
   'confirmedParticipantIds',
   'missingParticipantIds',

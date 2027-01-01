@@ -91,15 +91,22 @@ export function normalizeMessage(
     else if (segment.type === 'reply') message.replyToId = context.messageId(scene, rawId(data.id))
     else if (['image', 'mface', 'sticker', 'emoji'].includes(String(segment.type)))
       message.parts.push(...imageParts(scene.id, String(segment.type), data))
-    else if (segment.type === 'redbag')
+    else if (segment.type === 'redbag') {
+      const recipients = redBagRecipients(data)
       message.parts.push({
         type: 'redbag',
         description:
           (typeof data.title === 'string' && data.title) ||
           (typeof data.notice === 'string' && data.notice) ||
           'QQ red bag',
+        ...(recipients !== undefined
+          ? {
+              recipientIds: recipients.map((id) => context.userId(id)),
+              claimable: recipients.includes(context.accountId),
+            }
+          : {}),
       })
-    else if (segment.type === 'face') message.parts.push(facePart(data))
+    } else if (segment.type === 'face') message.parts.push(facePart(data))
     else if (['record', 'video'].includes(String(segment.type)))
       message.parts.push({
         type: 'media',
@@ -171,4 +178,28 @@ export function parseCqMessage(value: string): Obj[] {
   if (cursor < value.length)
     result.push({ type: 'text', data: { text: unescape(value.slice(cursor)) } })
   return result
+}
+
+// LumaQwQ sends a list in the segment, or its JSON text through CQ.
+function redBagRecipients(data: Obj): string[] | undefined {
+  let raw = data.grap_uin ?? data.grapUin
+  if (raw === undefined || raw === null)
+    return String(data.red_channel ?? data.redChannel) === '1024' &&
+      String(data.msg_type ?? data.msgType) === '8'
+      ? []
+      : undefined
+  if (typeof raw === 'string') {
+    try {
+      raw = JSON.parse(raw)
+    } catch {
+      return []
+    }
+  }
+  if (!Array.isArray(raw)) return []
+  try {
+    const ids = raw.map(rawId)
+    return ids.every((id) => /^[0-9]+$/.test(id) && id !== '0') ? [...new Set(ids)] : []
+  } catch {
+    return []
+  }
 }

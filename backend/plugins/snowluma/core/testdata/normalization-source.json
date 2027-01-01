@@ -1947,6 +1947,526 @@
     }
   },
   {
+    "name": "redbag-exclusive-self",
+    "input": {
+      "operation": "normalize",
+      "adapter": "snowluma",
+      "account": "42",
+      "event": {
+        "self_id": 42,
+        "message_type": "group",
+        "group_id": 99,
+        "user_id": 7,
+        "message_id": 10,
+        "time": 1700000000,
+        "sender": {
+          "nickname": " Sender "
+        },
+        "group_name": " Group ",
+        "message": [
+          {
+            "type": "redbag",
+            "data": {
+              "title": "Synthetic exclusive",
+              "red_channel": 1024,
+              "msg_type": 8,
+              "grap_uin": [
+                "42"
+              ]
+            }
+          }
+        ]
+      },
+      "origin": "live",
+      "receivedAt": "2026-10-18T04:05:06.007Z",
+      "recalled": false
+    },
+    "expected": {
+      "message": {
+        "id": "ob:s:WyJzbm93bHVtYSIsIjQyIiwiZ3JvdXAiLCI5OSJd:m:IjEwIg",
+        "sceneId": "ob:s:WyJzbm93bHVtYSIsIjQyIiwiZ3JvdXAiLCI5OSJd",
+        "senderId": "ob:u:WyJzbm93bHVtYSIsIjQyIiwiNyJd",
+        "senderPlatformId": "7",
+        "senderDisplayName": "Sender",
+        "senderAvatarUrl": "https://q1.qlogo.cn/g?b=qq&nk=7&s=100",
+        "sentAt": "2023-11-14T22:13:20.000Z",
+        "receivedAt": "2026-10-18T04:05:06.007Z",
+        "origin": "live",
+        "parts": [
+          {
+            "type": "redbag",
+            "description": "Synthetic exclusive",
+            "recipientIds": [
+              "ob:u:WyJzbm93bHVtYSIsIjQyIiwiNDIiXQ"
+            ],
+            "claimable": true
+          }
+        ],
+        "status": "available"
+      },
+      "scene": {
+        "id": "ob:s:WyJzbm93bHVtYSIsIjQyIiwiZ3JvdXAiLCI5OSJd",
+        "kind": "group",
+        "adapterId": "snowluma",
+        "accountId": "42",
+        "platformSceneId": "99",
+        "displayName": "Group",
+        "avatarUrl": "https://p.qlogo.cn/gh/99/99/100"
+      }
+    }
+  },
+  {
+    "name": "redbag-exclusive-other",
+    "input": {
+      "operation": "normalize",
+      "adapter": "snowluma",
+      "account": "42",
+      "event": {
+        "self_id": 42,
+        "message_type": "group",
+        "group_id": 99,
+        "user_id": 7,
+        "message_id": 10,
+        "time": 1700000000,
+        "sender": {
+          "nickname": " Sender "
+        },
+        "group_name": " Group ",
+        "message": [
+          {
+            "type": "redbag",
+            "data": {
+              "title": "Synthetic exclusive",
+              "grapUin": [
+                "77",
+                "77"
+              ]
+            }
+          }
+        ]
+      },
+      "origin": "live",
+      "receivedAt": "2026-10-18T04:05:06.007Z",
+      "recalled": false
+    },
+    "expected": {
+      "message": {
+        "id": "ob:s:WyJzbm93bHVtYSIsIjQyIiwiZ3JvdXAiLCI5OSJd:m:IjEwIg",
+        "sceneId": "ob:s:WyJzbm93bHVtYSIsIjQyIiwiZ3JvdXAiLCI5OSJd",
+        "senderId": "ob:u:WyJzbm93bHVtYSIsIjQyIiwiNyJd",
+        "senderPlatformId": "7",
+        "senderDisplayName": "Sender",
+        "senderAvatarUrl": "https://q1.qlogo.cn/g?b=qq&nk=7&s=100",
+        "sentAt": "2023-11-14T22:13:20.000Z",
+        "receivedAt": "2026-10-18T04:05:06.007Z",
+        "origin": "live",
+        "parts": [
+          {
+            "type": "redbag",
+            "description": "Synthetic exclusive",
+            "recipientIds": [
+              "ob:u:WyJzbm93bHVtYSIsIjQyIiwiNzciXQ"
+            ],
+            "claimable": false
+          }
+        ],
+        "status": "available"
+      },
+      "scene": {
+        "id": "ob:s:WyJzbm93bHVtYSIsIjQyIiwiZ3JvdXAiLCI5OSJd",
+        "kind": "group",
+        "adapterId": "snowluma",
+        "accountId": "42",
+        "platformSceneId": "99",
+        "displayName": "Group",
+        "avatarUrl": "https://p.qlogo.cn/gh/99/99/100"
+      }
+    }
+  },
+  {
+    "name": "redbag-exclusive-multiple",
+    "input": {
+      "operation": "normalize",
+      "adapter": "snowluma",
+      "account": "42",
+      "event": {
+        "self_id": 42,
+        "message_type": "group",
+        "group_id": 99,
+        "user_id": 7,
+        "message_id": 10,
+        "time": 1700000000,
+        "sender": {
+          "nickname": " Sender "
+        },
+        "group_name": " Group ",
+        "message": [
+          {
+            "type": "redbag",
+            "data": {
+              "title": "Synthetic exclusive",
+              "grap_uin": [
+                "77",
+                42
+              ]
+            }
+          }
+        ]
+      },
+      "origin": "live",
+      "receivedAt": "2026-10-18T04:05:06.007Z",
+      "recalled": false
+    },
+    "expected": {
+      "message": {
+        "id": "ob:s:WyJzbm93bHVtYSIsIjQyIiwiZ3JvdXAiLCI5OSJd:m:IjEwIg",
+        "sceneId": "ob:s:WyJzbm93bHVtYSIsIjQyIiwiZ3JvdXAiLCI5OSJd",
+        "senderId": "ob:u:WyJzbm93bHVtYSIsIjQyIiwiNyJd",
+        "senderPlatformId": "7",
+        "senderDisplayName": "Sender",
+        "senderAvatarUrl": "https://q1.qlogo.cn/g?b=qq&nk=7&s=100",
+        "sentAt": "2023-11-14T22:13:20.000Z",
+        "receivedAt": "2026-10-18T04:05:06.007Z",
+        "origin": "live",
+        "parts": [
+          {
+            "type": "redbag",
+            "description": "Synthetic exclusive",
+            "recipientIds": [
+              "ob:u:WyJzbm93bHVtYSIsIjQyIiwiNzciXQ",
+              "ob:u:WyJzbm93bHVtYSIsIjQyIiwiNDIiXQ"
+            ],
+            "claimable": true
+          }
+        ],
+        "status": "available"
+      },
+      "scene": {
+        "id": "ob:s:WyJzbm93bHVtYSIsIjQyIiwiZ3JvdXAiLCI5OSJd",
+        "kind": "group",
+        "adapterId": "snowluma",
+        "accountId": "42",
+        "platformSceneId": "99",
+        "displayName": "Group",
+        "avatarUrl": "https://p.qlogo.cn/gh/99/99/100"
+      }
+    }
+  },
+  {
+    "name": "redbag-exclusive-cq",
+    "input": {
+      "operation": "normalize",
+      "adapter": "snowluma",
+      "account": "42",
+      "event": {
+        "self_id": 42,
+        "message_type": "group",
+        "group_id": 99,
+        "user_id": 7,
+        "message_id": 10,
+        "time": 1700000000,
+        "sender": {
+          "nickname": " Sender "
+        },
+        "group_name": " Group ",
+        "message": "[CQ:redbag,title=Exclusive,grap_uin=&#91;\"42\"&#44;\"77\"&#93;]"
+      },
+      "origin": "live",
+      "receivedAt": "2026-10-18T04:05:06.007Z",
+      "recalled": false
+    },
+    "expected": {
+      "message": {
+        "id": "ob:s:WyJzbm93bHVtYSIsIjQyIiwiZ3JvdXAiLCI5OSJd:m:IjEwIg",
+        "sceneId": "ob:s:WyJzbm93bHVtYSIsIjQyIiwiZ3JvdXAiLCI5OSJd",
+        "senderId": "ob:u:WyJzbm93bHVtYSIsIjQyIiwiNyJd",
+        "senderPlatformId": "7",
+        "senderDisplayName": "Sender",
+        "senderAvatarUrl": "https://q1.qlogo.cn/g?b=qq&nk=7&s=100",
+        "sentAt": "2023-11-14T22:13:20.000Z",
+        "receivedAt": "2026-10-18T04:05:06.007Z",
+        "origin": "live",
+        "parts": [
+          {
+            "type": "redbag",
+            "description": "Exclusive",
+            "recipientIds": [
+              "ob:u:WyJzbm93bHVtYSIsIjQyIiwiNDIiXQ",
+              "ob:u:WyJzbm93bHVtYSIsIjQyIiwiNzciXQ"
+            ],
+            "claimable": true
+          }
+        ],
+        "status": "available"
+      },
+      "scene": {
+        "id": "ob:s:WyJzbm93bHVtYSIsIjQyIiwiZ3JvdXAiLCI5OSJd",
+        "kind": "group",
+        "adapterId": "snowluma",
+        "accountId": "42",
+        "platformSceneId": "99",
+        "displayName": "Group",
+        "avatarUrl": "https://p.qlogo.cn/gh/99/99/100"
+      }
+    }
+  },
+  {
+    "name": "redbag-exclusive-malformed",
+    "input": {
+      "operation": "normalize",
+      "adapter": "snowluma",
+      "account": "42",
+      "event": {
+        "self_id": 42,
+        "message_type": "group",
+        "group_id": 99,
+        "user_id": 7,
+        "message_id": 10,
+        "time": 1700000000,
+        "sender": {
+          "nickname": " Sender "
+        },
+        "group_name": " Group ",
+        "message": [
+          {
+            "type": "redbag",
+            "data": {
+              "title": "Synthetic exclusive",
+              "grap_uin": "not-json"
+            }
+          }
+        ]
+      },
+      "origin": "live",
+      "receivedAt": "2026-10-18T04:05:06.007Z",
+      "recalled": false
+    },
+    "expected": {
+      "message": {
+        "id": "ob:s:WyJzbm93bHVtYSIsIjQyIiwiZ3JvdXAiLCI5OSJd:m:IjEwIg",
+        "sceneId": "ob:s:WyJzbm93bHVtYSIsIjQyIiwiZ3JvdXAiLCI5OSJd",
+        "senderId": "ob:u:WyJzbm93bHVtYSIsIjQyIiwiNyJd",
+        "senderPlatformId": "7",
+        "senderDisplayName": "Sender",
+        "senderAvatarUrl": "https://q1.qlogo.cn/g?b=qq&nk=7&s=100",
+        "sentAt": "2023-11-14T22:13:20.000Z",
+        "receivedAt": "2026-10-18T04:05:06.007Z",
+        "origin": "live",
+        "parts": [
+          {
+            "type": "redbag",
+            "description": "Synthetic exclusive",
+            "recipientIds": [],
+            "claimable": false
+          }
+        ],
+        "status": "available"
+      },
+      "scene": {
+        "id": "ob:s:WyJzbm93bHVtYSIsIjQyIiwiZ3JvdXAiLCI5OSJd",
+        "kind": "group",
+        "adapterId": "snowluma",
+        "accountId": "42",
+        "platformSceneId": "99",
+        "displayName": "Group",
+        "avatarUrl": "https://p.qlogo.cn/gh/99/99/100"
+      }
+    }
+  },
+  {
+    "name": "redbag-exclusive-partial-invalid",
+    "input": {
+      "operation": "normalize",
+      "adapter": "snowluma",
+      "account": "42",
+      "event": {
+        "self_id": 42,
+        "message_type": "group",
+        "group_id": 99,
+        "user_id": 7,
+        "message_id": 10,
+        "time": 1700000000,
+        "sender": {
+          "nickname": " Sender "
+        },
+        "group_name": " Group ",
+        "message": [
+          {
+            "type": "redbag",
+            "data": {
+              "title": "Synthetic exclusive",
+              "grap_uin": [
+                "42",
+                null
+              ]
+            }
+          }
+        ]
+      },
+      "origin": "live",
+      "receivedAt": "2026-10-18T04:05:06.007Z",
+      "recalled": false
+    },
+    "expected": {
+      "message": {
+        "id": "ob:s:WyJzbm93bHVtYSIsIjQyIiwiZ3JvdXAiLCI5OSJd:m:IjEwIg",
+        "sceneId": "ob:s:WyJzbm93bHVtYSIsIjQyIiwiZ3JvdXAiLCI5OSJd",
+        "senderId": "ob:u:WyJzbm93bHVtYSIsIjQyIiwiNyJd",
+        "senderPlatformId": "7",
+        "senderDisplayName": "Sender",
+        "senderAvatarUrl": "https://q1.qlogo.cn/g?b=qq&nk=7&s=100",
+        "sentAt": "2023-11-14T22:13:20.000Z",
+        "receivedAt": "2026-10-18T04:05:06.007Z",
+        "origin": "live",
+        "parts": [
+          {
+            "type": "redbag",
+            "description": "Synthetic exclusive",
+            "recipientIds": [],
+            "claimable": false
+          }
+        ],
+        "status": "available"
+      },
+      "scene": {
+        "id": "ob:s:WyJzbm93bHVtYSIsIjQyIiwiZ3JvdXAiLCI5OSJd",
+        "kind": "group",
+        "adapterId": "snowluma",
+        "accountId": "42",
+        "platformSceneId": "99",
+        "displayName": "Group",
+        "avatarUrl": "https://p.qlogo.cn/gh/99/99/100"
+      }
+    }
+  },
+  {
+    "name": "redbag-exclusive-missing",
+    "input": {
+      "operation": "normalize",
+      "adapter": "snowluma",
+      "account": "42",
+      "event": {
+        "self_id": 42,
+        "message_type": "group",
+        "group_id": 99,
+        "user_id": 7,
+        "message_id": 10,
+        "time": 1700000000,
+        "sender": {
+          "nickname": " Sender "
+        },
+        "group_name": " Group ",
+        "message": [
+          {
+            "type": "redbag",
+            "data": {
+              "title": "Synthetic exclusive",
+              "red_channel": 1024,
+              "msg_type": 8
+            }
+          }
+        ]
+      },
+      "origin": "live",
+      "receivedAt": "2026-10-18T04:05:06.007Z",
+      "recalled": false
+    },
+    "expected": {
+      "message": {
+        "id": "ob:s:WyJzbm93bHVtYSIsIjQyIiwiZ3JvdXAiLCI5OSJd:m:IjEwIg",
+        "sceneId": "ob:s:WyJzbm93bHVtYSIsIjQyIiwiZ3JvdXAiLCI5OSJd",
+        "senderId": "ob:u:WyJzbm93bHVtYSIsIjQyIiwiNyJd",
+        "senderPlatformId": "7",
+        "senderDisplayName": "Sender",
+        "senderAvatarUrl": "https://q1.qlogo.cn/g?b=qq&nk=7&s=100",
+        "sentAt": "2023-11-14T22:13:20.000Z",
+        "receivedAt": "2026-10-18T04:05:06.007Z",
+        "origin": "live",
+        "parts": [
+          {
+            "type": "redbag",
+            "description": "Synthetic exclusive",
+            "recipientIds": [],
+            "claimable": false
+          }
+        ],
+        "status": "available"
+      },
+      "scene": {
+        "id": "ob:s:WyJzbm93bHVtYSIsIjQyIiwiZ3JvdXAiLCI5OSJd",
+        "kind": "group",
+        "adapterId": "snowluma",
+        "accountId": "42",
+        "platformSceneId": "99",
+        "displayName": "Group",
+        "avatarUrl": "https://p.qlogo.cn/gh/99/99/100"
+      }
+    }
+  },
+  {
+    "name": "redbag-exclusive-empty",
+    "input": {
+      "operation": "normalize",
+      "adapter": "snowluma",
+      "account": "42",
+      "event": {
+        "self_id": 42,
+        "message_type": "group",
+        "group_id": 99,
+        "user_id": 7,
+        "message_id": 10,
+        "time": 1700000000,
+        "sender": {
+          "nickname": " Sender "
+        },
+        "group_name": " Group ",
+        "message": [
+          {
+            "type": "redbag",
+            "data": {
+              "title": "Synthetic exclusive",
+              "grap_uin": []
+            }
+          }
+        ]
+      },
+      "origin": "live",
+      "receivedAt": "2026-10-18T04:05:06.007Z",
+      "recalled": false
+    },
+    "expected": {
+      "message": {
+        "id": "ob:s:WyJzbm93bHVtYSIsIjQyIiwiZ3JvdXAiLCI5OSJd:m:IjEwIg",
+        "sceneId": "ob:s:WyJzbm93bHVtYSIsIjQyIiwiZ3JvdXAiLCI5OSJd",
+        "senderId": "ob:u:WyJzbm93bHVtYSIsIjQyIiwiNyJd",
+        "senderPlatformId": "7",
+        "senderDisplayName": "Sender",
+        "senderAvatarUrl": "https://q1.qlogo.cn/g?b=qq&nk=7&s=100",
+        "sentAt": "2023-11-14T22:13:20.000Z",
+        "receivedAt": "2026-10-18T04:05:06.007Z",
+        "origin": "live",
+        "parts": [
+          {
+            "type": "redbag",
+            "description": "Synthetic exclusive",
+            "recipientIds": [],
+            "claimable": false
+          }
+        ],
+        "status": "available"
+      },
+      "scene": {
+        "id": "ob:s:WyJzbm93bHVtYSIsIjQyIiwiZ3JvdXAiLCI5OSJd",
+        "kind": "group",
+        "adapterId": "snowluma",
+        "accountId": "42",
+        "platformSceneId": "99",
+        "displayName": "Group",
+        "avatarUrl": "https://p.qlogo.cn/gh/99/99/100"
+      }
+    }
+  },
+  {
     "name": "unknown-segments",
     "input": {
       "operation": "normalize",
@@ -2250,7 +2770,7 @@
     }
   },
   {
-    "name": "cq-46",
+    "name": "cq-54",
     "input": {
       "operation": "parse_cq",
       "text": "[CQ:text,__proto__=ignored,text=actual]"
@@ -2265,7 +2785,7 @@
     ]
   },
   {
-    "name": "cq-47",
+    "name": "cq-55",
     "input": {
       "operation": "parse_cq",
       "text": "prefix[CQ:bad[CQ:at,qq=all]tail"
@@ -2292,7 +2812,7 @@
     ]
   },
   {
-    "name": "cq-48",
+    "name": "cq-56",
     "input": {
       "operation": "parse_cq",
       "text": "[CQ:image,file=a&#44;b]&amp;"

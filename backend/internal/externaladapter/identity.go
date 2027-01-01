@@ -230,7 +230,28 @@ func (s scope) projectParts(value any) ([]any, error) {
 			if s.redBags {
 				kind = "redbag"
 			}
-			parts = append(parts, messagePart(kind, jsjson.Member{Key: "description", Value: text(o, "description")}))
+			part := messagePart(kind, jsjson.Member{Key: "description", Value: text(o, "description")})
+			if raw, present := o.Get("platformRecipientIds"); present && kind == "redbag" {
+				ids := []any{}
+				claimable := false
+				if list, ok := raw.([]any); ok {
+					for _, entry := range list {
+						platform, ok := entry.(string)
+						if !ok || !validWireIdentity(platform) || platform == "0" || strings.IndexFunc(platform, func(r rune) bool { return r < '0' || r > '9' }) >= 0 {
+							ids, claimable = []any{}, false
+							break
+						}
+						target := s.sender(platform)
+						if platform == s.account {
+							target, claimable = "bot", true
+						}
+						ids = append(ids, target)
+					}
+				}
+				_ = part.Set("recipientIds", ids)
+				_ = part.Set("claimable", claimable)
+			}
+			parts = append(parts, part)
 		case "mention":
 			target := text(o, "platformUserId")
 			if !validWireIdentity(target) {

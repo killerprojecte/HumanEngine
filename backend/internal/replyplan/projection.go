@@ -12,7 +12,7 @@ import (
 
 var projectionOmitted = stringSet([]string{"receivedAt", "senderAvatarUrl", "avatarUrl", "senderPlatformId", "platformMetadata", "raw", "rawEvent", "proofId", "backingFingerprint", "spanHash", "accountId", "adapterId", "platformSceneId"})
 var messageKeys = stringSet([]string{"ids", "messageId", "messageIds", "targetMessageIds", "contextMessageIds", "sourceMessageId", "sourceMessageIds", "replyToId", "originalTarget"})
-var userKeys = stringSet([]string{"senderId", "userId", "personId", "botUserId", "recipientId", "participantIds", "confirmedParticipantIds", "missingParticipantIds", "completedParticipantIds", "cancelledParticipantIds"})
+var userKeys = stringSet([]string{"senderId", "userId", "personId", "botUserId", "recipientId", "recipientIds", "participantIds", "confirmedParticipantIds", "missingParticipantIds", "completedParticipantIds", "cancelledParticipantIds"})
 var assetKeys = stringSet([]string{"assetId", "assetIds"})
 var evidenceKeys = stringSet([]string{"eventId", "evidenceId", "evidenceIds", "stateEvidenceIds", "assertionId", "parents", "memoryIds", "selectedParentIds", "requiredMemoryIds", "entityId", "originEdgeId", "edgeId", "entityIds", "policyId", "memoryId", "candidateId", "habitId", "sourceId", "supersedesId", "mergeIntoId", "targetId", "cursor", "nextCursor"})
 var shortReference = regexp.MustCompile(`^[\w.-]{1,32}$`)

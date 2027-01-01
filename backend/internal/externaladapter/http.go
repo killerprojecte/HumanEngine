@@ -356,7 +356,7 @@ func (s *httpSession) receiveEvent(ctx context.Context, raw []byte) int {
 		if e != nil {
 			return http.StatusUnprocessableEntity
 		}
-		if s.redBags != nil && ev.Sender != s.profile.account && hasRedBag(message) {
+		if s.redBags != nil && ev.Sender != s.profile.account && hasClaimableRedBag(message) {
 			s.observeRedBag(ctx, message)
 		}
 		err = s.source.ingest(ctx, &s.adapter, scene, message)

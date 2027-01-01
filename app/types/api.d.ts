@@ -7522,6 +7522,8 @@ export interface components {
                 /** @enum {string} */
                 mediaKind?: "image" | "sticker";
                 description?: string;
+                recipientIds?: string[];
+                claimable?: boolean;
             }[];
             replyToId?: string;
             /** @enum {string} */

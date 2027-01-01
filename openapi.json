@@ -6835,6 +6835,15 @@
                 },
                 "description": {
                   "type": "string"
+                },
+                "recipientIds": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                },
+                "claimable": {
+                  "type": "boolean"
                 }
               },
               "required": [

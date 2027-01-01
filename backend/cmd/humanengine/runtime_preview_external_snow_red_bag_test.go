@@ -34,27 +34,33 @@ func TestRuntimePreviewExternalSnowRedBag(t *testing.T) {
 		t.Fatalf("build actual runtime: %v %s", err, out)
 	}
 	for _, tc := range []struct {
-		name, transport, outcome, thank   string
-		supported, planReply, omitContext bool
+		name, transport, outcome, thank, exclusive string
+		supported, planReply, omitContext          bool
 	}{
-		{"http_supported_true", "http", "claimed", "", true, true, false},
-		{"websocket_supported_true", "websocket", "claimed", "", true, false, false},
-		{"http_supported_false", "http", "", "", false, false, false},
-		{"websocket_supported_false", "websocket", "", "", false, false, false},
-		{"http_claim_only_success", "http", "claimed", "yes", true, false, true},
-		{"http_claim_failed", "http", "failed", "yes", true, false, false},
-		{"websocket_claim_unconfirmed", "websocket", "not_confirmed", "yes", true, false, false},
-		{"websocket_claim_unknown", "websocket", "unknown", "yes", true, false, false},
-		{"http_claim_silent", "http", "claimed", "no", true, false, false},
+		{"http_supported_true", "http", "claimed", "", "", true, true, false},
+		{"websocket_supported_true", "websocket", "claimed", "", "", true, false, false},
+		{"http_supported_false", "http", "", "", "", false, false, false},
+		{"websocket_supported_false", "websocket", "", "", "", false, false, false},
+		{"http_claim_only_success", "http", "claimed", "yes", "", true, false, true},
+		{"http_claim_failed", "http", "failed", "yes", "", true, false, false},
+		{"websocket_claim_unconfirmed", "websocket", "not_confirmed", "yes", "", true, false, false},
+		{"websocket_claim_unknown", "websocket", "unknown", "yes", "", true, false, false},
+		{"http_claim_silent", "http", "claimed", "no", "", true, false, false},
+		{"http_exclusive_bot", "http", "claimed", "yes", "bot", true, false, false},
+		{"websocket_exclusive_other", "websocket", "", "", "other", true, false, false},
+		{"http_exclusive_malformed", "http", "", "", "malformed", true, false, false},
+		{"websocket_exclusive_missing", "websocket", "", "", "missing", true, false, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			testExternalSnowRedBag(t, binary, tc.transport, tc.outcome, tc.thank, tc.supported, tc.planReply, tc.omitContext)
+			testExternalSnowRedBag(t, binary, tc.transport, tc.outcome, tc.thank, tc.exclusive, tc.supported, tc.planReply, tc.omitContext)
 		})
 	}
 }
 
-func testExternalSnowRedBag(t *testing.T, binary, transport, outcome, thank string, supported, planReply, omitContext bool) {
+func testExternalSnowRedBag(t *testing.T, binary, transport, outcome, thank, exclusive string, supported, planReply, omitContext bool) {
 	reply := outcome == "claimed" && thank != "no"
+	eligible := exclusive == "" || exclusive == "bot"
+	availableTool := supported && eligible
 	ctx, cancel := context.WithTimeout(t.Context(), 2*time.Minute)
 	defer cancel()
 	args := launcherArgs(t)
@@ -98,7 +104,7 @@ func testExternalSnowRedBag(t *testing.T, binary, transport, outcome, thank stri
 				return map[string]any{"status": "failed", "retcode": 1404, "data": nil, "message": "Unknown action"}
 			}
 			claims.Add(1)
-			if !supported || len(params) != 2 || params["message_id"] != float64(801) || params["auto_accept_agreement"] != false {
+			if !availableTool || len(params) != 2 || params["message_id"] != float64(801) || params["auto_accept_agreement"] != false {
 				t.Errorf("unexpected or unsafe wallet claim: %+v", params)
 				return map[string]any{"status": "failed", "retcode": 1400}
 			}
@@ -189,7 +195,11 @@ func testExternalSnowRedBag(t *testing.T, binary, transport, outcome, thank stri
 		var user struct {
 			Messages []struct {
 				ID    string
-				Parts []struct{ Type, Description string }
+				Parts []struct {
+					Type, Description string
+					RecipientIDs      []string
+					Claimable         *bool
+				}
 			}
 			PlanContract   struct{ TargetMessageIDs, ContextMessageIDs []string }
 			ActionTools    []struct{ Name string }
@@ -229,14 +239,37 @@ func testExternalSnowRedBag(t *testing.T, binary, transport, outcome, thank stri
 					hint = true
 				}
 			}
-			if hint != supported {
-				t.Errorf("wrong red bag decision hint: got %t, want %t", hint, supported)
+			if hint != availableTool {
+				t.Errorf("wrong red bag decision hint: got %t, want %t", hint, availableTool)
 			}
 			target := ""
 			for _, m := range user.Messages {
 				for _, p := range m.Parts {
 					if p.Type == "redbag" && p.Description == wish {
 						target = m.ID
+						if exclusive == "" {
+							if p.Claimable != nil || len(p.RecipientIDs) != 0 {
+								t.Error("ordinary red bag became exclusive")
+							}
+						} else {
+							if p.Claimable == nil || *p.Claimable != eligible {
+								t.Errorf("wrong exclusive claimability: %v", p.Claimable)
+							}
+							switch exclusive {
+							case "bot":
+								if len(p.RecipientIDs) != 1 || p.RecipientIDs[0] != "bot" {
+									t.Errorf("wrong self recipient: %v", p.RecipientIDs)
+								}
+							case "other":
+								if len(p.RecipientIDs) != 1 || p.RecipientIDs[0] == "bot" || p.RecipientIDs[0] == "77" {
+									t.Errorf("wrong scoped other recipient: %v", p.RecipientIDs)
+								}
+							default:
+								if len(p.RecipientIDs) != 0 {
+									t.Errorf("malformed recipient list propagated: %v", p.RecipientIDs)
+								}
+							}
+						}
 					}
 				}
 			}
@@ -255,14 +288,14 @@ func testExternalSnowRedBag(t *testing.T, binary, transport, outcome, thank stri
 					available = true
 				}
 			}
-			if available != supported {
-				t.Errorf("wrong claim capability: got %t, want %t; %s", available, supported, payload)
+			if available != availableTool {
+				t.Errorf("wrong claim capability: got %t, want %t; %s", available, availableTool, payload)
 				http.Error(w, "wrong capability", 400)
 				return
 			}
 			name = "reply__plan"
 			actions := []any{}
-			if supported {
+			if availableTool {
 				claimArgs := map[string]any{"messageId": user.PlanContract.TargetMessageIDs[0]}
 				if thank != "" {
 					claimArgs["replyOnSuccess"] = thank == "yes"
@@ -359,7 +392,19 @@ func testExternalSnowRedBag(t *testing.T, binary, transport, outcome, thank stri
 	scenePath := "/api/scenes/" + url.PathEscape(scene)
 	sceneConfig := fmt.Sprintf(`{"id":%q,"adapterId":"snowluma","accountId":"42","platformSceneId":%q,"kind":"group","name":"Red bag fixture","participationEnabled":true,"learningEnabled":false,"proactiveEnabled":false}`, scene, group)
 	commandRequest(t, addr, "PUT", scenePath, []byte(sceneConfig), 200)
-	raw := []byte(fmt.Sprintf(`{"post_type":"message","message_type":"group","self_id":42,"group_id":%s,"user_id":7,"message_id":%s,"time":%d,"message":[{"type":"redbag","data":{"title":%q,"authkey":"private-wallet-auth","pc_body":"private-wallet-body","pb_reserve":"private-wallet-reserve"}}]}`, group, msg, time.Now().Unix(), wish))
+	extra := ""
+	if exclusive != "" {
+		extra = `,"red_channel":1024,"msg_type":8`
+		switch exclusive {
+		case "bot":
+			extra += `,"grap_uin":["42"]`
+		case "other":
+			extra += `,"grap_uin":["77"]`
+		case "malformed":
+			extra += `,"grap_uin":"not-json"`
+		}
+	}
+	raw := []byte(fmt.Sprintf(`{"post_type":"message","message_type":"group","self_id":42,"group_id":%s,"user_id":7,"message_id":%s,"time":%d,"message":[{"type":"redbag","data":{"title":%q,"authkey":"private-wallet-auth","pc_body":"private-wallet-body","pb_reserve":"private-wallet-reserve"%s}}]}`, group, msg, time.Now().Unix(), wish, extra))
 	if transport == "http" {
 		mac := hmac.New(sha1.New, []byte(eventToken))
 		_, _ = mac.Write(raw)
@@ -389,8 +434,12 @@ func testExternalSnowRedBag(t *testing.T, binary, transport, outcome, thank stri
 		}
 	}
 	wantClaims, wantSends := int32(0), int32(0)
-	if supported {
+	if availableTool {
 		wantClaims = 1
+	}
+	wantProbes := int32(0)
+	if eligible {
+		wantProbes = 1
 	}
 	if reply {
 		wantSends = 1
@@ -412,7 +461,7 @@ func testExternalSnowRedBag(t *testing.T, binary, transport, outcome, thank stri
 	if !bytes.Contains(history, []byte(wish)) || !bytes.Contains(history, []byte(`"type":"redbag"`)) || bytes.Contains(history, []byte("private-wallet-")) {
 		t.Fatalf("bad history: %s", history)
 	}
-	if probes.Load() != 1 || claims.Load() != wantClaims || sends.Load() != wantSends || dialogues.Load() != wantSends || decisions.Load() != 1 || plans.Load() != 1 {
+	if probes.Load() != wantProbes || claims.Load() != wantClaims || sends.Load() != wantSends || dialogues.Load() != wantSends || decisions.Load() != 1 || plans.Load() != 1 {
 		t.Fatalf("unexpected decision/plan/probe/claim/send/dialogue count: %d %d %d %d %d %d", decisions.Load(), plans.Load(), probes.Load(), claims.Load(), sends.Load(), dialogues.Load())
 	}
 }

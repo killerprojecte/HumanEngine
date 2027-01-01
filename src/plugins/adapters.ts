@@ -99,9 +99,15 @@ export function installAdapter(
               ? typeof part.userId !== 'string'
               : part.type === 'media'
                 ? typeof part.assetId !== 'string' || typeof part.mediaType !== 'string'
-                : part.type === 'unsupported' || part.type === 'redbag'
-                  ? typeof part.description !== 'string'
-                  : true),
+                : part.type === 'redbag'
+                  ? typeof part.description !== 'string' ||
+                    (part.recipientIds !== undefined &&
+                      (!Array.isArray(part.recipientIds) ||
+                        part.recipientIds.some((id) => typeof id !== 'string') ||
+                        typeof part.claimable !== 'boolean'))
+                  : part.type === 'unsupported'
+                    ? typeof part.description !== 'string'
+                    : true),
       )
     )
       throw new Error('invalid_adapter_message')
@@ -125,7 +131,15 @@ export function installAdapter(
                   assetId: part.assetId,
                   mediaType: part.mediaType,
                 }
-              : { type: part.type, description: part.description },
+              : part.type === 'redbag'
+                ? {
+                    type: 'redbag',
+                    description: part.description,
+                    ...(part.recipientIds !== undefined
+                      ? { recipientIds: part.recipientIds, claimable: part.claimable }
+                      : {}),
+                  }
+                : { type: part.type, description: part.description },
       ),
     }
     if (store.recalled(scope.id, message.id) || value.status !== 'available') {

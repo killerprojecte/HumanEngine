@@ -7,7 +7,7 @@
     "src/memory/learning/persistence.ts": "045e25ed265504282b98059efe76f707358d090cae81d75548cc073fab06196d",
     "src/memory/learning/contracts.ts": "e0b9f09ed64a09bc33b095bab10b1ce208960c1a6ca22a8b1bc446bed9dce48b",
     "src/memory/learning/subject-input.ts": "39b445388795977c6eacfbadbc0a0aa479a543c3e9c6b9a7bc86de2968d3931f",
-    "src/runtime/context-projection.ts": "efcbca9b3f5390da1608322c8f7bf2c5757955824a520936a9ee0b4ca84b6877"
+    "src/runtime/context-projection.ts": "29cc4f6bd25201a6315b9d07a3c8d9e4e7f9cb6dc2a7ee8fc9463fac19be7452"
   },
   "cases": [
     {

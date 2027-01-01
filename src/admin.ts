@@ -68,6 +68,8 @@ const Part = z.object({
   mediaUrl: z.string().optional(),
   mediaKind: z.enum(['image', 'sticker']).optional(),
   description: z.string().optional(),
+  recipientIds: z.array(z.string()).optional(),
+  claimable: z.boolean().optional(),
 })
 const Message = z
   .object({

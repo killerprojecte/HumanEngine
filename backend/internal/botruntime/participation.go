@@ -12,16 +12,6 @@ import (
 const redBagThankStrategy = "Naturally thank the sender for each confirmed red bag with replyOnSuccess not false in the action receipts. Mention the actual amount only if appropriate. Do not imply receipt of an unconfirmed red bag."
 
 func (r *Runtime) claimableRedBagIDs(ctx *TurnContext, recent []*Object) map[string]bool {
-	toolAvailable := false
-	for _, e := range r.exts() {
-		if toolNamed(extensionTools(e, ctx), "redbag.claim") != nil {
-			toolAvailable = true
-			break
-		}
-	}
-	if !toolAvailable {
-		return nil
-	}
 	eligible := map[string]bool{}
 	for _, m := range recent {
 		if get(m, "origin") != "live" || get(m, "status") != "available" || get(m, "senderId") == "bot" {
@@ -37,7 +27,12 @@ func (r *Runtime) claimableRedBagIDs(ctx *TurnContext, recent []*Object) map[str
 	if len(eligible) == 0 {
 		return nil
 	}
-	return eligible
+	for _, e := range r.exts() {
+		if toolNamed(extensionTools(e, ctx), "redbag.claim") != nil {
+			return eligible
+		}
+	}
+	return nil
 }
 
 func redBagDecisionSchema() *Object {

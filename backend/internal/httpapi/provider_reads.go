@@ -16,7 +16,7 @@ import (
 // WithProviderReads binds the same live native model owner used by runtime calls.
 // Configure before serving. New/Open remain uncomposed read-only previews.
 func (s *Server) WithProviderReads(models *providertransport.NativeModels, publisher *recovery.ReadPublisher) error {
-	if s == nil || models == nil || models.Policy == nil || models.Client == nil || models.Host == nil || !publisher.OwnedBy(s.main, s.authority) {
+	if s == nil || models == nil || models.Policy == nil || models.Client == nil || !publisher.OwnedBy(s.main, s.authority) {
 		return errors.New("http_provider_reads_dependencies_invalid")
 	}
 	s.providerReads = models
